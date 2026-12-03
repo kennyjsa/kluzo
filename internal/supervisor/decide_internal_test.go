@@ -85,7 +85,7 @@ func TestPersonDecisionsRespectTheSlotAndTheQueue(t *testing.T) {
 		if err := db.Tx(ctx, func(x *store.Tx) error {
 			for _, ev := range evs {
 				id, _ := gen.New(ids.Event, clk.Now())
-				if _, err := x.TransitionNode(node, ev, core.Limits{MaxAttempts: 3}, store.Header{ID: id, TS: clk.Now()}); err != nil {
+				if _, err := x.TransitionNode(node, ev, core.Limits{MaxAttempts: 3}, "", store.Header{ID: id, TS: clk.Now()}); err != nil {
 					return err
 				}
 			}

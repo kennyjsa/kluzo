@@ -478,7 +478,7 @@ func (e *env) cancelWorkspace() {
 		ev, _ := gen.New(ids.Event, e.clock.Now())
 		ef, _ := gen.New(ids.Effect, e.clock.Now())
 		body, _ := json.Marshal(map[string]any{"node": e.node, "issue": e.issue, "do": core.Effect{Kind: core.EffectCleanupNode, Key: "cleanup"}})
-		_, err := x.TransitionNode(e.node, core.NodeEvent{Trigger: core.TriggerCancel}, core.Limits{MaxAttempts: 2}, store.Header{ID: ev, TS: e.clock.Now()},
+		_, err := x.TransitionNode(e.node, core.NodeEvent{Trigger: core.TriggerCancel}, core.Limits{MaxAttempts: 2}, "", store.Header{ID: ev, TS: e.clock.Now()},
 			store.EffectSpec{ID: ef, Kind: string(core.EffectCleanupNode), Key: "cleanup", Payload: body})
 		return err
 	}); err != nil {

@@ -119,6 +119,7 @@ CREATE TABLE nodes (
   state         TEXT NOT NULL,             -- ver state-machine.md
   prev_state    TEXT,                      -- só enquanto o nó está 'blocked'; limpo ao sair
   blocked_reason TEXT,
+  blocked_detail TEXT,                     -- motivo legível do bloqueio, falha ou cancelamento (node.transition.detail); limpo ao voltar ao trabalho
   areas         TEXT NOT NULL,             -- JSON array de nomes de área
   branch        TEXT,                      -- issue/42-api-agenda
   worktree_path TEXT,

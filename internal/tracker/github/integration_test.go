@@ -91,6 +91,8 @@ func TestIntegrationContract(t *testing.T) {
 		},
 		// The issue event feed lags a little behind the writes.
 		Settle: func(*testing.T) { time.Sleep(3 * time.Second) },
+		// The test authenticates with a personal token, never an App.
+		NoCheckRuns: "the test authenticates with a personal token, which cannot read check runs (only a GitHub App can; docs/development.md)",
 	}
 	t.Run("tracker", func(t *testing.T) { contracttest.RunTracker(t, env) })
 	t.Run("scm", func(t *testing.T) { contracttest.RunSCM(t, env) })

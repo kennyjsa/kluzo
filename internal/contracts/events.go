@@ -156,6 +156,10 @@ type NodeTransition struct {
 	Attempt       int    `json:"attempt"`
 	Round         int    `json:"round"`
 	BlockedReason string `json:"blocked_reason,omitempty"`
+	// Detail says why for a person: always set on a move to blocked or
+	// failed (the finding or criterion, the cause of the session, the
+	// gate…), and on a cancel, by whom and what the node had before.
+	Detail string `json:"detail,omitempty"`
 }
 
 // EdgeAdded is the payload of edge.added.

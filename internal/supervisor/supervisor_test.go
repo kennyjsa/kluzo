@@ -114,6 +114,25 @@ func TestRoundsOver(t *testing.T) {
 	}
 }
 
+// The detail of a block reaches the node row (kluzo status), the comment and
+// the notification: rounds over with AC1 unmet and no finding open says so
+// (smoke-2 said "0 open findings or unmet criteria").
+func TestRoundsOverWithAnUnmetCriterionSaysWhy(t *testing.T) {
+	e := newEnv(t, impl(implemented()), rev(reviewed(false, nil)), impl(implemented()), rev(reviewed(false, nil)))
+	e.drain()
+	want := "1 unmet criterion (AC1) and 0 open findings"
+	n, _ := e.nodeRow()
+	if n.State != core.NodeBlocked || !strings.Contains(n.BlockedDetail, want) {
+		t.Fatalf("node %s, detail %q", n.State, n.BlockedDetail)
+	}
+	if c := e.comments(); !strings.Contains(c[len(c)-1], want) {
+		t.Errorf("last comment = %q", c[len(c)-1])
+	}
+	if sent := e.notifier.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Body, want) {
+		t.Errorf("notifications = %+v", sent)
+	}
+}
+
 func TestFastGateRed(t *testing.T) {
 	e := newEnv(t, impl(implemented()), impl(implemented()), rev(reviewed(true, nil)))
 	e.gates.Queue("build", ports.GateResult{State: ports.GateFailed, Summary: "undefined: Agenda", LogRef: "logs/gates/1.log"})
@@ -253,7 +272,7 @@ func TestCancelAFailedNodeLetsTheWorkspaceClose(t *testing.T) {
 		}
 		for _, tr := range []core.NodeTrigger{core.TriggerDepsSatisfied, core.TriggerDispatched, core.TriggerImplementerDone, core.TriggerReviewApproved,
 			core.TriggerGatesPassed, core.TriggerQueueTurn, core.TriggerMerged} {
-			if _, err := x.TransitionNode(done, core.NodeEvent{Trigger: tr}, lim, hdr()); err != nil {
+			if _, err := x.TransitionNode(done, core.NodeEvent{Trigger: tr}, lim, "", hdr()); err != nil {
 				return err
 			}
 		}

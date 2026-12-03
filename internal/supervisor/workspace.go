@@ -238,6 +238,8 @@ func DecideNode(ctx context.Context, db *store.DB, gen *ids.Generator, clk clock
 		if extra, err = rejectPending(ctx, db, n.ID, c.By); err != nil {
 			return err
 		}
+		c.Before = n.BlockedDetail // why it had stopped, kept with the cancel
+		in = c
 	}
 	return s.decideRetrying(ctx, n, in, nil, true, extra...)
 }

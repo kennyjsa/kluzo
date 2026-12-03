@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kennyjsa/kluzo/internal/app"
 )
 
 func TestRun(t *testing.T) {
@@ -119,5 +121,18 @@ func TestRolesCheckUsage(t *testing.T) {
 				t.Errorf("code %d, stderr %q; want code %d containing %q", code, errOut, tt.wantCode, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The status for a person shows why a node stopped, under its line.
+func TestPrintStatusShowsTheBlockedDetail(t *testing.T) {
+	var out bytes.Buffer
+	printStatus(&out, app.StatusOutput{Milestone: "v0.1", Nodes: []app.StatusNode{
+		{Issue: "7", Title: "Hello", State: "blocked", Blocked: "triage", Detail: "the review rounds are over (max 2): 1 unmet criterion (AC1) and 0 open findings"},
+		{Issue: "8", Title: "Done", State: "integrated"},
+	}})
+	want := "#7     blocked (triage) attempt 0 round 0  US$ 0.00  Hello\n       the review rounds are over (max 2): 1 unmet criterion (AC1) and 0 open findings\n#8     integrated"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("status:\n%s\nwant:\n%s", out.String(), want)
 	}
 }

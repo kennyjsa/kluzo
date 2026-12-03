@@ -44,7 +44,7 @@ func TestProposalAndNodeCommands(t *testing.T) {
 	created, _ := json.Marshal(contracts.ProposalCreated{ProposalID: "pp_1", Kind: contracts.ProposalChange, State: contracts.ProposalPending, Blocking: true, Payload: changes})
 	if err := o.db.Tx(ctx, func(x *store.Tx) error {
 		for _, ev := range []core.NodeEvent{{Trigger: core.TriggerDepsSatisfied}, {Trigger: core.TriggerDispatched}, {Trigger: core.TriggerBlock, Reason: core.BlockedProposal}} {
-			if _, err := x.TransitionNode(node, ev, lim, hdr()); err != nil {
+			if _, err := x.TransitionNode(node, ev, lim, "", hdr()); err != nil {
 				return err
 			}
 		}
@@ -132,7 +132,7 @@ func TestNodeCommandOnAnOlderJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`DROP TABLE proposals`, `DELETE FROM schema_migrations WHERE version = 5`} {
+	for _, q := range []string{`DROP TABLE proposals`, `ALTER TABLE nodes DROP COLUMN blocked_detail`, `DELETE FROM schema_migrations WHERE version >= 5`} {
 		if _, err := raw.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -171,12 +171,32 @@ func TestNodeCancelOfAFailedNode(t *testing.T) {
 	}
 	if err := o.db.Tx(ctx, func(x *store.Tx) error {
 		id, _ := h.IDs.New(ids.Event, h.Clock.Now())
-		_, err := x.TransitionNode(node, core.NodeEvent{Trigger: core.TriggerFail}, core.Limits{MaxAttempts: 3}, store.Header{ID: id, TS: h.Clock.Now()})
+		_, err := x.TransitionNode(node, core.NodeEvent{Trigger: core.TriggerFail}, core.Limits{MaxAttempts: 3}, "refs/heads/main moved", store.Header{ID: id, TS: h.Clock.Now()})
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	_ = o.db.Close()
+	// kluzo status says why the node failed (blocked_detail in --json).
+	detail := func(want string) {
+		t.Helper()
+		st, err := Status{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range st.Nodes {
+			if n.Issue != "3" {
+				continue
+			}
+			raw, _ := json.Marshal(n)
+			var got map[string]any
+			_ = json.Unmarshal(raw, &got)
+			if got["blocked_detail"] != want {
+				t.Errorf("node #3 in status --json: %s, want blocked_detail %q", raw, want)
+			}
+		}
+	}
+	detail("refs/heads/main moved")
 	if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: NodeCancel}); err != nil {
 		t.Fatalf("cancel of a failed node: %v", err)
 	}
@@ -194,4 +214,5 @@ func TestNodeCancelOfAFailedNode(t *testing.T) {
 			t.Errorf("node #3 is %s", n.State)
 		}
 	}
+	detail("cancelled by kenny; it was failed: refs/heads/main moved")
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
@@ -222,10 +223,12 @@ func (TipMoved) isInput()     {}
 
 // Move is a transition of the node, in the order it happened. The store
 // replays each one through NextNode with its limits, and must reach To.
+// Detail says why for a person; a move to blocked or failed always has one.
 type Move struct {
 	Event  NodeEvent
 	Limits Limits
 	To     NodeState
+	Detail string
 }
 
 // EffectKind is the kind of an effect of the outbox.
@@ -349,7 +352,7 @@ func (d *decider) move(ev NodeEvent, lim Limits, detail string) error {
 		return err
 	}
 	d.d.Next.Node = next
-	d.d.Moves = append(d.d.Moves, Move{Event: ev, Limits: lim, To: next.State})
+	d.d.Moves = append(d.d.Moves, Move{Event: ev, Limits: lim, To: next.State, Detail: detail})
 	n := len(d.d.Moves)
 	d.effect(Effect{Kind: EffectLabel, Key: fmt.Sprintf("label-%d", n), Label: next.State.Label()})
 	d.effect(Effect{Kind: EffectComment, Key: fmt.Sprintf("comment-%d", n), Body: TransitionComment(from, next, ev, detail)})
@@ -470,6 +473,9 @@ func (d *decider) failed(st FlowStep, in SessionDone) error {
 		cause = ports.CauseNoResult
 	}
 	detail := fmt.Sprintf("%s session: %s", st.Role, cause)
+	if in.State == ports.StateTimeout {
+		detail = st.Role + " session: timed out"
+	}
 	if in.Detail != "" {
 		detail += ": " + in.Detail
 	}
@@ -491,7 +497,7 @@ func (d *decider) implemented(in SessionDone) error {
 	}
 	r := d.run()
 	if res.Status != "done" {
-		return d.block(BlockedTriage, "the implementer gave up (status "+res.Status+")")
+		return d.block(BlockedTriage, gaveUp(res))
 	}
 	r.Implementer, r.Report, r.Responses, r.Head = in.Session, in.Raw, res.Responses, in.Head
 	if in.Base != "" {
@@ -527,13 +533,13 @@ func (d *decider) reviewed(st FlowStep, in SessionDone) error {
 	case TriggerReviewRejected:
 		lim := d.lim
 		lim.MaxReviewRounds = st.MaxRounds
-		if err := d.move(out.Event, lim, fmt.Sprintf("%d open findings", len(r.Findings.Open()))); err != nil {
+		if err := d.move(out.Event, lim, openWork(res, r.Findings)); err != nil {
 			return err
 		}
 		r.Step, r.Rejected, r.RoundBase = st.OnReject, true, r.Head
 		return d.start()
 	default:
-		return d.block(BlockedTriage, fmt.Sprintf("the review rounds are over with %d open findings or unmet criteria", len(r.Findings.Open())))
+		return d.block(BlockedTriage, fmt.Sprintf("the review rounds are over (max %d): %s", st.MaxRounds, openWork(res, r.Findings)))
 	}
 }
 
@@ -550,11 +556,7 @@ func (d *decider) gates(in GatesDone) error {
 	if len(failed) == 0 {
 		return d.advance(r.Step + 1)
 	}
-	names := make([]string, len(failed))
-	for i, g := range failed {
-		names[i] = g.Gate
-	}
-	detail := fmt.Sprintf("gates failed: %v", names)
+	detail := "gates failed: " + gateNames(failed)
 	if st.Fast {
 		lim := d.lim
 		lim.MaxFastRetries = st.MaxRetries
@@ -605,7 +607,7 @@ func (d *decider) rebased(in Rebased) error {
 		return err
 	}
 	if in.Conflict != nil {
-		return d.integrationFailed(in.Conflict, nil, "rebase conflict")
+		return d.integrationFailed(in.Conflict, nil, "rebase conflict in "+strings.Join(in.Conflict.ConflictFiles, ", "))
 	}
 	r := d.run()
 	r.Head, r.Tip = in.Head, in.Tip
@@ -626,7 +628,7 @@ func (d *decider) freshGates(in GatesDone) error {
 	}
 	failed := slices.DeleteFunc(slices.Clone(in.Results), func(g ports.GateResult) bool { return g.State == ports.GatePassed })
 	if len(failed) > 0 {
-		return d.integrationFailed(&IntegrationFailure{Freshness: in.Changed}, failed, "freshness gates failed")
+		return d.integrationFailed(&IntegrationFailure{Freshness: in.Changed}, failed, "freshness gates failed: "+gateNames(failed))
 	}
 	d.effect(Effect{Kind: EffectMerge, Key: "merge"})
 	return nil
@@ -676,4 +678,58 @@ func (f Flow) FullGates() []string {
 		}
 	}
 	return out
+}
+
+// gateNames lists failed gates with how they failed, for a person.
+func gateNames(failed []ports.GateResult) string {
+	out := make([]string, len(failed))
+	for i, g := range failed {
+		out[i] = fmt.Sprintf("%s (%s, exit %d)", g.Gate, g.State, g.ExitCode)
+	}
+	return strings.Join(out, ", ")
+}
+
+// gaveUp is why the implementer gave up, in its own words.
+func gaveUp(res NodeResult) string {
+	out := "the implementer gave up (status " + res.Status
+	if res.Reason != "" {
+		out += ", reason " + res.Reason
+	}
+	out += ")"
+	if s := strings.TrimSpace(res.Summary); s != "" {
+		out += ": " + s
+	}
+	return out
+}
+
+// openWork is what keeps a review from approving the node: the criteria the
+// reviewer judged unmet and the blocking or major findings still open.
+func openWork(res ReviewResult, fs Findings) string {
+	var unmet []string
+	for _, c := range res.Criteria {
+		if !c.Met {
+			unmet = append(unmet, c.ID)
+		}
+	}
+	open := fs.Open()
+	parts := []string{fmt.Sprintf("%d unmet %s", len(unmet), plural(len(unmet), "criterion", "criteria"))}
+	if len(unmet) > 0 {
+		parts[0] += " (" + strings.Join(unmet, ", ") + ")"
+	}
+	findings := fmt.Sprintf("%d open %s", len(open), plural(len(open), "finding", "findings"))
+	if len(open) > 0 {
+		each := make([]string, len(open))
+		for i, f := range open {
+			each[i] = fmt.Sprintf("%s %s at %s:%d: %s", f.ID, f.Severity, f.File, f.Line, f.Message)
+		}
+		findings += " (" + strings.Join(each, "; ") + ")"
+	}
+	return strings.Join(append(parts, findings), " and ")
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

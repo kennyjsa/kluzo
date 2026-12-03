@@ -22,6 +22,14 @@ func RunCI(t *testing.T, env Env) {
 	sha := env.Commit(t, branch)
 	lint, build, test := env.Prefix+"-lint", env.Prefix+"-build", env.Prefix+"-test"
 
+	// readsChecks skips, before it writes anything, a case that reads checks
+	// a CI without check runs cannot read.
+	readsChecks := func(t *testing.T) {
+		t.Helper()
+		if env.NoCheckRuns != "" {
+			t.Skip(env.NoCheckRuns)
+		}
+	}
 	check := func(t *testing.T, required []string) []ports.CheckRun {
 		t.Helper()
 		env.settle(t)
@@ -33,6 +41,7 @@ func RunCI(t *testing.T, env Env) {
 	}
 
 	t.Run("a required check that has not reported is pending", func(t *testing.T) {
+		readsChecks(t)
 		want := []ports.CheckRun{{Name: lint, State: ports.CheckPending}}
 		if diff := cmp.Diff(want, check(t, []string{lint})); diff != "" {
 			t.Errorf("Checks (-want +got):\n%s", diff)
@@ -40,6 +49,7 @@ func RunCI(t *testing.T, env Env) {
 	})
 
 	t.Run("states and selection", func(t *testing.T) {
+		readsChecks(t)
 		env.Report(t, sha, ports.CheckRun{Name: lint, State: ports.CheckPassed, URL: "https://ci.example/lint"})
 		env.Report(t, sha, ports.CheckRun{Name: build, State: ports.CheckFailed, URL: "https://ci.example/build"})
 		env.Report(t, sha, ports.CheckRun{Name: test, State: ports.CheckPending})
@@ -57,6 +67,7 @@ func RunCI(t *testing.T, env Env) {
 	})
 
 	t.Run("the latest report of a check wins", func(t *testing.T) {
+		readsChecks(t)
 		env.Report(t, sha, ports.CheckRun{Name: build, State: ports.CheckPassed, URL: "https://ci.example/build"})
 		want := []ports.CheckRun{{Name: build, State: ports.CheckPassed}}
 		if diff := cmp.Diff(want, check(t, []string{build})); diff != "" {

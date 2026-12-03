@@ -96,13 +96,17 @@ func (t *Tx) projectNodeTransition(e Event) error {
 	if err := decodePayload(e, &p); err != nil {
 		return err
 	}
-	prev := ""
+	prev, detail := "", ""
 	if p.To == string(core.NodeBlocked) {
 		prev = p.From // where to return to when unblocked
 	}
+	switch core.NodeState(p.To) {
+	case core.NodeBlocked, core.NodeFailed, core.NodeCancelled:
+		detail = p.Detail // why the node stopped, until it goes back to work
+	}
 	res, err := t.tx.ExecContext(t.ctx,
-		`UPDATE nodes SET state = ?, prev_state = NULLIF(?, ''), blocked_reason = NULLIF(?, ''), attempt = ?, round = ?, updated_at = ? WHERE id = ? AND state = ?`,
-		p.To, prev, p.BlockedReason, p.Attempt, p.Round, formatTS(e.TS), e.NodeID, p.From)
+		`UPDATE nodes SET state = ?, prev_state = NULLIF(?, ''), blocked_reason = NULLIF(?, ''), blocked_detail = NULLIF(?, ''), attempt = ?, round = ?, updated_at = ? WHERE id = ? AND state = ?`,
+		p.To, prev, p.BlockedReason, detail, p.Attempt, p.Round, formatTS(e.TS), e.NodeID, p.From)
 	return expectOne(res, err, fmt.Sprintf("node %s is not in state %q", e.NodeID, p.From))
 }
 

@@ -30,7 +30,7 @@ Um único formato de evento serve para três coisas:
 | `workspace.created` | `{id, branch, base_sha, profile?, budget_usd_micros?, milestone_ref?}` (dados iniciais; o estado nasce vazio e a transição `create` o leva a `refining`) |
 | `workspace.transition` | `{from, to, reason}` |
 | `node.added` | `{issue_ref, title, areas, budget}` (o nó nasce `planned`; o id vai no `node` do envelope) |
-| `node.transition` | `{from, to, reason, attempt, round, blocked_reason?}` |
+| `node.transition` | `{from, to, reason, attempt, round, blocked_reason?, detail?}` (`detail`: o motivo para uma pessoa; sempre presente na ida para `blocked` ou `failed` — o finding ou critério, a causa da sessão com o trecho do erro, o gate, a adulteração — e no cancelamento, com quem cancelou e o motivo anterior) |
 | `node.flow` | `{step, run}` (progresso do nó no flow de nó — etapa, findings, sessão a retomar, commits da rodada — gravado a cada decisão; projetado em `nodes.step_index` e `nodes.flow`) |
 | `plan.approved` | `{plan_version, created_issues: [n], by}` |
 | `edge.added` | `{from, to, kind, source}` |

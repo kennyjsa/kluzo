@@ -20,11 +20,11 @@ func jsonOf(v any) json.RawMessage {
 }
 
 // TransitionNode moves a node through core's state machine and journals the
-// move. The node is loaded, core.NextNode decides, and one node.transition
+// move, with its detail for a person. The node is loaded, core.NextNode decides, and one node.transition
 // event (plus its projection and effects) is written. If the machine refuses
 // the move (core.ErrInvalidTransition, core.ErrLimitReached), nothing is
 // written and the error is returned as is.
-func (t *Tx) TransitionNode(nodeID string, ev core.NodeEvent, lim core.Limits, h Header, effects ...EffectSpec) (core.Node, error) {
+func (t *Tx) TransitionNode(nodeID string, ev core.NodeEvent, lim core.Limits, detail string, h Header, effects ...EffectSpec) (core.Node, error) {
 	cur, err := t.node(nodeID)
 	if err != nil {
 		return core.Node{}, err
@@ -37,7 +37,7 @@ func (t *Tx) TransitionNode(nodeID string, ev core.NodeEvent, lim core.Limits, h
 		Header: h, Kind: contracts.EventNodeTransition, NodeID: nodeID,
 		Payload: jsonOf(contracts.NodeTransition{
 			From: string(cur.State), To: string(next.State), Reason: string(ev.Trigger),
-			Attempt: next.Attempt, Round: next.Round, BlockedReason: string(next.BlockedReason),
+			Attempt: next.Attempt, Round: next.Round, BlockedReason: string(next.BlockedReason), Detail: detail,
 		}),
 	}, effects...)
 	if err != nil {

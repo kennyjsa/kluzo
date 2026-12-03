@@ -40,8 +40,8 @@ func TestMigrations(t *testing.T) {
 	}
 	var n int
 	must(t, d.sql.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n))
-	if n != 5 {
-		t.Errorf("migrations applied = %d, want 5", n)
+	if n != 6 {
+		t.Errorf("migrations applied = %d, want 6", n)
 	}
 
 	// A database from a newer binary is refused rather than misread.
@@ -71,7 +71,7 @@ func TestTxRollsBackEverything(t *testing.T) {
 
 	boom := errors.New("boom")
 	err := d.Tx(context.Background(), func(x *Tx) error {
-		if _, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, hdr(4),
+		if _, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, "", hdr(4),
 			EffectSpec{ID: "ef_1", Kind: "tracker.set_label", Key: "label", Payload: payload(map[string]string{"label": "orch/ready"})}); err != nil {
 			return err
 		}
@@ -100,7 +100,7 @@ func TestTxRollsBackEverything(t *testing.T) {
 			}
 		}()
 		_ = d.Tx(context.Background(), func(x *Tx) error {
-			_, _ = x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, hdr(5))
+			_, _ = x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, "", hdr(5))
 			panic("crash")
 		})
 	}()
@@ -116,7 +116,7 @@ func TestAppendWritesJournalProjectionAndEffectsTogether(t *testing.T) {
 
 	var seq int64
 	tx(t, d, func(x *Tx) error {
-		next, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, hdr(4),
+		next, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, "", hdr(4),
 			EffectSpec{ID: "ef_1", Kind: "tracker.set_label", Key: "label", Payload: payload(map[string]string{"label": "orch/ready"})},
 			EffectSpec{ID: "ef_2", Kind: "tracker.comment", Key: "comment", Payload: payload(map[string]string{"body": "ready"})})
 		if next.State != core.NodeReady {
@@ -186,7 +186,7 @@ func TestProjectionRejectsStaleTransition(t *testing.T) {
 		})
 	}
 	if err := d.Tx(context.Background(), func(x *Tx) error {
-		_, err := x.TransitionNode("nd_9", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, hdr(6))
+		_, err := x.TransitionNode("nd_9", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, "", hdr(6))
 		return err
 	}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("transition of an unknown node: error = %v, want ErrNotFound", err)
@@ -217,7 +217,7 @@ func TestOutbox(t *testing.T) {
 	createWorkspace(t, d, 1)
 	addNode(t, d, 3, "nd_1", "1")
 	tx(t, d, func(x *Tx) error {
-		_, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, hdr(4),
+		_, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, limits, "", hdr(4),
 			EffectSpec{ID: "ef_a", Kind: "tracker.comment", Key: "a", Payload: payload("a")},
 			EffectSpec{ID: "ef_b", Kind: "tracker.comment", Key: "b", Payload: payload("b")},
 			EffectSpec{ID: "ef_c", Kind: "tracker.comment", Key: "c", Payload: payload("c")})
@@ -306,8 +306,8 @@ func TestMigrationRebuildsNewProjections(t *testing.T) {
 		}
 		return nil
 	})
-	// Back to version 2: no sessions nor gate_runs table, no cost.
-	for _, q := range []string{`DROP TABLE proposals`, `DROP TABLE sessions`, `DROP TABLE gate_runs`, `UPDATE nodes SET cost_usd_micros = 0`, `UPDATE workspace SET cost_usd_micros = 0`, `DELETE FROM schema_migrations WHERE version >= 3`} {
+	// Back to version 2: no sessions nor gate_runs table, no cost, no detail.
+	for _, q := range []string{`ALTER TABLE nodes DROP COLUMN blocked_detail`, `DROP TABLE proposals`, `DROP TABLE sessions`, `DROP TABLE gate_runs`, `UPDATE nodes SET cost_usd_micros = 0`, `UPDATE workspace SET cost_usd_micros = 0`, `DELETE FROM schema_migrations WHERE version >= 3`} {
 		_, err := d.sql.Exec(q)
 		must(t, err)
 	}
@@ -452,7 +452,7 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 	must(t, ro.Close())
 	d = openAt(t, path)
-	_, err = d.sql.Exec(`DELETE FROM schema_migrations WHERE version = 5`)
+	_, err = d.sql.Exec(`DELETE FROM schema_migrations WHERE version = 6`)
 	must(t, err)
 	must(t, d.Close())
 	if _, err := OpenReadOnly(ctx, path); !errors.Is(err, ErrSchema) {
