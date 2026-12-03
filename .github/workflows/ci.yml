@@ -1,5 +1,7 @@
 name: ci
 
+# Runs once per commit (ADR 0026): on push to main and milestone/**, and on
+# the pull request of any other branch.
 on:
   push:
     branches: [main, "milestone/**"]
@@ -10,18 +12,14 @@ permissions:
 
 jobs:
   check:
+    if: github.event_name == 'push' || !startsWith(github.head_ref, 'milestone/')
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # The two Go versions supported by the Go team (docs/architecture/stack.md).
-        go: ["1.26", "1.27"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      # The Go toolchain is pinned in go.mod (ADR 0026).
+      - uses: actions/setup-go@v6
         with:
-          go-version: ${{ matrix.go }}
-          check-latest: true
+          go-version-file: go.mod
       - name: Lint
         uses: golangci/golangci-lint-action@v8
         with:

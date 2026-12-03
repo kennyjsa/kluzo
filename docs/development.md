@@ -4,7 +4,7 @@ Como compilar, testar e contribuir com o Kluzo. Vale para humanos e agentes.
 
 ## Requisitos
 
-- Go (a versão fica fixada em `go.mod`).
+- Go: a versão fica fixada no `toolchain` do `go.mod` (ADR 0026); com `GOTOOLCHAIN=auto`, o padrão, o `go` baixa essa versão sozinho.
 - `git` 2.38 ou mais novo (worktrees e `merge --no-ff`).
 - Node LTS, só para desenvolver a web (`web/`).
 - `golangci-lint`.

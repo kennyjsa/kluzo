@@ -2,6 +2,8 @@ module github.com/kennyjsa/kluzo
 
 go 1.26.0
 
+toolchain go1.26.11
+
 require (
 	github.com/bradleyfalzon/ghinstallation/v2 v2.19.0
 	github.com/goccy/go-yaml v1.19.2
