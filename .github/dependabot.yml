@@ -1,0 +1,8 @@
+# Module dependencies only; the Go toolchain in go.mod is bumped as a
+# security fix when make vuln flags it (ADR 0026).
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly

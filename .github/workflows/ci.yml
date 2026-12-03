@@ -1,0 +1,36 @@
+name: ci
+
+# Runs once per commit (ADR 0026): on push to main and milestone/**, and on
+# the pull request of any other branch.
+on:
+  push:
+    branches: [main, "milestone/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'push' || !startsWith(github.head_ref, 'milestone/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The Go toolchain is pinned in go.mod (ADR 0026).
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.15
+      - name: Architecture rules
+        run: make arch
+      - name: Tests
+        run: make test
+      - name: Vulnerabilities
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          make vuln
+      - name: Build all platforms
+        run: make dist
