@@ -37,6 +37,9 @@ type NodeRow struct {
 	State         core.NodeState
 	PrevState     core.NodeState
 	BlockedReason core.BlockedReason
+	// BlockedDetail is why the node is blocked, failed or cancelled, for a
+	// person (the detail of the move); empty while it works.
+	BlockedDetail string
 	Areas         []string
 	Attempt       int
 	Round         int
@@ -148,12 +151,12 @@ func (d *DB) gateRunRows(ctx context.Context) ([]GateRunRow, error) {
 func (d *DB) nodeRows(ctx context.Context) ([]NodeRow, error) {
 	var out []NodeRow
 	err := each(ctx, d.sql,
-		`SELECT id, issue_ref, title, state, COALESCE(prev_state, ''), COALESCE(blocked_reason, ''), areas, attempt, round, budget, COALESCE(merged_sha, ''), cost_usd_micros, COALESCE(flow, ''), updated_at
+		`SELECT id, issue_ref, title, state, COALESCE(prev_state, ''), COALESCE(blocked_reason, ''), COALESCE(blocked_detail, ''), areas, attempt, round, budget, COALESCE(merged_sha, ''), cost_usd_micros, COALESCE(flow, ''), updated_at
 		   FROM nodes ORDER BY id`, nil,
 		func(rows *sql.Rows) error {
 			var n NodeRow
 			var state, prev, reason, areas, budget, flow string
-			if err := rows.Scan(&n.ID, &n.IssueRef, &n.Title, &state, &prev, &reason, &areas, &n.Attempt, &n.Round, &budget, &n.MergedSHA, &n.CostUSDMicros, &flow, &n.UpdatedAt); err != nil {
+			if err := rows.Scan(&n.ID, &n.IssueRef, &n.Title, &state, &prev, &reason, &n.BlockedDetail, &areas, &n.Attempt, &n.Round, &budget, &n.MergedSHA, &n.CostUSDMicros, &flow, &n.UpdatedAt); err != nil {
 				return err
 			}
 			if flow != "" {

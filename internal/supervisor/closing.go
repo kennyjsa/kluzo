@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -132,14 +133,25 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 }
 
 // prBody is the description of the PR milestone → main in v0.1: the nodes
-// integrated, and that the merge is human.
+// integrated, the nodes not delivered (cancelled) with why, and that the
+// merge is human.
 func prBody(milestone string, nodes []store.NodeRow) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Milestone %s, delivered by Kluzo.\n\n", milestone)
+	var cancelled []store.NodeRow
 	for _, n := range nodes {
-		if n.State == core.NodeIntegrated {
+		switch n.State {
+		case core.NodeIntegrated:
 			fmt.Fprintf(&b, "- #%s %s (merge %s)\n", n.IssueRef, n.Title, short(n.MergedSHA))
+		case core.NodeCancelled:
+			cancelled = append(cancelled, n)
 		}
+	}
+	if len(cancelled) > 0 {
+		b.WriteString("\n### Not delivered\n\n")
+	}
+	for _, n := range cancelled {
+		fmt.Fprintf(&b, "- #%s %s: %s\n", n.IssueRef, n.Title, cmp.Or(n.BlockedDetail, "cancelled"))
 	}
 	b.WriteString("\nThe merge into the main branch is yours. A merge commit keeps each node revertible (ADR 0009).\n")
 	return b.String()

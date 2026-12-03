@@ -86,7 +86,7 @@ func transitionNode(t *testing.T, d *DB, n int, id string, ev core.NodeEvent) co
 	t.Helper()
 	var next core.Node
 	tx(t, d, func(x *Tx) (err error) {
-		next, err = x.TransitionNode(id, ev, limits, hdr(n))
+		next, err = x.TransitionNode(id, ev, limits, "", hdr(n))
 		return err
 	})
 	return next

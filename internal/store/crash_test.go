@@ -109,7 +109,7 @@ func script() []scriptStep {
 	tr := func(n int, trig core.NodeTrigger, lbl string) scriptStep {
 		id := fmt.Sprintf("%04d", n)
 		return scriptStep{events: []string{"ev_" + id}, effects: 1, run: func(x *Tx) error {
-			_, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: trig}, limits, hdr(n), label(id, lbl))
+			_, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: trig}, limits, "", hdr(n), label(id, lbl))
 			return err
 		}}
 	}

@@ -53,8 +53,9 @@ type Retry struct{ By string }
 
 // Cancel is a person removing the node from the milestone. The node must not
 // be in the middle of work (running, in review, gating or integrating); a
-// failed node leaves the milestone only this way (state-machine.md).
-type Cancel struct{ By string }
+// failed node leaves the milestone only this way (state-machine.md). Before is
+// the detail the node was blocked or failed with, which the cancel keeps.
+type Cancel struct{ By, Before string }
 
 func (ProposalDecided) isInput() {}
 func (Unblock) isInput()         {}
@@ -145,5 +146,13 @@ func (d *decider) cancel(in Cancel) error {
 	case NodeRunning, NodeInReview, NodeGating, NodeIntegrating:
 		return fmt.Errorf("%w: the node is %s: pause the workspace and wait for the work in flight, or block it first", ErrInvalidTransition, s)
 	}
-	return d.move(NodeEvent{Trigger: TriggerCancel}, d.lim, "cancelled by "+in.By)
+	detail := "cancelled by " + in.By
+	if n := d.node(); in.Before != "" && (n.State == NodeBlocked || n.State == NodeFailed) {
+		was := string(n.State)
+		if n.State == NodeBlocked {
+			was += " (" + string(n.BlockedReason) + ")"
+		}
+		detail += "; it was " + was + ": " + in.Before
+	}
+	return d.move(NodeEvent{Trigger: TriggerCancel}, d.lim, detail)
 }

@@ -176,10 +176,12 @@ type StatusInput struct{ ConfigDir, Milestone string }
 
 // StatusNode is a node in the status.
 type StatusNode struct {
-	Issue    string  `json:"issue"`
-	Title    string  `json:"title"`
-	State    string  `json:"state"`
-	Blocked  string  `json:"blocked_reason,omitempty"`
+	Issue   string `json:"issue"`
+	Title   string `json:"title"`
+	State   string `json:"state"`
+	Blocked string `json:"blocked_reason,omitempty"`
+	// Detail is why the node is blocked, failed or cancelled, for a person.
+	Detail   string  `json:"blocked_detail,omitempty"`
 	Attempt  int     `json:"attempt"`
 	Round    int     `json:"round"`
 	CostUSD  float64 `json:"cost_usd"`
@@ -282,7 +284,7 @@ func status(milestone string, s store.Snapshot) StatusOutput {
 	out := StatusOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State), Branch: w.Branch, BranchOK: string(w.Milestone),
 		PR: w.PR.URL, CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros), Nodes: []StatusNode{}}
 	for _, n := range s.Nodes {
-		out.Nodes = append(out.Nodes, StatusNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Blocked: string(n.BlockedReason),
+		out.Nodes = append(out.Nodes, StatusNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Blocked: string(n.BlockedReason), Detail: n.BlockedDetail,
 			Attempt: n.Attempt, Round: n.Round, CostUSD: config.USD(n.CostUSDMicros), MergeSHA: n.MergedSHA})
 	}
 	return out

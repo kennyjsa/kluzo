@@ -483,7 +483,7 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 			if err != nil {
 				return err
 			}
-			got, err := t.TransitionNode(n.ID, m.Event, m.Limits, h)
+			got, err := t.TransitionNode(n.ID, m.Event, m.Limits, m.Detail, h)
 			if err != nil {
 				return err
 			}

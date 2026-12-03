@@ -459,6 +459,9 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 			state += " (" + n.Blocked + ")"
 		}
 		printf(w, "#%-5s %-14s attempt %d round %d  US$ %.2f  %s\n", n.Issue, state, n.Attempt, n.Round, n.CostUSD, n.Title)
+		if n.Detail != "" {
+			printf(w, "       %s\n", n.Detail)
+		}
 	}
 	if len(s.Failed) > 0 {
 		printf(w, "\nfailed effects (fix the cause, then `kluzo effect retry <id>`):\n")

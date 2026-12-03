@@ -93,7 +93,7 @@ func TestNodeTransitions(t *testing.T) {
 				want, wantErr := core.NextNode(cur, ev, limits)
 				var got core.Node
 				err := d.Tx(context.Background(), func(x *Tx) (err error) {
-					got, err = x.TransitionNode("nd_1", ev, limits, hdr(n))
+					got, err = x.TransitionNode("nd_1", ev, limits, "", hdr(n))
 					return err
 				})
 
@@ -145,7 +145,7 @@ func TestNodeLimitWritesNothing(t *testing.T) {
 	}
 	before := len(events(t, d))
 	err := d.Tx(context.Background(), func(x *Tx) error {
-		_, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerReviewRejected}, core.Limits{MaxAttempts: 3, MaxReviewRounds: 1}, hdr(n))
+		_, err := x.TransitionNode("nd_1", core.NodeEvent{Trigger: core.TriggerReviewRejected}, core.Limits{MaxAttempts: 3, MaxReviewRounds: 1}, "", hdr(n))
 		return err
 	})
 	if !errors.Is(err, core.ErrLimitReached) {
@@ -356,5 +356,39 @@ func TestRebuildPagesThroughLongJournals(t *testing.T) {
 	must(t, d.Rebuild(context.Background()))
 	if diff := cmp.Diff(want, snapshot(t, d)); diff != "" {
 		t.Errorf("rebuild after %d events:\n%s", replayPage+10, diff)
+	}
+}
+
+// The detail of a move that stops the node is projected for kluzo status,
+// cleared when the node goes back to work, and kept by a cancel.
+func TestTransitionProjectsTheBlockedDetail(t *testing.T) {
+	d := openAt(t, t.TempDir()+"/state.db")
+	createWorkspace(t, d, 1)
+	addNode(t, d, 3, "nd_1", "1")
+	move := func(n int, ev core.NodeEvent, detail string) string {
+		t.Helper()
+		tx(t, d, func(x *Tx) error {
+			_, err := x.TransitionNode("nd_1", ev, limits, detail, hdr(n))
+			return err
+		})
+		return snapshot(t, d).Nodes[0].BlockedDetail
+	}
+	if got := move(4, core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, "dependencies integrated"); got != "" {
+		t.Errorf("ready: detail %q, want none", got)
+	}
+	if got := move(5, core.NodeEvent{Trigger: core.TriggerBlock, Reason: core.BlockedTriage}, "1 unmet criterion (AC1)"); got != "1 unmet criterion (AC1)" {
+		t.Errorf("blocked: detail %q", got)
+	}
+	if got := move(6, core.NodeEvent{Trigger: core.TriggerUnblock}, "unblocked by kenny"); got != "" {
+		t.Errorf("unblocked: detail %q, want none", got)
+	}
+	if got := move(7, core.NodeEvent{Trigger: core.TriggerCancel}, "cancelled by kenny"); got != "cancelled by kenny" {
+		t.Errorf("cancelled: detail %q", got)
+	}
+	var p contracts.NodeTransition
+	evs := events(t, d)
+	must(t, json.Unmarshal(evs[len(evs)-1].Payload, &p))
+	if p.Detail != "cancelled by kenny" {
+		t.Errorf("node.transition = %+v", p)
 	}
 }

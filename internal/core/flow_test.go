@@ -51,6 +51,7 @@ func play(t *testing.T, inputs ...Input) (NodeFlow, []Decision) {
 		if err != nil {
 			t.Fatalf("input %d (%T): %v", i, in, err)
 		}
+		explained(t, d)
 		s, ds = d.Next, append(ds, d)
 	}
 	return s, ds
@@ -151,6 +152,34 @@ func TestFlowRoundsOver(t *testing.T) {
 	}
 }
 
+// The detail of the triage counts the unmet criteria too: rounds over with
+// AC1 unmet and no finding open is not "0 open findings" (smoke-2).
+func TestFlowRoundsOverWithAnUnmetCriterion(t *testing.T) {
+	s, ds := play(t, Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, false),
+		implDone(0), gates(1, ports.GatePassed), review(2, false))
+	if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedTriage || len(s.Run.Findings.Open()) != 0 {
+		t.Fatalf("node = %+v, open %v", s.Node, s.Run.Findings.Open())
+	}
+	last := ds[len(ds)-1]
+	want := "the review rounds are over (max 2): 1 unmet criterion (AC1) and 0 open findings"
+	if got := last.Moves[0].Detail; got != want {
+		t.Errorf("detail = %q, want %q", got, want)
+	}
+	for _, e := range last.Effects {
+		if (e.Kind == EffectNotify || e.Kind == EffectComment) && !strings.Contains(e.Body, want) {
+			t.Errorf("%s body = %q, want the detail", e.Kind, e.Body)
+		}
+	}
+	// With a finding still open, both are counted, the finding with where
+	// and what.
+	_, ds = play(t, Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, true, blockingFinding),
+		implDone(0), gates(1, ports.GatePassed), review(2, false))
+	want = "the review rounds are over (max 2): 1 unmet criterion (AC1) and 1 open finding (F1 blocking at a.go:1: bug)"
+	if got := ds[len(ds)-1].Moves[0].Detail; got != want {
+		t.Errorf("detail = %q, want %q", got, want)
+	}
+}
+
 func TestFlowFastGateRed(t *testing.T) {
 	s, ds := play(t, Dispatch{}, implDone(0), gates(1, ports.GateFailed))
 	if s.Node.State != NodeRunning || s.Node.Attempt != 1 || s.Run.FastGateFailures != 1 || s.Run.Step != 0 || len(s.Run.GateFailures) != 1 {
@@ -227,9 +256,16 @@ func TestFlowEndings(t *testing.T) {
 	if s.Node.State != NodeFailed {
 		t.Errorf("tampered: %+v", s.Node)
 	}
-	s, _ = play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateFinished, Raw: json.RawMessage(`{"status":"failed","reason":"x"}`)})
+	s, ds := play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateFinished, Raw: json.RawMessage(`{"status":"failed","reason":"x","summary":"the API is missing"}`)})
 	if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedTriage {
 		t.Errorf("implementer gave up: %+v", s.Node)
+	}
+	if got, want := ds[1].Moves[0].Detail, "the implementer gave up (status failed, reason x): the API is missing"; got != want {
+		t.Errorf("gave up: detail %q, want %q", got, want)
+	}
+	s, ds = play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateTimeout})
+	if got := ds[1].Moves[0].Detail; s.Node.BlockedReason != BlockedTriage || got != "implementer session: timed out" {
+		t.Errorf("timeout: node %+v, detail %q", s.Node, got)
 	}
 	s, _ = play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateFinished})
 	if s.Node.BlockedReason != BlockedTriage {
@@ -540,7 +576,22 @@ func blockedForProposal(t *testing.T) (NodeFlow, []Decision) {
 // applyTo applies one input to s.
 func applyTo(t *testing.T, s NodeFlow, in Input) (Decision, error) {
 	t.Helper()
-	return Apply(s, in, testFlow, flowLimits)
+	d, err := Apply(s, in, testFlow, flowLimits)
+	if err == nil {
+		explained(t, d)
+	}
+	return d, err
+}
+
+// explained checks that every move to blocked or failed says why, for a
+// person.
+func explained(t *testing.T, d Decision) {
+	t.Helper()
+	for _, m := range d.Moves {
+		if (m.To == NodeBlocked || m.To == NodeFailed) && strings.TrimSpace(m.Detail) == "" {
+			t.Errorf("move %s → %s without a detail", m.Event.Trigger, m.To)
+		}
+	}
 }
 
 // The decision of a person on the proposal (ADR 0020, v0.1 item 10b): the
@@ -631,6 +682,20 @@ func TestFlowHumanExits(t *testing.T) {
 	failed := NodeFlow{Node: Node{State: NodeFailed, Attempt: 1}}
 	if d, err := applyTo(t, failed, Cancel{By: "kenny"}); err != nil || d.Next.Node.State != NodeCancelled || !slices.Contains(kindsOf(d), EffectCleanupNode) {
 		t.Errorf("cancel a failed node: %+v %v %v", d.Next.Node, kindsOf(d), err)
+	}
+	// The cancel says who, and keeps why the node had stopped.
+	for _, c := range []struct {
+		from NodeFlow
+		want string
+	}{
+		{failed, "cancelled by kenny; it was failed: the session changed the repository"},
+		{s, "cancelled by kenny; it was blocked (triage): the session changed the repository"},
+		{NodeFlow{Node: Node{State: NodePlanned}}, "cancelled by kenny"},
+	} {
+		d, err := applyTo(t, c.from, Cancel{By: "kenny", Before: "the session changed the repository"})
+		if err != nil || d.Moves[0].Detail != c.want {
+			t.Errorf("cancel from %s: detail %q, want %q (%v)", c.from.Node.State, d.Moves[0].Detail, c.want, err)
+		}
 	}
 	for _, in := range []Input{Unblock{}, Retry{}} {
 		if _, err := applyTo(t, failed, in); !errors.Is(err, ErrInvalidTransition) {

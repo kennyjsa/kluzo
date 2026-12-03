@@ -166,6 +166,8 @@ type NodeCheck struct {
 // NodeResult is the part of the node-result the core judges.
 type NodeResult struct {
 	Status    string              `json:"status"`
+	Summary   string              `json:"summary"`
+	Reason    string              `json:"reason"` // why the implementer gave up (status failed)
 	Criteria  []CriterionEvidence `json:"criteria"`
 	Responses []Response          `json:"responses"`
 }

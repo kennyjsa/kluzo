@@ -34,6 +34,10 @@ type Env struct {
 	// Settle waits until what was just written is visible to reads (the
 	// tracker's event feed is eventually consistent). Nil means no wait.
 	Settle func(t *testing.T)
+	// NoCheckRuns, when set, is why the CI cannot read check runs (a
+	// personal token: only a GitHub App can): the cases that read them skip
+	// with it (docs/development.md).
+	NoCheckRuns string
 }
 
 func (e Env) settle(t *testing.T) {
