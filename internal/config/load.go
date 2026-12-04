@@ -122,6 +122,7 @@ func parseConfig(file string, data []byte) (*Config, Errors) {
 	if errs != nil {
 		return nil, errs
 	}
+	cfg.src = src
 	cfg.validate(src.report(&errs))
 	return &cfg, errs
 }

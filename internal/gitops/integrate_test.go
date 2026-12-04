@@ -282,3 +282,22 @@ func TestCommitFile(t *testing.T) {
 		t.Errorf("Head of a missing branch: %v", err)
 	}
 }
+
+// FilesAt lists the tree of a commit, fetching it when only the remote has it.
+func TestFilesAt(t *testing.T) {
+	ctx := context.Background()
+	g := newGit()
+	repo, r := withRemote(t, g)
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, g, "", "clone", "-q", r.URL, other)
+	remoteOnly := commit(t, g, other, map[string]string{"docs/a.md": "a\n", "b.txt": "b\n"})
+	git(t, g, other, "push", "-q", "origin", "HEAD:refs/heads/feature")
+
+	got, err := g.FilesAt(ctx, repo, r, "feature", remoteOnly)
+	if err != nil || !slices.Contains(got, "docs/a.md") || !slices.Contains(got, "b.txt") {
+		t.Errorf("FilesAt = %v, %v; want the files of the remote commit", got, err)
+	}
+	if _, err := g.FilesAt(ctx, repo, r, "feature", strings.Repeat("0", 40)); err == nil {
+		t.Error("an unknown commit: want an error")
+	}
+}

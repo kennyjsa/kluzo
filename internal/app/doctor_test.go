@@ -197,3 +197,28 @@ func TestSessionHostCredentials(t *testing.T) {
 		t.Error("no HOME passed")
 	}
 }
+
+// The doctor judges the shape of references, not their existence: it has no
+// base commit.
+func TestDoctorChecksTheShapeOfReferences(t *testing.T) {
+	dir, cfg, raw := doctorConfig(t)
+	none := func(context.Context, string, string) ([]string, error) { return nil, nil }
+	env := []string{"HOME=" + t.TempDir()}
+	doctor := func(refs string) DoctorOutput {
+		if err := os.WriteFile(cfg, append(append([]byte(nil), raw...), refs...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := greenDoctor(t, env, none).Execute(context.Background(), DoctorInput{Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := doctor("\nreferences:\n  - { path: \"does/not/exist.md\" }\n"); !out.OK() {
+		t.Errorf("a path that may not exist: %+v", out)
+	}
+	out := doctor("\nreferences:\n  - { path: \"/etc/passwd\" }\n  - { path: \"../up.md\" }\n")
+	if out.OK() || len(out.Invalid) != 2 || !strings.Contains(out.Invalid[0], "kluzo.yaml:") || !strings.Contains(out.Invalid[0], "references[0].path") || !strings.Contains(out.Invalid[1], "references[1].path") {
+		t.Errorf("invalid = %v", out.Invalid)
+	}
+}

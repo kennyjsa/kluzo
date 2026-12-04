@@ -117,6 +117,15 @@ var cases = []goldenCase{
 		t.Previous = &PreviousAttempt{Attempt: 1, Facts: []string{"Ended in a gate failure (test).", "Changed 3 files."}}
 		return t
 	}},
+	{"implementer-references", "implementer", func() Task {
+		t := baseTask("implement")
+		t.Focus.References = []Reference{
+			{Path: "docs/contracts/", Note: "contracts; they rule over the other docs"},
+			{Path: "docs/architecture/packages.md"},
+			{Path: "docs/development.md", Note: "Definition of Done"},
+		}
+		return t
+	}},
 	{"implementer-triage", "implementer", func() Task {
 		t := baseTask("implement")
 		t.Attempt = 2
@@ -587,5 +596,40 @@ func TestProjectRulesSegment(t *testing.T) {
 	b, _ := Build(in, fixedNonce)
 	if a.Manifest(Runtime{}).Segments.Rules == b.Manifest(Runtime{}).Segments.Rules {
 		t.Error("rules hash did not change")
+	}
+}
+
+// The references change the task segment and nothing else: the hashes of the
+// protocol and of the role stay (F33).
+func TestReferencesChangeOnlyTheTaskSegment(t *testing.T) {
+	build := func(refs ...Reference) SegmentHashes {
+		task := baseTask("implement")
+		task.Focus.References = refs
+		p, err := Build(input(t, "implementer", task), fixedNonce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Manifest(Runtime{}).Segments
+	}
+	none, one, other := build(), build(Reference{Path: "docs/a.md"}), build(Reference{Path: "docs/a.md", Note: "why"})
+	if none.Task == one.Task || one.Task == other.Task {
+		t.Errorf("task hashes = %s, %s, %s: want all different", none.Task, one.Task, other.Task)
+	}
+	for _, s := range []SegmentHashes{one, other} {
+		if s.Protocol != none.Protocol || s.Role != none.Role || s.Rules != none.Rules {
+			t.Errorf("segments %+v differ from %+v outside the task", s, none)
+		}
+	}
+}
+
+func TestReferencesAreListedWithoutTheirContent(t *testing.T) {
+	task := baseTask("implement")
+	task.Focus.References = []Reference{{Path: "docs/a.md", Note: "line one\nline two"}}
+	p, err := Build(input(t, "implementer", task), fixedNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Task, "recommended reading, read on demand → docs/a.md (line one line two)") {
+		t.Errorf("task = %s", p.Task)
 	}
 }

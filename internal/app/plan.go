@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
@@ -77,6 +80,9 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 	if err != nil {
 		return PlanWorkspaceOutput{}, fmt.Errorf("read the head of %s on the remote: %w", p.Config.Branches.MainBranch(), err)
 	}
+	if err := checkReferences(ctx, h, p, pl, integ, base); err != nil {
+		return PlanWorkspaceOutput{}, err
+	}
 	now := h.Clock.Now()
 	wsID, err := h.IDs.New(ids.Workspace, now)
 	if err != nil {
@@ -121,6 +127,43 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		return PlanWorkspaceOutput{}, err
 	}
 	return PlanWorkspaceOutput{Milestone: g.Plan.Milestone, Dir: pl.Dir, Nodes: len(w.Nodes), Warnings: g.Warnings}, nil
+}
+
+// checkReferences checks that each reference of kluzo.yaml and of the roles
+// matches something in the base commit; the shape was checked on load. Without
+// references the repository is not touched.
+func checkReferences(ctx context.Context, h Host, p *config.Project, pl Place, integ Integrations, base string) error {
+	if len(p.Config.References) == 0 && !slices.ContainsFunc(slices.Collect(maps.Values(p.Roles)), func(r *config.Role) bool { return len(r.References) > 0 }) {
+		return nil
+	}
+	list := h.BaseFiles
+	if list == nil {
+		list = func(ctx context.Context, repo, branch, commit string, integ Integrations) ([]string, error) {
+			return baseFiles(ctx, h.Env, repo, branch, commit, integ)
+		}
+	}
+	files, err := list(ctx, pl.Repo, p.Config.Branches.MainBranch(), base, integ)
+	if err != nil {
+		return fmt.Errorf("list the files of the base commit %s: %w", base, err)
+	}
+	if errs := p.CheckReferences(files); len(errs) > 0 {
+		return fmt.Errorf("%w:\n%w", ErrInvalid, errs)
+	}
+	return nil
+}
+
+// baseFiles reads the tree of the commit from the repository, fetching the
+// commit with the token of the bot when only the remote has it.
+func baseFiles(ctx context.Context, env []string, repo, branch, commit string, integ Integrations) ([]string, error) {
+	r := gitops.Remote{URL: integ.Remote}
+	if integ.GitToken != nil {
+		tok, err := integ.GitToken(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.Token = tok
+	}
+	return gitops.New(gitops.Config{ParentEnv: env}).FilesAt(ctx, repo, r, branch, commit)
 }
 
 // milestoneRef finds the milestone titled title in the tracker. Without ref,

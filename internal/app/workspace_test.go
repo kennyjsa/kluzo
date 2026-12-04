@@ -488,3 +488,37 @@ func TestPlanRecordsTheAreasOfTheLabels(t *testing.T) {
 		}
 	}
 }
+
+// A reference that matches nothing in the base commit stops kluzo plan with
+// the file, the line and the key; the ones that match pass.
+func TestPlanChecksTheReferencesAgainstTheBaseCommit(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	cfg := filepath.Join(e.dir, "kluzo.yaml")
+	raw, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := "\nreferences:\n  - { path: \"docs/contracts/\" }\n  - { path: \"gone/**\" }\n"
+	if err := os.WriteFile(cfg, append(raw, refs...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var asked string
+	e.host.BaseFiles = func(_ context.Context, _, branch, commit string, _ Integrations) ([]string, error) {
+		asked = branch + "@" + commit
+		return []string{"docs/contracts/config.md", "main.go"}, nil
+	}
+	_, err = PlanWorkspace{Host: e.host}.Execute(context.Background(), PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	var invalid config.Errors
+	if !errors.Is(err, ErrInvalid) || !errors.As(err, &invalid) || len(invalid) != 1 {
+		t.Fatalf("plan = %v", err)
+	}
+	if got := invalid[0]; filepath.Base(got.File) != "kluzo.yaml" || got.Line == 0 || got.Key != "references[1].path" || !strings.Contains(got.Msg, "matches nothing in the base commit") {
+		t.Errorf("error = %+v", got)
+	}
+	if !strings.HasPrefix(asked, "main@") {
+		t.Errorf("the files were read at %q, want the base commit of main", asked)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "kluzo", "workspaces")); !os.IsNotExist(err) {
+		t.Error("a workspace was created")
+	}
+}

@@ -635,6 +635,7 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		Step: st.ID, Attempt: n.Attempt, MaxAttempts: s.limits(n).MaxAttempts, Round: n.Round, MaxRounds: review.MaxRounds,
 		Issue: n.IssueRef, Branch: s.branch(n), IssueTitle: issue.Title, IssueBody: issue.Body,
 		Criteria: s.cfg.Criteria[n.IssueRef], Verify: cmds,
+		Focus: prompt.Focus{References: references(s.cfg.Project.Config.References, role.References)},
 	}
 	// Back for review findings, red gates, a failed integration: the findings stay in the
 	// task until the reviewer judges them, because the coverage asks for an
@@ -673,6 +674,16 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		}
 	}
 	return prompt.Input{Role: role, Language: s.cfg.Project.Config.Project.Language, Milestone: s.cfg.Milestone, Task: t, Rules: rules, Schema: schema}, nil
+}
+
+// references are the recommended reading of the Focus: the general ones of
+// kluzo.yaml, then those of the role.
+func references(general, ofRole []config.Reference) []prompt.Reference {
+	var out []prompt.Reference
+	for _, r := range append(slices.Clone(general), ofRole...) {
+		out = append(out, prompt.Reference{Path: r.Path, Note: r.Note})
+	}
+	return out
 }
 
 func reviewStep(f core.Flow) int {
