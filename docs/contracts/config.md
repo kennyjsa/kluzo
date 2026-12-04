@@ -175,6 +175,7 @@ You implement the node described in the task. Work test-first…
 | `effort` | enum | não | `low` \| `medium` \| `high` |
 | `tools` | lista | sim | Vocabulário canônico do Kluzo: `read`, `edit`, `bash`, `test`. Cada adaptador traduz para as ferramentas do harness. A lista mora em `internal/contracts` e pode crescer com a investigação 3 |
 | `skills` | lista | não | Pastas em `.agents/skills/` carregadas na sessão |
+| `references` | lista | não | Como em `kluzo.yaml`: `{path, note?}`. Entram no `Focus` da tarefa depois das gerais |
 | `mcp` | lista | sim | Ferramentas `kluzo_*` permitidas ([mcp.md](mcp.md)) |
 | `output` | string | sim | Nome do schema de saída ([results.md](results.md)) |
 | `budget` | objeto | não | Limites desta etapa; somam ao orçamento do nó |
@@ -191,6 +192,14 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 - Um papel usado em etapa com `phase: in_review` (o `reviewer` no padrão) não pode ter `edit` nem `bash` (ADR 0020). A checagem é feita ao carregar os flows.
 - O `advisor` é recusado se o harness não for `claude-code`, e também se for mais fraco que `model`. No `claude-code`, `advisor` e `subagents` são recusados enquanto o adaptador não tiver o mapeamento verificado (ADR 0024).
 - Toda ferramenta em `tools` pertence ao vocabulário canônico.
+
+### `references`
+
+Em `kluzo.yaml` (gerais) e no frontmatter do papel: lista de `{path, note?}`, leitura recomendada do próprio repositório. O `path` é um caminho ou glob relativo à raiz do repositório (`docs/contracts/` vale pela pasta inteira; `**` atravessa pastas). A `note` é opcional e uma linha. O agente lê sob demanda: o prompt leva só caminho e nota, nunca o conteúdo dos arquivos ([prompt.md](prompt.md)).
+
+- Caminho vazio, absoluto, com segmento `..` ou com glob inválido é erro, com arquivo, linha e chave (`references[1].path`), no `kluzo plan`, no `kluzo roles check` e no `doctor`.
+- Só o `kluzo plan` confere a existência: cada `path` precisa casar com algo no commit de base (a ponta da `main` de onde sai a branch da milestone), senão é erro com arquivo, linha e chave. O `doctor` não tem commit de base e valida só a forma.
+- A ordem do `Focus` é a das listas: primeiro as de `kluzo.yaml`, depois as do papel da sessão.
 
 Obrigatórias em `kluzo.yaml`: `version`, `project.name`, `tracker.kind` e `tracker.repo`. `tracker.auth` só é exigido pelos comandos que falam com o tracker (`doctor`, `run`). Um papel sem harness ou modelo efetivo (nem nele, nem em `defaults`) é erro no papel.
 

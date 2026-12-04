@@ -15,14 +15,13 @@ import (
 )
 
 var (
-	// "Depende de: #12, #13" and "Contrato: #14" in the description.
-	dependsLine  = regexp.MustCompile(`(?im)^[ \t]*depende de[ \t]*:(.*)$`)
-	contractLine = regexp.MustCompile(`(?im)^[ \t]*contrato[ \t]*:(.*)(?:\r?\n|$)`)
-	issueRef     = regexp.MustCompile(`#(\d+)`)
+	// "Depende de: #12, #13" in the description; the contract line is parsed
+	// by ports.ParseContractLines.
+	dependsLine = regexp.MustCompile(`(?im)^[ \t]*depende de[ \t]*:(.*)$`)
 )
 
 // Dependencies implements ports.Tracker: the native blocked_by links, then the
-// "Depende de:" and "Contrato:" lines of the description.
+// "Depende de:" and "Contrato:"/"Contract:" lines of the description.
 func (a *Adapter) Dependencies(ctx context.Context, issueRef string) ([]ports.Dependency, error) {
 	is, err := a.getIssue(ctx, issueRef)
 	if err != nil {
@@ -48,19 +47,19 @@ func (a *Adapter) Dependencies(ctx context.Context, issueRef string) ([]ports.De
 	for _, from := range refsIn(dependsLine, body) {
 		add(from, string(contracts.EdgeBlocks), ports.SourceDescription)
 	}
-	for _, from := range refsIn(contractLine, body) {
-		add(from, string(contracts.EdgeContract), ports.SourceDescription)
+	for _, l := range ports.ParseContractLines(body) {
+		for _, from := range l.Refs {
+			add(from, string(contracts.EdgeContract), ports.SourceDescription)
+		}
 	}
 	return deps, nil
 }
 
-// refsIn returns the #n references on the lines matched by re.
+// refsIn returns the #n references on the "Depende de:" lines.
 func refsIn(re *regexp.Regexp, body string) []string {
 	var out []string
 	for _, line := range re.FindAllStringSubmatch(body, -1) {
-		for _, m := range issueRef.FindAllStringSubmatch(line[1], -1) {
-			out = append(out, m[1])
-		}
+		out = append(out, ports.IssueRefs(line[1])...)
 	}
 	return out
 }
@@ -163,10 +162,10 @@ func (a *Adapter) syncContractLine(ctx context.Context, is *gh.Issue, refs []str
 // or removes them when refs is empty. It returns body itself when there is
 // nothing to change, and it is idempotent.
 func setContractLine(body string, refs []string) string {
-	if !contractLine.MatchString(body) && len(refs) == 0 {
+	if !ports.HasContractLine(body) && len(refs) == 0 {
 		return body
 	}
-	base := strings.TrimRight(contractLine.ReplaceAllString(body, ""), " \t\r\n")
+	base := strings.TrimRight(ports.RemoveContractLines(body), " \t\r\n")
 	if len(refs) == 0 {
 		return base
 	}

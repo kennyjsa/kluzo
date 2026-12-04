@@ -156,3 +156,28 @@ func (g *Git) Checkout(ctx context.Context, repo, path, commit string) error {
 	_, err := g.run(ctx, repo, "worktree", "add", "--detach", "--end-of-options", path, commit)
 	return err
 }
+
+// FilesAt returns the paths of the files in the tree of commit, slash-separated
+// and sorted. A commit the repository does not have yet is fetched from the
+// remote branch first, into refs/kluzo/fetched/<branch>, which moves no branch
+// and touches no worktree.
+func (g *Git) FilesAt(ctx context.Context, repo string, r Remote, branch, commit string) ([]string, error) {
+	if _, ok, err := g.resolve(ctx, repo, commit+"^{commit}"); err != nil {
+		return nil, err
+	} else if !ok {
+		if err := g.fetchBranch(ctx, repo, r, branch); err != nil {
+			return nil, err
+		}
+	}
+	out, err := g.run(ctx, repo, "ls-tree", "-r", "-z", "--name-only", "--end-of-options", commit)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}

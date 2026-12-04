@@ -12,17 +12,19 @@ import (
 // Role is roles/<name>.md: YAML frontmatter plus the prompt body (segment 2 of
 // the prompt, docs/contracts/prompt.md).
 type Role struct {
-	Name         string       `yaml:"-"`
-	Version      int          `yaml:"version"`
-	Protocol     int          `yaml:"protocol"`
-	Description  string       `yaml:"description"`
-	Harness      Harness      `yaml:"harness"`
-	Model        string       `yaml:"model"`
-	Advisor      string       `yaml:"advisor"`
-	Subagents    string       `yaml:"subagents"`
-	Effort       string       `yaml:"effort"`
-	Tools        []string     `yaml:"tools"`
-	Skills       []string     `yaml:"skills"`
+	Name        string   `yaml:"-"`
+	Version     int      `yaml:"version"`
+	Protocol    int      `yaml:"protocol"`
+	Description string   `yaml:"description"`
+	Harness     Harness  `yaml:"harness"`
+	Model       string   `yaml:"model"`
+	Advisor     string   `yaml:"advisor"`
+	Subagents   string   `yaml:"subagents"`
+	Effort      string   `yaml:"effort"`
+	Tools       []string `yaml:"tools"`
+	Skills      []string `yaml:"skills"`
+	// References come after the general ones in the Focus of the task (F33).
+	References   []Reference  `yaml:"references"`
 	MCP          []string     `yaml:"mcp"`
 	Output       string       `yaml:"output"`
 	Budget       RoleBudget   `yaml:"budget"`
@@ -31,6 +33,7 @@ type Role struct {
 	Fallback     []Override   `yaml:"fallback"`
 	Body         string       `yaml:"-"`
 	bodyLine     int          // file line where Body starts
+	src          *source      // lines of the frontmatter keys
 }
 
 // RoleBudget limits one role step.
@@ -117,7 +120,7 @@ func parseRole(file, name, data string) (*Role, *source, Errors) {
 	if errs != nil {
 		return nil, nil, errs
 	}
-	ro.Body, ro.bodyLine = body, bodyLine
+	ro.Body, ro.bodyLine, ro.src = body, bodyLine, src
 	return ro, src, nil
 }
 
@@ -135,6 +138,7 @@ func (ro *Role) validate(r report, d Defaults, outputs []string) {
 		r.add("description", "required")
 	}
 	ro.validateEffort(r)
+	validateReferences(r, "references", ro.References)
 	harness, model := ro.validateModels(r, d)
 	if !r.src.has("tools") {
 		r.add("tools", "required")

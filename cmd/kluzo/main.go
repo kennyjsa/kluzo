@@ -171,7 +171,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		printf(stdout, "workspace of %s created with %d node(s) in %s\nReview the plan, then run `kluzo approve %s`.\n", out.Milestone, out.Nodes, out.Dir, out.Milestone)
+		printPlan(stdout, stderr, out)
 		return nil
 	}
 	root.AddCommand(planCmd)
@@ -207,7 +207,13 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		Use: "status <milestone>", Short: "state of the milestone and its nodes", Args: args(1),
 	}
 	asJSON := statusCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	follow := statusCmd.Flags().Bool("follow", false, "print the status again at each new event, until the workspace is over or Ctrl-C (with --json: one object per line)")
 	statusCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if *follow {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return app.FollowStatus{Host: host()}.Execute(ctx, app.StatusInput{ConfigDir: *dir, Milestone: a[0]}, followPrinter(stdout, *asJSON))
+		}
 		out, err := app.Status{Host: host()}.Execute(cmd.Context(), app.StatusInput{ConfigDir: *dir, Milestone: a[0]})
 		if err != nil {
 			return err
@@ -433,6 +439,28 @@ func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
 		return exitError{exitIntegration}
 	}
 	return nil
+}
+
+// followPrinter prints each status of status --follow: one compact JSON object
+// per line (JSON Lines) with --json, the text for a person otherwise.
+func followPrinter(w io.Writer, asJSON bool) func(app.StatusOutput) error {
+	enc := json.NewEncoder(w)
+	return func(s app.StatusOutput) error {
+		if asJSON {
+			return enc.Encode(s)
+		}
+		printStatus(w, s)
+		return nil
+	}
+}
+
+// printPlan reports the workspace created; the warnings about the areas go to
+// stderr, one per issue, and do not change the exit code.
+func printPlan(stdout, stderr io.Writer, out app.PlanWorkspaceOutput) {
+	for _, w := range out.Warnings {
+		printf(stderr, "warning: %s\n", w)
+	}
+	printf(stdout, "workspace of %s created with %d node(s) in %s\nReview the plan, then run `kluzo approve %s`.\n", out.Milestone, out.Nodes, out.Dir, out.Milestone)
 }
 
 // printStatus prints the status for a person.

@@ -1,6 +1,8 @@
 version: 1
 plan_version: 1
 milestone: v0.2-a
+approved_by: "kennyjsa"
+approved_at: 2026-12-04T10:54:58.677Z
 
 budget:
   usd: 24

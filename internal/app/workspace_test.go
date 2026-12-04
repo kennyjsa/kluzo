@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -357,4 +359,166 @@ func retriedBy(ctx context.Context, t *testing.T, e workspaceEnv) string {
 		}
 	}
 	return by
+}
+
+// kluzo status --follow prints the status, prints it again only after a new
+// event of the journal and ends at a final state or on Ctrl-C.
+func TestFollowStatus(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	in := StatusInput{ConfigDir: e.dir, Milestone: "v0.1"}
+	dbPath := func() string {
+		p, err := project(e.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pl, err := place(e.host.fill().Env, p, e.dir, "v0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl.DB()
+	}()
+	appended := 0
+	appendEv := func(kind, payload string) {
+		appended++
+		db, err := store.Open(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		evs, err := db.Events(ctx, 0, 1)
+		if err != nil || len(evs) == 0 {
+			t.Fatal(err)
+		}
+		hd := evs[0].Header
+		hd.ID += "x" + strconv.Itoa(appended)
+		err = db.Tx(ctx, func(x *store.Tx) error {
+			_, err := x.Append(store.Event{Header: hd, Kind: kind, Payload: []byte(payload)})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("prints again only when the journal changed, ends on Ctrl-C", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		waits := 0
+		wait := func(ctx context.Context) error {
+			waits++
+			switch waits {
+			case 1, 2: // nothing changed: no new print
+			case 3:
+				appendEv("note.a", "{}")
+			case 4:
+				cancel()
+			}
+			return ctx.Err()
+		}
+		var got []StatusOutput
+		err := FollowStatus{Host: e.host, Wait: wait}.Execute(cctx, in, func(s StatusOutput) error { got = append(got, s); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || waits != 4 {
+			t.Errorf("prints = %d, waits = %d, want 2 and 4", len(got), waits)
+		}
+	})
+
+	t.Run("returns nil after the first print at a final state", func(t *testing.T) {
+		for _, to := range []core.WorkspaceState{core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspaceMerged, core.WorkspaceArchived} {
+			st, err := Status{Host: e.host}.Execute(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendEv(contracts.EventWorkspaceTransition, `{"from":"`+st.State+`","to":"`+string(to)+`","reason":"test"}`)
+			var got []StatusOutput
+			wait := func(context.Context) error { t.Fatal("Wait called at a final state"); return nil }
+			err = FollowStatus{Host: e.host, Wait: wait}.Execute(ctx, in, func(s StatusOutput) error { got = append(got, s); return nil })
+			if err != nil || len(got) != 1 || got[0].State != string(to) {
+				t.Errorf("%s: err = %v, prints = %+v", to, err, got)
+			}
+		}
+	})
+
+	t.Run("a workspace that does not exist", func(t *testing.T) {
+		err := FollowStatus{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v9"}, func(StatusOutput) error { return nil })
+		if !errors.Is(err, ErrNoWorkspace) {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
+// AC1, AC2: node.added carries the areas of the labels, and the warnings of
+// the plan come back to the command.
+func TestPlanRecordsTheAreasOfTheLabels(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	if err := os.WriteFile(config.PlanPath(e.dir, "v0.1"), []byte(strings.Join(areasPlan("    areas: []", "    areas: [core]"), "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.label(t, "1", "area/store")
+	e.label(t, "2", "area/store")
+	out, err := PlanWorkspace{Host: e.host}.Execute(context.Background(), PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "#2") {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+	st, err := Status{Host: e.host}.Execute(context.Background(), StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Nodes) != 3 {
+		t.Fatalf("nodes = %+v", st.Nodes)
+	}
+	o, err := open(context.Background(), e.host.fill(), e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.db.Close() }()
+	want := map[string][]string{"1": {"store"}, "2": {"core"}, "3": {"shared"}}
+	for _, n := range o.snap.Nodes {
+		if !reflect.DeepEqual(n.Areas, want[n.IssueRef]) {
+			t.Errorf("areas of #%s = %v, want %v", n.IssueRef, n.Areas, want[n.IssueRef])
+		}
+	}
+}
+
+// A reference that matches nothing in the base commit stops kluzo plan with
+// the file, the line and the key; the ones that match pass.
+func TestPlanChecksTheReferencesAgainstTheBaseCommit(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	cfg := filepath.Join(e.dir, "kluzo.yaml")
+	raw, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := "\nreferences:\n  - { path: \"docs/contracts/\" }\n  - { path: \"gone/**\" }\n"
+	if err := os.WriteFile(cfg, append(raw, refs...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var asked string
+	e.host.BaseFiles = func(_ context.Context, _, branch, commit string, _ Integrations) ([]string, error) {
+		asked = branch + "@" + commit
+		return []string{"docs/contracts/config.md", "main.go"}, nil
+	}
+	_, err = PlanWorkspace{Host: e.host}.Execute(context.Background(), PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	var invalid config.Errors
+	if !errors.Is(err, ErrInvalid) || !errors.As(err, &invalid) || len(invalid) != 1 {
+		t.Fatalf("plan = %v", err)
+	}
+	if got := invalid[0]; filepath.Base(got.File) != "kluzo.yaml" || got.Line == 0 || got.Key != "references[1].path" || !strings.Contains(got.Msg, "matches nothing in the base commit") {
+		t.Errorf("error = %+v", got)
+	}
+	if !strings.HasPrefix(asked, "main@") {
+		t.Errorf("the files were read at %q, want the base commit of main", asked)
+	}
+	if _, err := os.Stat(filepath.Join(e.data, "kluzo", "workspaces")); !os.IsNotExist(err) {
+		t.Error("a workspace was created")
+	}
 }

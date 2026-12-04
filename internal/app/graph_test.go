@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,11 +49,17 @@ type graphEnv struct {
 
 func newGraphEnv(t *testing.T, planLines ...string) graphEnv {
 	t.Helper()
+	return newGraphEnvBodies(t, nil, planLines...)
+}
+
+// newGraphEnvBodies is newGraphEnv with the descriptions of some issues.
+func newGraphEnvBodies(t *testing.T, bodies map[int]string, planLines ...string) graphEnv {
+	t.Helper()
 	ctx := context.Background()
 	tr := fakes.NewTracker(clock.NewManual(time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)))
 	ms := tr.AddMilestone("v0.1", "")
 	for i := 1; i <= 4; i++ {
-		if _, err := tr.CreateIssue(ctx, ports.NewIssue{Title: "issue " + strconv.Itoa(i), MilestoneRef: ms}, "k"+strconv.Itoa(i)); err != nil {
+		if _, err := tr.CreateIssue(ctx, ports.NewIssue{Title: "issue " + strconv.Itoa(i), Body: bodies[i], MilestoneRef: ms}, "k"+strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +119,7 @@ func TestLoadGraphBuildsTheGraph(t *testing.T) {
 	if len(out.Problems) != 0 {
 		t.Fatalf("problems: %v", out.Problems)
 	}
-	if got, want := out.Graph.Edges, []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks}, {From: "2", To: "3", Kind: contracts.EdgeBlocks}}; !reflect.DeepEqual(got, want) {
+	if got, want := out.Graph.Edges, []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan}, {From: "2", To: "3", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("edges = %v, want %v", got, want)
 	}
 	if len(out.Graph.Nodes) != 3 {
@@ -124,6 +131,49 @@ func TestLoadGraphBuildsTheGraph(t *testing.T) {
 	// The scheduler picks the head of the critical path, one node at a time.
 	if got := out.Graph.NextToDispatch(1); !reflect.DeepEqual(got, []string{"1"}) {
 		t.Errorf("next = %v, want [1]", got)
+	}
+}
+
+// A contract line in the description is an edge of the graph with source
+// tracker, without contract_on in the plan; declared in the plan too, it is
+// one edge with source plan.
+func TestLoadGraphReadsContractEdgesFromTheDescription(t *testing.T) {
+	for _, form := range []string{"Contrato: #1", "Contract: #1"} {
+		t.Run(form, func(t *testing.T) {
+			out := newGraphEnvBodies(t, map[int]string{3: "Ships it.\n" + form}, graphPlan...).run(t)
+			if len(out.Problems) != 0 {
+				t.Fatalf("problems: %v", out.Problems)
+			}
+			want := core.Edge{From: "1", To: "3", Kind: contracts.EdgeContract, Source: core.EdgeSourceTracker}
+			if !slices.Contains(out.Graph.Edges, want) {
+				t.Errorf("edges = %v, want %v among them", out.Graph.Edges, want)
+			}
+		})
+	}
+	lines := slices.Insert(slices.Clone(graphPlan), 14, "    contract_on: [1]")
+	out := newGraphEnvBodies(t, map[int]string{3: "Contrato: #1"}, lines...).run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems: %v", out.Problems)
+	}
+	var n int
+	for _, e := range out.Graph.Edges {
+		if e.Kind == contracts.EdgeContract {
+			n++
+			if e.Source != core.EdgeSourcePlan {
+				t.Errorf("edge %v: source %q, want plan", e, e.Source)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d contract edges, want one", n)
+	}
+}
+
+func TestLoadGraphReportsAContractLineWithoutReference(t *testing.T) {
+	out := newGraphEnvBodies(t, map[int]string{3: "Ships it.\nContract: soon"}, graphPlan...).run(t)
+	if len(out.Problems) != 1 || out.Problems[0].Line != 12 ||
+		!strings.Contains(out.Problems[0].Msg, "#3") || !strings.Contains(out.Problems[0].Msg, "line 2") || !strings.Contains(out.Problems[0].Msg, "Contract: soon") {
+		t.Errorf("problems = %v", out.Problems)
 	}
 }
 
@@ -200,5 +250,100 @@ func TestLoadGraphFailsWhenTheTrackerDoes(t *testing.T) {
 	_, err := LoadGraph{Tracker: env.tracker}.Execute(context.Background(), LoadGraphInput{ConfigDir: env.dir, MilestoneRef: "99"})
 	if !errors.Is(err, ports.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+// label adds labels to an issue of the labels of issues of the env's tracker.
+func (e graphEnv) label(t *testing.T, ref string, labels ...string) {
+	t.Helper()
+	if err := e.tracker.AddLabels(context.Background(), ref, labels); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func areasPlan(areas1, areas2 string) []string {
+	return []string{
+		"version: 1", "plan_version: 1", "milestone: v0.1", "nodes:",
+		"  - issue: 1", areas1, "    acceptance: [a]",
+		"  - issue: 2", areas2, "    blocks_on: [1]", "    acceptance: [b]",
+		"  - issue: 3", "    areas: [shared]", "    blocks_on: [2]", "    acceptance: [c]",
+		"  - issue: 4", "    excluded: true",
+	}
+}
+
+// AC1: without areas in the plan, they come from the area/* labels.
+func TestLoadGraphTakesAreasFromLabels(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: []", "    areas: []")...)
+	e.label(t, "1", "area/store", "area/core", "bug")
+	e.label(t, "2", "area/store")
+	out := e.run(t)
+	if len(out.Problems) != 0 || len(out.Warnings) != 0 {
+		t.Fatalf("problems %v warnings %v", out.Problems, out.Warnings)
+	}
+	if got := out.Graph.Nodes["1"].Areas; !reflect.DeepEqual(got, []string{"core", "store"}) {
+		t.Errorf("areas of #1 = %v", got)
+	}
+	if got := out.Graph.Nodes["2"].Areas; !reflect.DeepEqual(got, []string{"store"}) {
+		t.Errorf("areas of #2 = %v", got)
+	}
+}
+
+// AC1: a label naming an undeclared area is a problem of the plan; shared needs no entry.
+func TestLoadGraphReportsLabelsOfUnknownAreas(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: []", "    areas: []")...)
+	e.label(t, "1", "area/nope")
+	e.label(t, "2", "area/shared")
+	out := e.run(t)
+	if len(out.Problems) != 1 || !strings.Contains(out.Problems[0].Msg, "area/nope") || !strings.Contains(out.Problems[0].Msg, "#1") {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+}
+
+// AC2: the plan wins over different labels, with one warning per issue; the
+// same set in another order is no divergence.
+func TestLoadGraphWarnsWhenLabelsDifferFromThePlan(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: [store]", "    areas: [store, core]")...)
+	e.label(t, "1", "area/core")
+	e.label(t, "2", "area/core", "area/store")
+	out := e.run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+	if got := out.Graph.Nodes["1"].Areas; !reflect.DeepEqual(got, []string{"store"}) {
+		t.Errorf("areas of #1 = %v, the plan must win", got)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "#1") {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+}
+
+// AC2: no area/* label, no warning.
+func TestLoadGraphDoesNotWarnWithoutAreaLabels(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: [store]", "    areas: [core]")...)
+	e.label(t, "1", "bug")
+	if out := e.run(t); len(out.Warnings) != 0 {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+}
+
+// AC2: a plan that repeats an area is the same set as the label.
+func TestLoadGraphDoesNotWarnWhenThePlanRepeatsAnArea(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: [store, store]", "    areas: [core]")...)
+	e.label(t, "1", "area/store")
+	out := e.run(t)
+	if len(out.Problems) != 0 || len(out.Warnings) != 0 {
+		t.Errorf("problems %v warnings %v", out.Problems, out.Warnings)
+	}
+}
+
+// AC3: without labels and without areas, the node is in shared.
+func TestLoadGraphDefaultsToShared(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    title: one", "    areas: [core]")...)
+	out := e.run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+	if got := out.Graph.Nodes["1"].Areas; !reflect.DeepEqual(got, []string{core.SharedArea}) {
+		t.Errorf("areas of #1 = %v", got)
 	}
 }

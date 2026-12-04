@@ -635,6 +635,7 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		Step: st.ID, Attempt: n.Attempt, MaxAttempts: s.limits(n).MaxAttempts, Round: n.Round, MaxRounds: review.MaxRounds,
 		Issue: n.IssueRef, Branch: s.branch(n), IssueTitle: issue.Title, IssueBody: issue.Body,
 		Criteria: s.cfg.Criteria[n.IssueRef], Verify: cmds,
+		Focus: prompt.Focus{References: append(slices.Clone(s.cfg.Project.Config.References), role.References...)},
 	}
 	// Back for review findings, red gates, a failed integration: the findings stay in the
 	// task until the reviewer judges them, because the coverage asks for an

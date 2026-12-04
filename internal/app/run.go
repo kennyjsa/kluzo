@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/core"
@@ -230,7 +231,13 @@ func (u Status) Execute(ctx context.Context, in StatusInput) (StatusOutput, erro
 		return StatusOutput{}, err
 	}
 	defer func() { _ = o.db.Close() }()
-	out := status(in.Milestone, o.snap)
+	return fullStatus(ctx, h, o, in.Milestone)
+}
+
+// fullStatus is the status of an opened workspace, with its failed effects and
+// its disk.
+func fullStatus(ctx context.Context, h Host, o *opened, milestone string) (StatusOutput, error) {
+	out := status(milestone, o.snap)
 	failed, err := o.db.FailedEffects(ctx)
 	if err != nil {
 		return out, err
@@ -241,6 +248,89 @@ func (u Status) Execute(ctx context.Context, in StatusInput) (StatusOutput, erro
 	}
 	out.Disk, err = disk(ctx, h, o)
 	return out, err
+}
+
+// FollowInterval is how long kluzo status --follow waits between two looks at
+// the journal.
+const FollowInterval = time.Second
+
+// FollowStatus is kluzo status --follow: it prints the status, then again at
+// each new event of the journal, until the workspace is over or ctx ends.
+type FollowStatus struct {
+	Host Host
+	// Wait blocks until it is time to look at the journal again and returns
+	// the error of ctx when it ends (a timer of FollowInterval when nil).
+	Wait func(ctx context.Context) error
+}
+
+// Execute calls emit with the status now and after each change of the journal.
+// It returns nil when ctx ends (Ctrl-C) or when the workspace reaches a state that is
+// not active (merged, archived, cancelled or failed).
+func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(StatusOutput) error) error {
+	h := u.Host.fill()
+	wait := u.Wait
+	if wait == nil {
+		wait = func(ctx context.Context) error {
+			t := time.NewTimer(FollowInterval)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		}
+	}
+	o, err := openWith(ctx, h, in.ConfigDir, in.Milestone, store.OpenReadOnly)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = o.db.Close() }()
+	var seen int64 // seq of the last event printed
+	for {
+		last, err := lastSeq(ctx, o.db, seen)
+		if err != nil {
+			return ended(ctx, err)
+		}
+		if seen == 0 || last > seen {
+			if o.snap, err = o.db.Snapshot(ctx); err != nil {
+				return ended(ctx, err)
+			}
+			out, err := fullStatus(ctx, h, o, in.Milestone)
+			if err != nil {
+				return ended(ctx, err)
+			}
+			if err := emit(out); err != nil {
+				return err
+			}
+			seen = last
+			if !core.WorkspaceState(out.State).Active() {
+				return nil
+			}
+		}
+		if err := wait(ctx); err != nil {
+			return ended(ctx, err)
+		}
+	}
+}
+
+// lastSeq is the seq of the last event of the journal, after the one given.
+func lastSeq(ctx context.Context, db *store.DB, after int64) (int64, error) {
+	for {
+		evs, err := db.Events(ctx, after, 1000)
+		if err != nil || len(evs) == 0 {
+			return after, err
+		}
+		after = evs[len(evs)-1].Seq
+	}
+}
+
+// ended is nil when ctx ended (Ctrl-C), the error otherwise.
+func ended(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // disk measures what the workspace takes on this machine.

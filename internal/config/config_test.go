@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,7 +108,18 @@ func TestLoadErrors(t *testing.T) {
 			{"kluzo.yaml", 76, "code_map.adapter", `unknown adapter "ctags"`},
 			{"kluzo.yaml", 77, "code_map.exclude[1]", "invalid glob"},
 		}},
+		{"cfg-bad-references", []want{
+			{"kluzo.yaml", 96, "references[1].path", "not absolute"},
+			{"kluzo.yaml", 97, "references[2].path", "must not leave the repository"},
+			{"kluzo.yaml", 98, "references[3].path", "must not leave the repository"},
+			{"kluzo.yaml", 99, "references[4].path", "required"},
+			{"kluzo.yaml", 100, "references[5].path", "not a valid glob"},
+		}},
 		// roles: frontmatter
+		{"role-bad-references", []want{
+			{"roles/implementer.md", 10, "references[1].path", "not absolute"},
+			{"roles/implementer.md", 11, "references[2].path", "must not leave the repository"},
+		}},
 		{"role-no-frontmatter", []want{{"roles/implementer.md", 1, "", "must start with"}}},
 		{"role-unclosed-frontmatter", []want{{"roles/implementer.md", 1, "", "not closed"}}},
 		{"role-unknown-key", []want{{"roles/implementer.md", 6, "", `unknown field "mdl"`}}},
@@ -297,5 +309,45 @@ func TestEnvAllowRefusesCredentials(t *testing.T) {
 	validateEnvAllow((&source{}).report(&es), "gates[0].env_allow", []string{"DATABASE_URL", "GITHUB_TOKEN", "NTFY_URL"}, cfg.credentialEnv())
 	if len(es) != 2 || !strings.Contains(es[0].Msg, "GITHUB_TOKEN") || !strings.Contains(es[1].Msg, "NTFY_URL") {
 		t.Errorf("errors = %v", es)
+	}
+}
+
+func TestCheckReferencesAgainstTheBaseCommit(t *testing.T) {
+	dir := fixture(t, "")
+	cfgFile := filepath.Join(dir, "kluzo.yaml")
+	data, err := os.ReadFile(cfgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := "\nreferences:\n  - { path: \"docs/contracts/\" }\n  - { path: \"docs/*.md\" }\n  - { path: \"missing/**\" }\n"
+	if err := os.WriteFile(cfgFile, append(data, extra...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	roleFile := filepath.Join(dir, "roles", "implementer.md")
+	role, err := os.ReadFile(roleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role = []byte(strings.Replace(string(role), "\nmcp:", "\nreferences: [{ path: \"docs/development.md\" }, { path: \"gone.md\" }]\nmcp:", 1))
+	if err := os.WriteFile(roleFile, role, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Roles["implementer"].References; len(got) != 2 || got[0].Path != "docs/development.md" {
+		t.Fatalf("role references = %v", got)
+	}
+	errs := p.CheckReferences([]string{"docs/contracts/config.md", "docs/development.md", "docs/README.md", "main.go"})
+	var got []string
+	for _, e := range errs {
+		got = append(got, filepath.Base(e.File)+":"+e.Key)
+	}
+	if want := []string{"kluzo.yaml:references[2].path", "implementer.md:references[1].path"}; !slices.Equal(got, want) {
+		t.Errorf("errors = %v (%v), want %v", got, errs, want)
+	}
+	if len(errs) > 0 && errs[0].Line == 0 {
+		t.Errorf("no line in %v", errs[0])
 	}
 }

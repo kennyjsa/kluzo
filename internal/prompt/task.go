@@ -56,6 +56,9 @@ type Task struct {
 type Focus struct {
 	Areas     []AreaGlobs
 	Contracts []string // paths of neighboring contracts
+	// References are the recommended reading of the project: the general ones,
+	// then those of the role. Only path and note go in the prompt.
+	References []config.Reference
 }
 
 // AreaGlobs is an area of kluzo.yaml and its globs.
@@ -200,6 +203,16 @@ func (r *renderer) header() string {
 	}
 	if len(t.Focus.Contracts) > 0 {
 		focus = append(focus, "neighboring contracts → "+strings.Join(t.Focus.Contracts, ", "))
+	}
+	if len(t.Focus.References) > 0 {
+		refs := make([]string, len(t.Focus.References))
+		for i, ref := range t.Focus.References {
+			refs[i] = ref.Path
+			if note := strings.Join(strings.Fields(ref.Note), " "); note != "" {
+				refs[i] += " (" + note + ")"
+			}
+		}
+		focus = append(focus, "recommended reading, read on demand → "+strings.Join(refs, ", "))
 	}
 	if len(focus) > 0 {
 		b.WriteString("\nFocus (a starting point, not a limit): " + strings.Join(focus, "; "))

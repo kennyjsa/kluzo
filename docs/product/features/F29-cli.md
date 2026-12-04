@@ -23,6 +23,7 @@
   - `proposal`, `node` e `effect retry <id>` não recebem a milestone: o id da proposta e a issue acham o workspace entre os do projeto nesta máquina.
   - Permissões do tracker: com GitHub App, o `doctor` lê as permissões da instalação e acusa como problema (saída 3) a que faltar, pela tabela de [integrations.md](../../architecture/integrations.md#permissões-no-github): issues, pull requests e contents em escrita; metadata, commit statuses e checks em leitura. Com token pessoal, a API não informa o que o token pode, então o `doctor` lista as permissões exigidas como aviso, sem as verificar.
   - Saída legível por padrão; `--json` em `status` para scripts.
+  - `status --follow` imprime o status e o reimprime a cada evento novo do journal (lido só para leitura, consulta a cada segundo), sem reimprimir quando nada mudou; sai com 0 no Ctrl-C e quando o workspace chega a um estado não ativo (`merged`, `archived`, `cancelled` ou `failed`). Com `--json` emite um objeto por linha (JSON Lines).
   - Códigos de saída: 0 ok, 1 erro de uso, 2 configuração inválida, 3 falha de integração.
 - **Aceite:** todo comando com efeito também funciona pela web (a partir da v0.3), e com o mesmo resultado.
 - **Versão:** v0.1 (`serve` na v0.3).

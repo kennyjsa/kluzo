@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,5 +135,44 @@ func TestPrintStatusShowsTheBlockedDetail(t *testing.T) {
 	want := "#7     blocked (triage) attempt 0 round 0  US$ 0.00  Hello\n       the review rounds are over (max 2): 1 unmet criterion (AC1) and 0 open findings\n#8     integrated"
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("status:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// status --follow --json is JSON Lines: one compact object per line.
+func TestFollowPrinterJSONLines(t *testing.T) {
+	var out strings.Builder
+	print := followPrinter(&out, true)
+	for _, state := range []string{"running", "merged"} {
+		if err := print(app.StatusOutput{Milestone: "v1", State: state, Nodes: []app.StatusNode{{Issue: "#1"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %q", lines)
+	}
+	for i, l := range lines {
+		var got app.StatusOutput
+		if err := json.Unmarshal([]byte(l), &got); err != nil || got.Milestone != "v1" || len(got.Nodes) != 1 {
+			t.Errorf("line %d = %q: %v", i, l, err)
+		}
+	}
+}
+
+// AC2: kluzo plan shows one warning per divergent issue, on stderr, next to
+// the usual report.
+func TestPrintPlanShowsTheAreaWarnings(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	printPlan(&stdout, &stderr, app.PlanWorkspaceOutput{Milestone: "v0.1", Nodes: 2, Dir: "/w", Warnings: []string{"#1: areas differ", "#2: areas differ"}})
+	if got := stderr.String(); got != "warning: #1: areas differ\nwarning: #2: areas differ\n" {
+		t.Errorf("stderr = %q", got)
+	}
+	if !strings.Contains(stdout.String(), "workspace of v0.1 created with 2 node(s)") {
+		t.Errorf("stdout = %q", stdout.String())
+	}
+	stderr.Reset()
+	printPlan(&stdout, &stderr, app.PlanWorkspaceOutput{Milestone: "v0.1"})
+	if stderr.Len() != 0 {
+		t.Errorf("stderr without warnings = %q", stderr.String())
 	}
 }

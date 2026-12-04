@@ -3,6 +3,7 @@ package contracttest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -209,6 +210,36 @@ func RunTracker(t *testing.T, env Env) {
 		ghost := []ports.Dependency{{FromRef: "999999", ToRef: c.Ref, Kind: contracts.EdgeBlocks}}
 		if err := tr.SetDependencies(ctx, c.Ref, ghost); !errors.Is(err, ports.ErrNotFound) {
 			t.Errorf("unknown blocker: err = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("dependencies read the contract line of the description", func(t *testing.T) {
+		a, b := newIssue(t, "line-a"), newIssue(t, "line-b")
+		for i, form := range []string{"Contrato", "Contract", "contract"} {
+			body := fmt.Sprintf("Does the thing.\n%s: #%s, #%s\nMore text.", form, a.Ref, b.Ref)
+			is, err := tr.CreateIssue(ctx, ports.NewIssue{Title: fmt.Sprintf("%s line-%d", env.Prefix, i), Body: body, MilestoneRef: env.Milestone}, fmt.Sprintf("%s/create/line-%d", env.Prefix, i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := tr.Dependencies(ctx, is.Ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []ports.Dependency{
+				{FromRef: a.Ref, ToRef: is.Ref, Kind: contracts.EdgeContract, Source: ports.SourceDescription},
+				{FromRef: b.Ref, ToRef: is.Ref, Kind: contracts.EdgeContract, Source: ports.SourceDescription},
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("%q line (-want +got):\n%s", form, diff)
+			}
+		}
+		// A line without any #n is ignored here: the core reports it as a problem of the plan.
+		is, err := tr.CreateIssue(ctx, ports.NewIssue{Title: env.Prefix + " line-none", Body: "Contract: soon", MilestoneRef: env.Milestone}, env.Prefix+"/create/line-none")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := tr.Dependencies(ctx, is.Ref); err != nil || len(got) != 0 {
+			t.Errorf("Dependencies of a line without reference = %+v, %v; want none", got, err)
 		}
 	})
 

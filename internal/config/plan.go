@@ -117,6 +117,16 @@ func (p *Plan) index(src *source) {
 	}
 }
 
+// UnknownArea reports whether area is neither declared in areas: of kluzo.yaml
+// nor the implicit shared area; when it is unknown, why completes the sentence
+// "<area> is ..." in the errors that name it.
+func (p *Project) UnknownArea(area string) (why string, unknown bool) {
+	if _, ok := p.Config.Areas[area]; ok || area == contracts.SharedArea {
+		return "", false
+	}
+	return fmt.Sprintf("not in areas: of kluzo.yaml (declared: %s; %s needs no entry)", strings.Join(slices.Sorted(maps.Keys(p.Config.Areas)), ", "), contracts.SharedArea), true
+}
+
 // OverrideKeys are the keys a node may override per role (docs/contracts/plan.md).
 var OverrideKeys = []string{"harness", "model", "advisor", "effort"}
 
@@ -133,8 +143,8 @@ func (p *Plan) CheckProject(proj *Project) Errors {
 		}
 		key := idx("nodes", i)
 		for j, a := range n.Areas {
-			if _, ok := proj.Config.Areas[a]; !ok && a != contracts.SharedArea {
-				r.add(idx(join(key, "areas"), j), fmt.Sprintf("area %q is not in areas: of kluzo.yaml (declared: %s; %s needs no entry)", a, strings.Join(slices.Sorted(maps.Keys(proj.Config.Areas)), ", "), contracts.SharedArea))
+			if why, unknown := proj.UnknownArea(a); unknown {
+				r.add(idx(join(key, "areas"), j), fmt.Sprintf("area %q is %s", a, why))
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(n.Overrides)) {

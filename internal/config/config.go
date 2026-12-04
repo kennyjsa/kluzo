@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/guard"
 )
 
 // Config is kluzo.yaml (docs/contracts/config.md).
@@ -21,9 +23,11 @@ type Config struct {
 	Areas          map[string][]string `yaml:"areas"`
 	ProtectedPaths []string            `yaml:"protected_paths"`
 	// SecretPaths are files the harness hook refuses to let a file tool read.
-	SecretPaths    []string            `yaml:"secret_paths"`
-	Worktree       Worktree            `yaml:"worktree"`
-	Caches         []string            `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
+	SecretPaths []string `yaml:"secret_paths"`
+	Worktree    Worktree `yaml:"worktree"`
+	Caches      []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
+	// References are repository paths listed in the Focus of every task (F33).
+	References     []Reference         `yaml:"references"`
 	Retention      Retention           `yaml:"retention"`
 	Gates          []Gate              `yaml:"gates"`
 	MilestoneGates []Gate              `yaml:"milestone_gates"`
@@ -34,6 +38,15 @@ type Config struct {
 	Runtimes       map[Harness]Runtime `yaml:"runtimes"`
 	Defaults       Defaults            `yaml:"defaults"`
 	Notify         *Notify             `yaml:"notify"`
+
+	src *source // lines of the keys, for the checks that need a commit
+}
+
+// Reference is recommended reading: a path or glob of the repository, with an
+// optional note. The agent reads it on demand; nothing is pasted in the prompt.
+type Reference struct {
+	Path string `yaml:"path"`
+	Note string `yaml:"note"`
 }
 
 // ProjectInfo names the project and the language of agent-written text.
@@ -194,6 +207,7 @@ func (c *Config) validate(r report) {
 		}
 	}
 	c.validateCodeMap(r)
+	validateReferences(r, "references", c.References)
 	secrets := c.credentialEnv()
 	validateGates(r, "gates", c.Gates, secrets)
 	validateGates(r, "milestone_gates", c.MilestoneGates, secrets)
@@ -411,4 +425,65 @@ func validateEnvAllow(r report, path string, names, secrets []string) {
 		}
 		seen[n] = true
 	}
+}
+
+// validateReferences checks the shape of a references list: a path or glob
+// relative to the repository, never absolute and never leaving it with "..".
+func validateReferences(r report, key string, refs []Reference) {
+	for i, ref := range refs {
+		p := join(idx(key, i), "path")
+		switch {
+		case strings.TrimSpace(ref.Path) == "":
+			r.add(p, "required")
+		case strings.HasPrefix(ref.Path, "/") || strings.HasPrefix(ref.Path, `\`) || filepath.IsAbs(ref.Path):
+			r.add(p, fmt.Sprintf("%q must be relative to the repository, not absolute", ref.Path))
+		case slices.Contains(strings.Split(filepath.ToSlash(ref.Path), "/"), ".."):
+			r.add(p, fmt.Sprintf("%q must not leave the repository with ..", ref.Path))
+		case !validGlob(ref.Path):
+			r.add(p, fmt.Sprintf("%q is not a valid glob", ref.Path))
+		}
+	}
+}
+
+func validGlob(g string) bool {
+	for _, seg := range strings.Split(g, "/") {
+		if _, err := path.Match(seg, ""); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// checkReferences reports each reference that matches no file of files (the
+// paths of a commit, slash-separated). A directory reference ("docs/") matches
+// what is under it.
+func checkReferences(r report, key string, refs []Reference, files []string) {
+	for i, ref := range refs {
+		if !referenceMatches(ref.Path, files) {
+			r.add(join(idx(key, i), "path"), fmt.Sprintf("%q matches nothing in the base commit", ref.Path))
+		}
+	}
+}
+
+func referenceMatches(pattern string, files []string) bool {
+	dir := strings.TrimSuffix(pattern, "/")
+	return slices.ContainsFunc(files, func(f string) bool {
+		return guard.Match(pattern, f) || guard.Match(dir, f) || guard.Match(dir+"/**", f)
+	})
+}
+
+// CheckReferences checks that every reference of kluzo.yaml and of the roles
+// matches a file of the base commit, given as the paths of its tree. The
+// errors name the file, the line and the key.
+func (p *Project) CheckReferences(files []string) Errors {
+	var errs Errors
+	if p.Config.src != nil {
+		checkReferences(p.Config.src.report(&errs), "references", p.Config.References, files)
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Roles)) {
+		if ro := p.Roles[name]; ro.src != nil {
+			checkReferences(ro.src.report(&errs), "references", ro.References, files)
+		}
+	}
+	return errs.sorted()
 }
