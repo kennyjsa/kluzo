@@ -23,7 +23,7 @@ A credencial do bot (`tracker.auth`) precisa, no repositório do projeto:
 |---|---|---|
 | Metadata | leitura | obrigatória |
 | Issues | leitura e escrita | issues, comentários, labels `orch/*`, milestones, dependências (`blocked_by`) |
-| Contents | leitura e escrita | push da branch da milestone e das branches dos nós; apagar a branch do nó depois da integração |
+| Contents | leitura e escrita | push da branch da milestone e das branches dos nós; apagar a branch do nó depois da integração; apagar a branch da milestone depois do merge humano na `main` |
 | Pull requests | leitura e escrita | abrir e editar o PR `milestone → main` (o merge é humano) |
 | Commit statuses | leitura | gates `source: tracker` com statuses |
 | Checks | leitura | gates `source: tracker` com check runs |

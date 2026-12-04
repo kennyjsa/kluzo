@@ -183,8 +183,36 @@ func TestIntegrationAndClosing(t *testing.T) {
 	if e.remoteNodeBranch() {
 		t.Error("the merged workspace kept a node branch on the remote")
 	}
+	if e.git(e.bare(), "for-each-ref", "refs/heads/milestone/v1") != "" {
+		t.Error("the merged workspace kept the milestone branch on the remote")
+	}
+	if e.git(e.repo, "rev-parse", "--verify", "refs/heads/milestone/v1") == "" {
+		t.Error("the local milestone branch was touched")
+	}
 	if failed := e.events(contracts.EventEffectFailed); len(failed) != 0 {
 		t.Errorf("effects failed: %d", len(failed))
+	}
+}
+
+// A milestone branch already gone from the remote (deleted by the merge, or by
+// a person) counts as deleted: the cleanup of the merged workspace succeeds.
+func TestMergedCleanupToleratesAbsentMilestoneBranch(t *testing.T) {
+	e := newEnv(t, impl(implemented()), rev(reviewed(true, nil)))
+	e.pushNodeBranch()
+	e.drain()
+	snap, _ := e.db.Snapshot(context.Background())
+	scm, _ := e.snapshot()
+	e.git(e.bare(), "update-ref", "-d", "refs/heads/milestone/v1")
+	if err := scm.Merge(snap.Workspace.PR.Ref); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	snap, _ = e.db.Snapshot(context.Background())
+	if snap.Workspace.State != core.WorkspaceMerged || len(e.events(contracts.EventEffectFailed)) != 0 {
+		t.Fatalf("workspace %s, failed effects %d", snap.Workspace.State, len(e.events(contracts.EventEffectFailed)))
+	}
+	if e.git(e.repo, "rev-parse", "--verify", "refs/heads/milestone/v1") == "" {
+		t.Error("the local milestone branch was touched")
 	}
 }
 
@@ -513,6 +541,9 @@ func TestCancelledKeepsRemoteBranches(t *testing.T) {
 	e := newEnv(t)
 	e.cancelWorkspace()
 	e.drain()
+	if e.git(e.bare(), "for-each-ref", "refs/heads/milestone/v1") == "" || e.git(e.repo, "rev-parse", "--verify", "refs/heads/milestone/v1") == "" {
+		t.Error("the cancelled workspace lost the milestone branch")
+	}
 	if !e.remoteNodeBranch() || len(e.events(contracts.EventEffectFailed)) != 0 {
 		t.Fatalf("remote branch kept %v; failed %d", e.remoteNodeBranch(), len(e.events(contracts.EventEffectFailed)))
 	}
