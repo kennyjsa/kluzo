@@ -159,3 +159,46 @@ func TestRetryFailedEffect(t *testing.T) {
 		t.Errorf("idempotency keys of OpenPR = %v, want twice %s", e.scm.prKeys, failed[0].IdemKey)
 	}
 }
+
+// Edges read from the tracker are journaled with source tracker; the others,
+// with the plan as their source.
+func TestCreateWorkspaceRecordsTheEdgeSource(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "state.db"))
+	gen := ids.NewGenerator(rand.Reader)
+	clk := clock.NewManual(epoch)
+	var nodes []supervisor.NewNode
+	for _, ref := range []string{"1", "2", "3"} {
+		id, _ := gen.New(ids.Node, epoch)
+		nodes = append(nodes, supervisor.NewNode{ID: id, Added: contracts.NodeAdded{IssueRef: ref, Title: ref, Areas: []string{"agenda"}}})
+	}
+	err := supervisor.CreateWorkspace(context.Background(), db, gen, clk, supervisor.NewWorkspace{
+		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x"},
+		Nodes:   nodes,
+		Edges: []core.Edge{
+			{From: "1", To: "2", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan},
+			{From: "1", To: "3", Kind: contracts.EdgeContract, Source: core.EdgeSourceTracker},
+			{From: "2", To: "3", Kind: contracts.EdgeBlocks},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := db.Events(context.Background(), 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range evs {
+		if ev.Kind != contracts.EventEdgeAdded {
+			continue
+		}
+		var p contracts.EdgeAdded
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, p.Kind+":"+p.Source)
+	}
+	if want := []string{"blocks:plan", "contract:tracker", "blocks:plan"}; !slices.Equal(got, want) {
+		t.Errorf("edge.added kind:source = %v, want %v", got, want)
+	}
+}

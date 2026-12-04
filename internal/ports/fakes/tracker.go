@@ -137,6 +137,14 @@ func (t *Tracker) Dependencies(_ context.Context, issueRef string) ([]ports.Depe
 	for _, from := range is.contractBy {
 		deps = append(deps, ports.Dependency{FromRef: from, ToRef: issueRef, Kind: contracts.EdgeContract, Source: ports.SourceDescription})
 	}
+	for _, l := range ports.ParseContractLines(is.Body) {
+		for _, from := range l.Refs {
+			d := ports.Dependency{FromRef: from, ToRef: issueRef, Kind: contracts.EdgeContract, Source: ports.SourceDescription}
+			if from != issueRef && !slices.ContainsFunc(deps, func(o ports.Dependency) bool { return o.FromRef == from && o.Kind == d.Kind }) {
+				deps = append(deps, d)
+			}
+		}
+	}
 	return deps, nil
 }
 

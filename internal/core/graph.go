@@ -28,6 +28,7 @@ var (
 type Edge struct {
 	From, To string
 	Kind     contracts.EdgeKind
+	Source   string // EdgeSourcePlan | EdgeSourceTracker; empty where it does not matter
 }
 
 // GraphNode is what the scheduler needs to know about a node.

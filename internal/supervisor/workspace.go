@@ -86,7 +86,7 @@ func CreateWorkspace(ctx context.Context, db *store.DB, gen *ids.Generator, clk 
 			if from == "" || to == "" {
 				return fmt.Errorf("edge %s → %s: a node is not in the plan", e.From, e.To)
 			}
-			if err := appendEvent(contracts.EventEdgeAdded, "", contracts.EdgeAdded{From: from, To: to, Kind: string(e.Kind), Source: "plan"}); err != nil {
+			if err := appendEvent(contracts.EventEdgeAdded, "", contracts.EdgeAdded{From: from, To: to, Kind: string(e.Kind), Source: edgeSource(e)}); err != nil {
 				return err
 			}
 		}
@@ -348,4 +348,12 @@ func DecideProposal(ctx context.Context, db *store.DB, gen *ids.Generator, clk c
 		state = contracts.ProposalApproved
 	}
 	return s.decideRetrying(ctx, n, core.ProposalDecided{Approved: approved, By: by, Changes: body.Changes}, nil, true, decided(p, state, by))
+}
+
+// edgeSource is where the edge came from; edges built without one come from the plan.
+func edgeSource(e core.Edge) string {
+	if e.Source == "" {
+		return core.EdgeSourcePlan
+	}
+	return e.Source
 }

@@ -67,6 +67,7 @@ Regras:
 - Issues pai com sub-issues na mesma milestone (por exemplo, funcionalidade e histórias) entram no plano com `excluded: true`; só as folhas viram nós. O agrupamento nativo por sub-issue chega com a visão Estrutura (F30, v0.3).
 - Arestas `contract` valem desde a v0.1. Com o scheduler sequencial, elas só mudam a ordem de despacho; o ganho de paralelismo vem na v0.2.
 - As arestas `blocks` vêm da união do plano com o tracker. Se houver divergência, a validação acusa, e a aprovação sincroniza o tracker com o plano.
+- Uma aresta `contract` que está só na descrição da issue (`Contrato: #n` ou `Contract: #n`) não diverge: o plano não precisa repeti-la. Ela entra no grafo e é gravada com `source: tracker` em `edge.added`; se o plano também a declara (`contract_on`), é uma só aresta, com `source: plan`. `#n` fora da milestone, excluída ou fechada segue as regras acima. Uma linha `Contrato:`/`Contract:` sem nenhuma `#<número>` é problema do plano, e a mensagem diz a issue e a linha da descrição. Uma aresta `contract` só no plano continua divergente (a aprovação a grava no tracker).
 - Uma aresta `contract` só libera o nó dependente quando o nó de origem publicou o contrato. Ou seja: o caminho em `publishes_contract` existe na branch da milestone, ou o nó de origem está `integrated`.
 - As arestas `conflict` não são escritas no plano. Elas são derivadas das áreas (ADR 0011).
 - O grafo de `blocks` + `contract` não pode ter ciclos.

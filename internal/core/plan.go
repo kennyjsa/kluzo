@@ -18,6 +18,13 @@ var (
 	ErrDivergentEdge      = errors.New("plan and tracker disagree on a dependency")
 	ErrNoAcceptance       = errors.New("node has no acceptance criterion")
 	ErrClosedNode         = errors.New("plan node is a closed issue")
+	ErrMalformedContract  = errors.New("contract line without an issue reference")
+)
+
+// Where an edge came from (data-model.md, edges.source).
+const (
+	EdgeSourcePlan    = "plan"
+	EdgeSourceTracker = "tracker"
 )
 
 // Problem is one reason a plan cannot start. Rule is the sentinel to match
@@ -68,7 +75,9 @@ type edgeKey struct {
 // entry for it is harmless, but a node that points to it is an error); every plan node is an issue of the
 // milestone; dependencies stay inside the milestone and on non-excluded open
 // issues, while a dependency on a closed issue is satisfied and its edge is
-// ignored; plan and tracker agree;
+// ignored; plan and tracker agree on blocking edges (a contract edge only in
+// the description is an edge of the graph with source tracker, and a contract
+// line without any #n is a problem);
 // no cycles; every node has an area and at least one acceptance criterion.
 // Conflicts are not stored: Graph.Conflicts derives them from the areas, and
 // the shared area never conflicts.
@@ -107,6 +116,17 @@ func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependenc
 			problems = append(problems, Problem{ErrNoAcceptance, n.Issue, fmt.Sprintf("#%s has no acceptance criterion: list at least one under acceptance (copy them from the issue)", n.Issue)})
 		}
 		g.Nodes[n.Issue] = GraphNode{ID: n.Issue, Title: n.Title, State: NodePlanned, Areas: n.Areas, Criteria: criteria(n.Acceptance)}
+	}
+
+	for _, is := range issues {
+		if !g.has(is.Ref) {
+			continue
+		}
+		for _, l := range ports.ParseContractLines(is.Body) {
+			if len(l.Refs) == 0 {
+				problems = append(problems, Problem{ErrMalformedContract, is.Ref, fmt.Sprintf("#%s: line %d of the description, %q, names no issue: write it as \"Contrato: #<number>\" or \"Contract: #<number>\", or remove it", is.Ref, l.Line, l.Text)})
+			}
+		}
 	}
 
 	fromPlan, fromTracker := map[edgeKey]bool{}, map[edgeKey]bool{}
@@ -156,11 +176,17 @@ func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependenc
 		all[e] = true
 	}
 	for _, e := range sortedEdges(all) {
-		g.Edges = append(g.Edges, Edge{From: e.from, To: e.to, Kind: e.kind})
+		source := EdgeSourcePlan
+		if !fromPlan[e] {
+			source = EdgeSourceTracker
+		}
+		g.Edges = append(g.Edges, Edge{From: e.from, To: e.to, Kind: e.kind, Source: source})
 		switch {
 		case e.from == e.to: // reported as a self edge by the graph
 		case !fromTracker[e]:
 			problems = append(problems, Problem{ErrDivergentEdge, e.to, fmt.Sprintf("#%s → #%s (%s) is in the plan but not in the tracker: approving the plan syncs the tracker", e.from, e.to, e.kind)})
+		case !fromPlan[e] && e.kind == contracts.EdgeContract:
+			// a contract line of the description is enough: the plan need not repeat it
 		case !fromPlan[e]:
 			problems = append(problems, Problem{ErrDivergentEdge, e.to, fmt.Sprintf("#%s → #%s (%s) is in the tracker but not in the plan: add it to the plan, or remove the link in the tracker", e.from, e.to, e.kind)})
 		}

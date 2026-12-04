@@ -17,7 +17,7 @@ type Tracker interface {
 	Issue(ctx context.Context, ref string) (Issue, error)
 
 	// Dependências nativas do tracker (GitHub blocked_by, GitLab blocks)
-	// mais as linhas "Depende de:"/"Contrato:" da descrição.
+	// mais as linhas "Depende de:"/"Contrato:" (ou "Contract:") da descrição.
 	Dependencies(ctx context.Context, issueRef string) ([]Dependency, error)
 	SetDependencies(ctx context.Context, issueRef string, deps []Dependency) error
 
@@ -58,8 +58,13 @@ type Dependency struct {
 // - Dependencies devolve só as dependências de entrada (ToRef == issueRef),
 //   nativas primeiro, depois as da descrição. A mesma aresta nos dois lugares vale
 //   como nativa.
-// - Sintaxe na descrição: uma linha que começa por "Depende de:" ou "Contrato:"
-//   (sem diferenciar maiúsculas), com referências #n em qualquer quantidade.
+// - Sintaxe na descrição: uma linha que começa por "Depende de:", "Contrato:" ou
+//   "Contract:" (sem diferenciar maiúsculas), com referências #n em qualquer
+//   quantidade. "Contrato:" e "Contract:" são a mesma linha, e o Kluzo escreve
+//   "Contrato:". Não há forma em inglês de "Depende de:". Há um só parser da
+//   linha de contrato (`ports.ParseContractLines`), usado pelos adaptadores e
+//   pelo núcleo; uma linha de contrato sem nenhuma #n não gera aresta e é
+//   acusada pelo núcleo como problema do plano.
 //   SetDependencies grava os bloqueios como links nativos e reescreve uma única
 //   linha "Contrato: #a, #b" (ou a remove). "Depende de:" só é lido. No GitLab
 //   Free, sem link nativo, os bloqueios também vão para uma linha "Depende de:"

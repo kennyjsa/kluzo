@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
@@ -41,8 +42,8 @@ func TestGraphFromPlanAcceptsAValidPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEdges := []Edge{
-		{"41", "42", contracts.EdgeBlocks}, {"42", "45", contracts.EdgeBlocks},
-		{"45", "47", contracts.EdgeBlocks}, {"46", "47", contracts.EdgeBlocks},
+		{"41", "42", contracts.EdgeBlocks, EdgeSourcePlan}, {"42", "45", contracts.EdgeBlocks, EdgeSourcePlan},
+		{"45", "47", contracts.EdgeBlocks, EdgeSourcePlan}, {"46", "47", contracts.EdgeBlocks, EdgeSourcePlan},
 	}
 	if !reflect.DeepEqual(g.Edges, wantEdges) {
 		t.Errorf("edges = %v, want %v", g.Edges, wantEdges)
@@ -67,7 +68,7 @@ func TestGraphFromPlanDerivesConflictsFromAreas(t *testing.T) {
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	want := []Edge{{"41", "42", contracts.EdgeConflict}} // 46 and 47 share only "shared"
+	want := []Edge{{"41", "42", contracts.EdgeConflict, ""}} // 46 and 47 share only "shared"
 	if got := g.Conflicts(); !reflect.DeepEqual(got, want) {
 		t.Errorf("conflicts = %v, want %v", got, want)
 	}
@@ -76,6 +77,9 @@ func TestGraphFromPlanDerivesConflictsFromAreas(t *testing.T) {
 func TestGraphFromPlanRules(t *testing.T) {
 	blocks := func(from, to string) ports.Dependency {
 		return ports.Dependency{FromRef: from, ToRef: to, Kind: contracts.EdgeBlocks, Source: ports.SourceNative}
+	}
+	contract := func(from, to string) ports.Dependency {
+		return ports.Dependency{FromRef: from, ToRef: to, Kind: contracts.EdgeContract, Source: ports.SourceDescription}
 	}
 	tests := []struct {
 		name   string
@@ -160,6 +164,27 @@ func TestGraphFromPlanRules(t *testing.T) {
 			(*p)[0].BlocksOn = []string{"41"}
 			*d = append(*d, blocks("41", "41"))
 		}, []error{ErrSelfEdge}},
+		{"contract line of the description alone is no divergence", func(_ *[]PlanNode, _ *[]ports.Issue, d *[]ports.Dependency) {
+			*d = append(*d, contract("41", "46"))
+		}, nil},
+		{"contract line to an issue outside the milestone", func(_ *[]PlanNode, _ *[]ports.Issue, d *[]ports.Dependency) {
+			*d = append(*d, contract("99", "46"))
+		}, []error{ErrUnknownNode}},
+		{"contract line to a closed issue is met", func(_ *[]PlanNode, is *[]ports.Issue, d *[]ports.Dependency) {
+			*is = append(*is, ports.Issue{Ref: "40", State: ports.IssueClosed})
+			*d = append(*d, contract("40", "46"))
+		}, nil},
+		{"contract line to an excluded issue", func(p *[]PlanNode, is *[]ports.Issue, d *[]ports.Dependency) {
+			*p = append(*p, PlanNode{Issue: "48", Excluded: true})
+			*is = append(*is, ports.Issue{Ref: "48"})
+			*d = append(*d, contract("48", "46"))
+		}, []error{ErrExcludedDependency}},
+		{"contract line without a reference", func(_ *[]PlanNode, is *[]ports.Issue, _ *[]ports.Dependency) {
+			(*is)[3].Body = "text\nContract: soon"
+		}, []error{ErrMalformedContract}},
+		{"contract edge declared in the plan only is still divergent", func(p *[]PlanNode, _ *[]ports.Issue, _ *[]ports.Dependency) {
+			(*p)[3].ContractOn = []string{"41"}
+		}, []error{ErrDivergentEdge}},
 		{"the same link in the plan and in the tracker counts once", func(_ *[]PlanNode, _ *[]ports.Issue, d *[]ports.Dependency) {
 			*d = append(*d, (*d)[0])
 		}, nil},
@@ -194,7 +219,7 @@ func TestGraphFromPlanKeepsTheUnionOnDivergence(t *testing.T) {
 	if len(problems) != 2 {
 		t.Fatalf("problems = %v, want the two divergences", problems)
 	}
-	for _, e := range []Edge{{"41", "42", contracts.EdgeBlocks}, {"41", "46", contracts.EdgeBlocks}} {
+	for _, e := range []Edge{{"41", "42", contracts.EdgeBlocks, EdgeSourcePlan}, {"41", "46", contracts.EdgeBlocks, EdgeSourceTracker}} {
 		if !slices.Contains(g.Edges, e) {
 			t.Errorf("union lacks %v: %v", e, g.Edges)
 		}
@@ -239,4 +264,52 @@ func describe(problems []Problem) string {
 		s += fmt.Sprintf("  - %v\n", p)
 	}
 	return s
+}
+
+// A contract edge only in the description is in the graph with source tracker;
+// declared in the plan too it is one edge with source plan.
+func TestGraphFromPlanSourcesOfContractEdges(t *testing.T) {
+	plan, issues, deps := planFixture()
+	deps = append(deps, ports.Dependency{FromRef: "41", ToRef: "46", Kind: contracts.EdgeContract, Source: ports.SourceDescription})
+	g, problems := GraphFromPlan(plan, issues, deps)
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v", problems)
+	}
+	want := Edge{"41", "46", contracts.EdgeContract, EdgeSourceTracker}
+	if !slices.Contains(g.Edges, want) {
+		t.Errorf("edges %v lack %v", g.Edges, want)
+	}
+
+	plan[3].ContractOn = []string{"41"}
+	g, problems = GraphFromPlan(plan, issues, deps)
+	if len(problems) != 0 {
+		t.Fatalf("problems = %v", problems)
+	}
+	want.Source = EdgeSourcePlan
+	n := 0
+	for _, e := range g.Edges {
+		if e.From == "41" && e.To == "46" {
+			n++
+			if e != want {
+				t.Errorf("edge = %v, want %v", e, want)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d edges #41 → #46, want one", n)
+	}
+}
+
+func TestGraphFromPlanNamesTheMalformedContractLine(t *testing.T) {
+	plan, issues, deps := planFixture()
+	issues[3].Body = "first\nsecond\n  Contrato: em breve\nContract: #41"
+	_, problems := GraphFromPlan(plan, issues, deps)
+	if len(problems) != 1 || !errors.Is(problems[0], ErrMalformedContract) || problems[0].Node != "46" {
+		t.Fatalf("problems = %v", problems)
+	}
+	for _, want := range []string{"#46", "line 3", "Contrato: em breve"} {
+		if !strings.Contains(problems[0].Detail, want) {
+			t.Errorf("detail %q lacks %q", problems[0].Detail, want)
+		}
+	}
 }

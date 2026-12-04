@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,11 +49,17 @@ type graphEnv struct {
 
 func newGraphEnv(t *testing.T, planLines ...string) graphEnv {
 	t.Helper()
+	return newGraphEnvBodies(t, nil, planLines...)
+}
+
+// newGraphEnvBodies is newGraphEnv with the descriptions of some issues.
+func newGraphEnvBodies(t *testing.T, bodies map[int]string, planLines ...string) graphEnv {
+	t.Helper()
 	ctx := context.Background()
 	tr := fakes.NewTracker(clock.NewManual(time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)))
 	ms := tr.AddMilestone("v0.1", "")
 	for i := 1; i <= 4; i++ {
-		if _, err := tr.CreateIssue(ctx, ports.NewIssue{Title: "issue " + strconv.Itoa(i), MilestoneRef: ms}, "k"+strconv.Itoa(i)); err != nil {
+		if _, err := tr.CreateIssue(ctx, ports.NewIssue{Title: "issue " + strconv.Itoa(i), Body: bodies[i], MilestoneRef: ms}, "k"+strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -112,7 +119,7 @@ func TestLoadGraphBuildsTheGraph(t *testing.T) {
 	if len(out.Problems) != 0 {
 		t.Fatalf("problems: %v", out.Problems)
 	}
-	if got, want := out.Graph.Edges, []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks}, {From: "2", To: "3", Kind: contracts.EdgeBlocks}}; !reflect.DeepEqual(got, want) {
+	if got, want := out.Graph.Edges, []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan}, {From: "2", To: "3", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("edges = %v, want %v", got, want)
 	}
 	if len(out.Graph.Nodes) != 3 {
@@ -124,6 +131,49 @@ func TestLoadGraphBuildsTheGraph(t *testing.T) {
 	// The scheduler picks the head of the critical path, one node at a time.
 	if got := out.Graph.NextToDispatch(1); !reflect.DeepEqual(got, []string{"1"}) {
 		t.Errorf("next = %v, want [1]", got)
+	}
+}
+
+// A contract line in the description is an edge of the graph with source
+// tracker, without contract_on in the plan; declared in the plan too, it is
+// one edge with source plan.
+func TestLoadGraphReadsContractEdgesFromTheDescription(t *testing.T) {
+	for _, form := range []string{"Contrato: #1", "Contract: #1"} {
+		t.Run(form, func(t *testing.T) {
+			out := newGraphEnvBodies(t, map[int]string{3: "Ships it.\n" + form}, graphPlan...).run(t)
+			if len(out.Problems) != 0 {
+				t.Fatalf("problems: %v", out.Problems)
+			}
+			want := core.Edge{From: "1", To: "3", Kind: contracts.EdgeContract, Source: core.EdgeSourceTracker}
+			if !slices.Contains(out.Graph.Edges, want) {
+				t.Errorf("edges = %v, want %v among them", out.Graph.Edges, want)
+			}
+		})
+	}
+	lines := slices.Insert(slices.Clone(graphPlan), 14, "    contract_on: [1]")
+	out := newGraphEnvBodies(t, map[int]string{3: "Contrato: #1"}, lines...).run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems: %v", out.Problems)
+	}
+	var n int
+	for _, e := range out.Graph.Edges {
+		if e.Kind == contracts.EdgeContract {
+			n++
+			if e.Source != core.EdgeSourcePlan {
+				t.Errorf("edge %v: source %q, want plan", e, e.Source)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d contract edges, want one", n)
+	}
+}
+
+func TestLoadGraphReportsAContractLineWithoutReference(t *testing.T) {
+	out := newGraphEnvBodies(t, map[int]string{3: "Ships it.\nContract: soon"}, graphPlan...).run(t)
+	if len(out.Problems) != 1 || out.Problems[0].Line != 12 ||
+		!strings.Contains(out.Problems[0].Msg, "#3") || !strings.Contains(out.Problems[0].Msg, "line 2") || !strings.Contains(out.Problems[0].Msg, "Contract: soon") {
+		t.Errorf("problems = %v", out.Problems)
 	}
 }
 

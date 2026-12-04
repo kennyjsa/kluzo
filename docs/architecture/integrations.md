@@ -10,7 +10,7 @@ Como o Kluzo fala com o tracker, o SCM, o CI e os harnesses. As interfaces estã
 | Nó | Issue | Issue / work item |
 | Subtask | Checklist na descrição ou sub-issue | Checklist ou task filha |
 | Bloqueio | `blocked_by` nativo (API de issue dependencies) | link `blocks` (Premium) ou `Depende de: #n` na descrição (Free) |
-| Contrato | `Contrato: #n` na descrição, ou o plano | igual |
+| Contrato | `Contrato: #n` ou `Contract: #n` na descrição, ou o plano | igual |
 | PR/MR | Pull request | Merge request |
 | Gates no CI | Check runs / Actions | Pipelines |
 | Identidade | GitHub App | Usuário bot com project access token |
