@@ -67,22 +67,24 @@ type edgeKey struct {
 // milestone and the dependencies the tracker holds (incoming edges of each
 // issue). Every node starts planned. The edges are the union of the plan and
 // the tracker. It returns every problem found, and the graph is fit to start
-// only when there are none; a divergence leaves the union in the graph so the
-// approval can sync the tracker with the plan.
+// only when there are none. An edge only in the plan is no problem: it stays
+// in the graph and is returned as plan-only, for the approval to write it to
+// the tracker.
 //
 // Rules (docs/contracts/plan.md): every open issue of the milestone is in the
 // plan or excluded (a closed one stays out without being listed; an excluded
 // entry for it is harmless, but a node that points to it is an error); every plan node is an issue of the
 // milestone; dependencies stay inside the milestone and on non-excluded open
 // issues, while a dependency on a closed issue is satisfied and its edge is
-// ignored; plan and tracker agree on blocking edges (a contract edge only in
+// ignored; a blocking edge only in the tracker is a problem (a contract edge only in
 // the description is an edge of the graph with source tracker, and a contract
 // line without any #n is a problem);
 // no cycles; every node has an area and at least one acceptance criterion.
 // Conflicts are not stored: Graph.Conflicts derives them from the areas, and
 // the shared area never conflicts.
-func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependency) (Graph, []Problem) {
+func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependency) (Graph, []Problem, []Edge) {
 	var problems []Problem
+	var planOnly []Edge
 	inMilestone, closed := map[string]bool{}, map[string]bool{}
 	for _, is := range issues {
 		inMilestone[is.Ref] = true
@@ -184,14 +186,14 @@ func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependenc
 		switch {
 		case e.from == e.to: // reported as a self edge by the graph
 		case !fromTracker[e]:
-			problems = append(problems, Problem{ErrDivergentEdge, e.to, fmt.Sprintf("#%s → #%s (%s) is in the plan but not in the tracker: approving the plan syncs the tracker", e.from, e.to, e.kind)})
+			planOnly = append(planOnly, g.Edges[len(g.Edges)-1])
 		case !fromPlan[e] && e.kind == contracts.EdgeContract:
 			// a contract line of the description is enough: the plan need not repeat it
 		case !fromPlan[e]:
 			problems = append(problems, Problem{ErrDivergentEdge, e.to, fmt.Sprintf("#%s → #%s (%s) is in the tracker but not in the plan: add it to the plan, or remove the link in the tracker", e.from, e.to, e.kind)})
 		}
 	}
-	return g, append(problems, g.problems()...)
+	return g, append(problems, g.problems()...), planOnly
 }
 
 // planEdges lists the incoming edges a plan node declares, blocks first.

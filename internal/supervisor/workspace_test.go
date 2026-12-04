@@ -201,3 +201,25 @@ func TestCreateWorkspaceRecordsTheEdgeSource(t *testing.T) {
 		t.Errorf("edge.added kind:source = %v, want %v", got, want)
 	}
 }
+
+// An edge without a source is refused: every edge.added says where it came from (AC5).
+func TestCreateWorkspaceRefusesAnEdgeWithoutSource(t *testing.T) {
+	db := openDB(t, filepath.Join(t.TempDir(), "state.db"))
+	gen := ids.NewGenerator(rand.Reader)
+	var nodes []supervisor.NewNode
+	for _, ref := range []string{"1", "2"} {
+		id, _ := gen.New(ids.Node, epoch)
+		nodes = append(nodes, supervisor.NewNode{ID: id, Added: contracts.NodeAdded{IssueRef: ref, Title: ref, Areas: []string{"agenda"}}})
+	}
+	err := supervisor.CreateWorkspace(context.Background(), db, gen, clock.NewManual(epoch), supervisor.NewWorkspace{
+		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x"},
+		Nodes:   nodes,
+		Edges:   []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "source") {
+		t.Fatalf("err = %v, want a refusal naming the source", err)
+	}
+	if evs, _ := db.Events(context.Background(), 0, 100); len(evs) != 0 {
+		t.Errorf("%d events journaled by a refused creation", len(evs))
+	}
+}

@@ -35,6 +35,9 @@ type LoadGraphOutput struct {
 	// Warnings are divergences that do not stop the plan: one per issue whose
 	// area/* labels differ from the areas the plan declares.
 	Warnings []string
+	// PlanOnly are the edges only the plan has: the approval writes them to
+	// the tracker. Each also has a warning.
+	PlanOnly []core.Edge
 }
 
 // Execute loads the plan and builds the graph. The error is reserved for
@@ -89,13 +92,16 @@ func (u LoadGraph) Execute(ctx context.Context, in LoadGraphInput) (LoadGraphOut
 	}
 
 	var problems []core.Problem
-	out.Graph, problems = core.GraphFromPlan(nodes, issues, deps)
+	out.Graph, problems, out.PlanOnly = core.GraphFromPlan(nodes, issues, deps)
 	for _, p := range problems {
 		line := 1
 		if n, err := strconv.Atoi(p.Node); err == nil {
 			line = plan.NodeLine(n)
 		}
 		out.Problems = append(out.Problems, config.Error{File: plan.File(), Line: line, Key: "nodes", Msg: p.Error()})
+	}
+	for _, e := range out.PlanOnly {
+		out.Warnings = append(out.Warnings, fmt.Sprintf("#%s → #%s (%s) is only in the plan: approving the plan writes it to the tracker", e.From, e.To, e.Kind))
 	}
 	return out, nil
 }

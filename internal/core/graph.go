@@ -28,7 +28,10 @@ var (
 type Edge struct {
 	From, To string
 	Kind     contracts.EdgeKind
-	Source   string // EdgeSourcePlan | EdgeSourceTracker; empty where it does not matter
+	// Source is EdgeSourcePlan or EdgeSourceTracker. Every edge journaled in
+	// edge.added has one (CreateWorkspace refuses an edge without it); it is
+	// empty only in edges built where the origin does not matter.
+	Source string
 }
 
 // GraphNode is what the scheduler needs to know about a node.

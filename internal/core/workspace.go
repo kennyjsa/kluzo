@@ -126,6 +126,9 @@ const (
 	// EffectCloseMilestone closes the milestone of the tracker once the merge
 	// on main delivered every node.
 	EffectCloseMilestone EffectKind = "tracker.close_milestone"
+	// EffectSetDependencies writes to the tracker the edges that only the plan
+	// had, with the approval; owned by the node the edges point to.
+	EffectSetDependencies EffectKind = "tracker.set_dependencies"
 )
 
 // MilestoneState is the state of the last git.milestone effect of the
