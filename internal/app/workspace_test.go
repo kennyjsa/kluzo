@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -450,4 +451,40 @@ func TestFollowStatus(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+// AC1, AC2: node.added carries the areas of the labels, and the warnings of
+// the plan come back to the command.
+func TestPlanRecordsTheAreasOfTheLabels(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	if err := os.WriteFile(config.PlanPath(e.dir, "v0.1"), []byte(strings.Join(areasPlan("    areas: []", "    areas: [core]"), "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.label(t, "1", "area/store")
+	e.label(t, "2", "area/store")
+	out, err := PlanWorkspace{Host: e.host}.Execute(context.Background(), PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "#2") {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+	st, err := Status{Host: e.host}.Execute(context.Background(), StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Nodes) != 3 {
+		t.Fatalf("nodes = %+v", st.Nodes)
+	}
+	o, err := open(context.Background(), e.host.fill(), e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.db.Close() }()
+	want := map[string][]string{"1": {"store"}, "2": {"core"}, "3": {"shared"}}
+	for _, n := range o.snap.Nodes {
+		if !reflect.DeepEqual(n.Areas, want[n.IssueRef]) {
+			t.Errorf("areas of #%s = %v, want %v", n.IssueRef, n.Areas, want[n.IssueRef])
+		}
+	}
 }
