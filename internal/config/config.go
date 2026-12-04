@@ -431,6 +431,9 @@ func validateEnvAllow(r report, path string, names, secrets []string) {
 // relative to the repository, never absolute and never leaving it with "..".
 func validateReferences(r report, key string, refs []Reference) {
 	for i, ref := range refs {
+		if strings.ContainsAny(ref.Note, "\r\n") {
+			r.add(join(idx(key, i), "note"), "must be a single line")
+		}
 		p := join(idx(key, i), "path")
 		switch {
 		case strings.TrimSpace(ref.Path) == "":

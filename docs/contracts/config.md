@@ -195,7 +195,7 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 
 ### `references`
 
-Em `kluzo.yaml` (gerais) e no frontmatter do papel: lista de `{path, note?}`, leitura recomendada do próprio repositório. O `path` é um caminho ou glob relativo à raiz do repositório (`docs/contracts/` vale pela pasta inteira; `**` atravessa pastas). A `note` é opcional e uma linha. O agente lê sob demanda: o prompt leva só caminho e nota, nunca o conteúdo dos arquivos ([prompt.md](prompt.md)).
+Em `kluzo.yaml` (gerais) e no frontmatter do papel: lista de `{path, note?}`, leitura recomendada do próprio repositório. O `path` é um caminho ou glob relativo à raiz do repositório (`docs/contracts/` vale pela pasta inteira; `**` atravessa pastas). A `note` é opcional e uma linha; quebra de linha na `note` é erro de validação. O agente lê sob demanda: o prompt leva só caminho e nota, nunca o conteúdo dos arquivos ([prompt.md](prompt.md)).
 
 - Caminho vazio, absoluto, com segmento `..` ou com glob inválido é erro, com arquivo, linha e chave (`references[1].path`), no `kluzo plan`, no `kluzo roles check` e no `doctor`.
 - Só o `kluzo plan` confere a existência: cada `path` precisa casar com algo no commit de base (a ponta da `main` de onde sai a branch da milestone), senão é erro com arquivo, linha e chave. O `doctor` não tem commit de base e valida só a forma.

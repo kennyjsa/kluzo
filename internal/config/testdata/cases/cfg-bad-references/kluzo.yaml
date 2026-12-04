@@ -98,3 +98,4 @@ references:
   - { path: "docs/../../x" }
   - { path: "" }
   - { path: "docs/[bad" }
+  - { path: "docs/ok.md", note: "two\nlines" }
