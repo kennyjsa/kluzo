@@ -628,6 +628,8 @@ func (s *Supervisor) execute(ctx context.Context, f store.Effect) error {
 		err = s.cleanupNode(ctx, p)
 	case core.EffectEnsureMilestone:
 		err = s.ensureMilestone(ctx)
+	case core.EffectCloseMilestone:
+		err = s.closeMilestone(ctx)
 	case core.EffectCleanupWorkspace:
 		err = s.cleanupWorkspace(ctx, f)
 		if err == nil {

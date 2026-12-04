@@ -80,6 +80,7 @@ func RunTracker(t *testing.T, env Env) {
 			"issue":     second(tr.Issue(ctx, "999999")),
 			"comment":   second(tr.Comment(ctx, "999999", "x", env.Prefix+"/missing")),
 			"label":     tr.SetStateLabel(ctx, "999999", "orch/ready"),
+			"close":     tr.CloseMilestone(ctx, "999999"),
 		} {
 			if !errors.Is(err, ports.ErrNotFound) || !ports.IsPermanent(err) {
 				t.Errorf("%s: err = %v, want ErrNotFound (permanent)", name, err)
@@ -282,6 +283,18 @@ func RunTracker(t *testing.T, env Env) {
 		again, _, err := tr.Changes(ctx, env.Milestone, next)
 		if err != nil || len(again) != 0 {
 			t.Errorf("after the cursor: %v, %v; want nothing", again, err)
+		}
+	})
+
+	// Last: it closes the milestone the other cases use.
+	t.Run("CloseMilestone closes the milestone and a repeat is a success", func(t *testing.T) {
+		for i := range 2 {
+			if err := tr.CloseMilestone(ctx, env.Milestone); err != nil {
+				t.Fatalf("CloseMilestone #%d: %v", i+1, err)
+			}
+			if m, err := tr.Milestone(ctx, env.Milestone); err != nil || m.State != "closed" {
+				t.Fatalf("Milestone after CloseMilestone #%d = %+v, %v; want closed", i+1, m, err)
+			}
 		}
 	})
 }

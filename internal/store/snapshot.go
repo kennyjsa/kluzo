@@ -14,12 +14,15 @@ import (
 
 // WorkspaceRow is the workspace projection.
 type WorkspaceRow struct {
-	ID              string
-	State           core.WorkspaceState
-	Profile         string
-	Branch          string
-	BaseSHA         string
-	HeadSHA         string
+	ID      string
+	State   core.WorkspaceState
+	Profile string
+	Branch  string
+	BaseSHA string
+	HeadSHA string
+	// MilestoneRef is the milestone of the tracker; empty for a workspace
+	// created before the ref was kept.
+	MilestoneRef    string
 	BudgetUSDMicros int64
 	CostUSDMicros   int64              // what the sessions of the workspace spent
 	PR              contracts.PROpened // the PR milestone → main, once opened
@@ -95,8 +98,8 @@ func (d *DB) Snapshot(ctx context.Context) (Snapshot, error) {
 	var state, cursor string
 	var milestone string
 	err := d.sql.QueryRowContext(ctx,
-		`SELECT id, state, COALESCE(profile, ''), branch, base_sha, COALESCE(head_sha, ''), COALESCE(budget_usd_micros, 0), cost_usd_micros, COALESCE(flow_cursor, ''), updated_at, (`+milestoneQuery+`) FROM workspace`).
-		Scan(&w.ID, &state, &w.Profile, &w.Branch, &w.BaseSHA, &w.HeadSHA, &w.BudgetUSDMicros, &w.CostUSDMicros, &cursor, &w.UpdatedAt, &milestone)
+		`SELECT id, state, COALESCE(profile, ''), branch, base_sha, COALESCE(head_sha, ''), COALESCE(budget_usd_micros, 0), cost_usd_micros, COALESCE(flow_cursor, ''), updated_at, COALESCE(milestone_ref, ''), (`+milestoneQuery+`) FROM workspace`).
+		Scan(&w.ID, &state, &w.Profile, &w.Branch, &w.BaseSHA, &w.HeadSHA, &w.BudgetUSDMicros, &w.CostUSDMicros, &cursor, &w.UpdatedAt, &w.MilestoneRef, &milestone)
 	switch {
 	case err == nil:
 		w.State, w.Milestone = core.WorkspaceState(state), core.MilestoneState(milestone)

@@ -64,8 +64,8 @@ func (t *Tx) projectWorkspaceCreated(e Event) error {
 		return err
 	}
 	_, err := t.tx.ExecContext(t.ctx,
-		`INSERT INTO workspace (id, state, profile, branch, base_sha, budget_usd_micros, updated_at) VALUES (?, '', NULLIF(?, ''), ?, ?, NULLIF(?, 0), ?)`,
-		p.ID, p.Profile, p.Branch, p.BaseSHA, p.BudgetUSDMicros, formatTS(e.TS))
+		`INSERT INTO workspace (id, state, profile, branch, base_sha, budget_usd_micros, milestone_ref, updated_at) VALUES (?, '', NULLIF(?, ''), ?, ?, NULLIF(?, 0), NULLIF(?, ''), ?)`,
+		p.ID, p.Profile, p.Branch, p.BaseSHA, p.BudgetUSDMicros, p.MilestoneRef, formatTS(e.TS))
 	return err
 }
 

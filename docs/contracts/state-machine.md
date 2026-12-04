@@ -33,7 +33,7 @@ qualquer estado ativo ── erro irrecuperável ──► failed
 | `running` | `closing` | último nó vira `integrated` | todos os nós `integrated` ou `cancelled` | inicia o flow `closing` |
 | `closing` | `ready_to_merge` | flow `closing` termina | gate E2E verde | abre o PR/MR `milestone → main` com o relatório |
 | `closing` | `running` | gate E2E falha | — | triagem cria um nó de correção (proposta, exige aprovação) |
-| `ready_to_merge` | `merged` | tracker informa merge na `main` | — | — |
+| `ready_to_merge` | `merged` | tracker informa merge na `main` | — | `cleanup.workspace`; com todos os nós `integrated`, também `tracker.close_milestone`, que fecha a milestone do tracker. Com algum nó `cancelled` a milestone fica aberta, porque tem issue aberta. Os dois efeitos são independentes: a falha de um não impede o outro |
 | `merged` | `archived` | imediato ou humano | — | remove worktrees; mantém o journal |
 | ativo | `cancelled` | humano cancela | — | `Cancel` em todas as sessões; branch mantida |
 | ativo | `failed` | erro irrecuperável (repositório inacessível, config inválida no meio da execução) | — | item na Inbox com o diagnóstico |

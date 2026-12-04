@@ -50,6 +50,10 @@ type Tracker interface {
 	// changes and a cursor positioned at the present, so polling starts "now".
 	Changes(ctx context.Context, milestoneRef string, cursor string) ([]Change, string, error)
 
+	// CloseMilestone closes the milestone, whatever issues it still has; a
+	// milestone already closed is a success and an unknown ref is ErrNotFound.
+	CloseMilestone(ctx context.Context, ref string) error
+
 	// Whoami returns the login Kluzo acts as in the tracker (the bot of an App
 	// or the user of a token). It is the Actor of the changes Kluzo causes, so
 	// the supervisor can revert orch/* labels applied by anyone else.
