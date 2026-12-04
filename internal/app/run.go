@@ -265,7 +265,6 @@ type FollowStatus struct {
 
 // It returns nil when ctx ends (Ctrl-C) or when the workspace reaches a state that is
 // not active (merged, archived, cancelled or failed).
-// cancelled or failed.
 func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(StatusOutput) error) error {
 	h := u.Host.fill()
 	wait := u.Wait
