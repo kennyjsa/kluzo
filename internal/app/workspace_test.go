@@ -430,7 +430,7 @@ func TestFollowStatus(t *testing.T) {
 	})
 
 	t.Run("returns nil after the first print at a final state", func(t *testing.T) {
-		for _, to := range []core.WorkspaceState{core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspaceMerged} {
+		for _, to := range []core.WorkspaceState{core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspaceMerged, core.WorkspaceArchived} {
 			st, err := Status{Host: e.host}.Execute(ctx, in)
 			if err != nil {
 				t.Fatal(err)
