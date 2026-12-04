@@ -264,7 +264,7 @@ type FollowStatus struct {
 }
 
 // Execute calls emit with the status now and after each change of the journal.
-// It returns nil when ctx ends (Ctrl-C) or when the workspace reaches merged,
+// not active (merged, archived, cancelled or failed).
 // cancelled or failed.
 func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(StatusOutput) error) error {
 	h := u.Host.fill()
