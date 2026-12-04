@@ -65,7 +65,7 @@ kluzo doctor                     verifica CLIs, tokens, permissões do bot, cred
 kluzo plan <milestone> [--ref n] cria o workspace a partir de um plano (v0.1: escrito à mão)
 kluzo approve <milestone> [--by <login>]   aprova o plano
 kluzo run <milestone>            executa (ou retoma) o downstream
-kluzo status [<milestone>]       estado da milestone e dos nós
+kluzo status [<milestone>] [--follow]  estado da milestone e dos nós; --follow reimprime a cada evento novo
 kluzo pause|resume <milestone>   pausa ou retoma
 kluzo clean [--yes] [--images]   lista (padrão --dry-run) ou remove o que o Kluzo deixou na máquina
 kluzo proposal list|approve <id>|reject <id> [--by <login>]   decide as propostas

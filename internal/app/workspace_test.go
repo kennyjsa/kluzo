@@ -358,3 +358,85 @@ func retriedBy(ctx context.Context, t *testing.T, e workspaceEnv) string {
 	}
 	return by
 }
+
+// kluzo status --follow prints the status, prints it again only after a new
+// event of the journal and ends at a final state or on Ctrl-C.
+func TestFollowStatus(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	in := StatusInput{ConfigDir: e.dir, Milestone: "v0.1"}
+	dbPath := func() string {
+		p, err := project(e.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pl, err := place(e.host.fill().Env, p, e.dir, "v0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pl.DB()
+	}()
+	append1 := func(kind string) {
+		db, err := store.Open(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		evs, err := db.Events(ctx, 0, 1)
+		if err != nil || len(evs) == 0 {
+			t.Fatal(err)
+		}
+		hd := evs[0].Header
+		hd.ID += "x" + kind
+		err = db.Tx(ctx, func(x *store.Tx) error {
+			_, err := x.Append(store.Event{Header: hd, Kind: "note." + kind, Payload: []byte("{}")})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("prints again only when the journal changed, ends on Ctrl-C", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		waits := 0
+		wait := func(ctx context.Context) error {
+			waits++
+			switch waits {
+			case 1, 2: // nothing changed: no new print
+			case 3:
+				append1("a")
+			case 4:
+				cancel()
+			}
+			return ctx.Err()
+		}
+		var got []StatusOutput
+		err := FollowStatus{Host: e.host, Wait: wait}.Execute(cctx, in, func(s StatusOutput) error { got = append(got, s); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || waits != 4 {
+			t.Errorf("prints = %d, waits = %d, want 2 and 4", len(got), waits)
+		}
+	})
+
+	t.Run("ends with nil at a final state", func(t *testing.T) {
+		for _, s := range []core.WorkspaceState{core.WorkspaceMerged, core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspacePaused} {
+			if got := isFinal(s); got != (s != core.WorkspacePaused) {
+				t.Errorf("isFinal(%s) = %v", s, got)
+			}
+		}
+	})
+
+	t.Run("a workspace that does not exist", func(t *testing.T) {
+		err := FollowStatus{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v9"}, func(StatusOutput) error { return nil })
+		if !errors.Is(err, ErrNoWorkspace) {
+			t.Errorf("err = %v", err)
+		}
+	})
+}

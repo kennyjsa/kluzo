@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,5 +135,26 @@ func TestPrintStatusShowsTheBlockedDetail(t *testing.T) {
 	want := "#7     blocked (triage) attempt 0 round 0  US$ 0.00  Hello\n       the review rounds are over (max 2): 1 unmet criterion (AC1) and 0 open findings\n#8     integrated"
 	if !strings.Contains(out.String(), want) {
 		t.Errorf("status:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
+// status --follow --json is JSON Lines: one compact object per line.
+func TestFollowPrinterJSONLines(t *testing.T) {
+	var out strings.Builder
+	print := followPrinter(&out, true)
+	for _, state := range []string{"running", "merged"} {
+		if err := print(app.StatusOutput{Milestone: "v1", State: state, Nodes: []app.StatusNode{{Issue: "#1"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %q", lines)
+	}
+	for i, l := range lines {
+		var got app.StatusOutput
+		if err := json.Unmarshal([]byte(l), &got); err != nil || got.Milestone != "v1" || len(got.Nodes) != 1 {
+			t.Errorf("line %d = %q: %v", i, l, err)
+		}
 	}
 }
