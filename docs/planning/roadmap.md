@@ -6,8 +6,8 @@ A sequência de entregas do Kluzo. Este arquivo é o **único lugar** onde a ord
 
 | Entrega | Objetivo | Marco que destrava | Status |
 |---|---|---|---|
-| [v0.1 · Núcleo](milestones/v0.1.md) | Executar uma milestone do GitHub de ponta a ponta, em sequência, com Claude Code, pela CLI. | **O Kluzo passa a orquestrar o próprio desenvolvimento**: a v0.2 já é executada por ele. | em andamento: itens 1 a 10b integrados; falta o dogfooding (item 11) |
-| [v0.2 · Paralelo e GitLab](milestones/v0.2.md) | Paralelismo seguro, fila de merge, triagem, MCP, OpenCode e GitLab. | Uso real nos projetos em GitLab (Agiclin, Payment.hub). | planejada |
+| [v0.1 · Núcleo](milestones/v0.1.md) | Executar uma milestone do GitHub de ponta a ponta, em sequência, com Claude Code, pela CLI. | **O Kluzo passa a orquestrar o próprio desenvolvimento**: a v0.2 já é executada por ele. | entregue em 03/12/2026: tag `v0.1.0` no merge commit `a537966` |
+| [v0.2 · Paralelo e GitLab](milestones/v0.2.md) | Paralelismo seguro, fila de merge, triagem, MCP, OpenCode e GitLab. | Uso real nos projetos em GitLab (Agiclin, Payment.hub). | planejada: fatia `v0.2-a` aprovada em 14/11/2026, ainda não executada |
 | [v0.3 · Web e upstream](milestones/v0.3.md) | Web responsiva mobile-first, operada pela tailnet; upstream completo com entrevistas e aprovação do plano. | Operar tudo pelo celular; o humano atua só no upstream. | planejada |
 | [v0.4 · Fechamento](milestones/v0.4.md) | Fechamento com relatório, perfis, esteira de workspaces e telas complementares. | Ciclo completo sem CLI: da demanda ao merge na `main`. | planejada |
 
@@ -57,4 +57,4 @@ O repositório do Kluzo está no GitHub. Com o adaptador do GitHub na v0.1, o pr
 
 ## Como as milestones viram issues
 
-Cada item em `milestones/vX.md` já está no formato de issue: título, features, área, dependências e critérios de aceite. A partir da v0.1, os itens da próxima entrega viram issues numa milestone do GitHub, e o Kluzo executa a milestone.
+Cada item em `milestones/vX.md` tem título, features, área, dependências e critérios de aceite. Na v0.1, cada item foi implementado direto, sem issue. A partir da v0.2, os itens são do tamanho de uma funcionalidade: cada um é fatiado em issues do tamanho de um nó, a lista é aprovada pelo humano, e as issues entram em fatias (milestones no GitHub `v0.2-a`, `v0.2-b`…) que o Kluzo executa. A regra de tamanho das fatias está em [v0.2](milestones/v0.2.md).
