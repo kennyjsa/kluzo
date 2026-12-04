@@ -41,7 +41,15 @@ func (s *Supervisor) transitionWorkspace(t *store.Tx, trigger core.WorkspaceTrig
 	if err != nil {
 		return err
 	}
-	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m}))
+	slots, err := t.NodeSlots()
+	if err != nil {
+		return err
+	}
+	nodes := make([]core.NodeState, len(slots))
+	for i, n := range slots {
+		nodes[i] = n.State
+	}
+	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m, Nodes: nodes}))
 	if err != nil {
 		return err
 	}
@@ -83,6 +91,20 @@ func (s *Supervisor) ensureMilestone(ctx context.Context) error {
 		return err
 	}
 	return s.push(ctx, branchRef(b)+":"+branchRef(b))
+}
+
+// closeMilestone runs tracker.close_milestone: the milestone of the tracker
+// the workspace delivered is closed, which is a success when it already is.
+func (s *Supervisor) closeMilestone(ctx context.Context) error {
+	snap, err := s.d.DB.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	ref := snap.Workspace.MilestoneRef
+	if ref == "" {
+		return fmt.Errorf("workspace has no tracker milestone ref: %w", ports.ErrPermanent)
+	}
+	return s.d.Tracker.CloseMilestone(ctx, ref)
 }
 
 // openPR runs the closing of v0.1: the PR milestone → main with a simple body

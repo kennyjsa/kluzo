@@ -34,6 +34,10 @@ type Tracker interface {
 	// Eventos de label/estado desde o cursor (polling).
 	Changes(ctx context.Context, milestoneRef string, cursor string) ([]Change, string, error)
 
+	// Fecha a milestone, mesmo com issues abertas. Milestone já fechada é
+	// sucesso; referência desconhecida é ErrNotFound.
+	CloseMilestone(ctx context.Context, ref string) error
+
 	// Login com que o Kluzo age no tracker (bot ou usuário do token). Usado
 	// para reverter labels orch/* aplicadas por outros (security.md).
 	Whoami(ctx context.Context) (string, error)

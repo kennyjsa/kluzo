@@ -102,6 +102,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 	clk := clock.NewManual(epoch)
 	gen := ids.NewGenerator(rand.Reader)
 	tracker := fakes.NewTracker(clk)
+	tracker.AddMilestone("v1", "") // ref "1", the one the workspace is created with
 	issue, err := tracker.CreateIssue(context.Background(), ports.NewIssue{Title: "Agenda API", Body: "Create the agenda endpoints."}, "seed")
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +261,7 @@ func seed(t *testing.T, db *store.DB, gen *ids.Generator, issue string, budget i
 	}
 	node, _ := gen.New(ids.Node, epoch)
 	err := db.Tx(ctx, func(x *store.Tx) error {
-		body, _ := json.Marshal(contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x"})
+		body, _ := json.Marshal(contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x", MilestoneRef: "1"})
 		if _, err := x.Append(store.Event{Header: hdr(), Kind: contracts.EventWorkspaceCreated, Payload: body}); err != nil {
 			return err
 		}
@@ -291,7 +292,7 @@ func seedPlan(t *testing.T, db *store.DB, gen *ids.Generator, clk clock.Clock, i
 	t.Helper()
 	node, _ := gen.New(ids.Node, epoch)
 	err := supervisor.CreateWorkspace(context.Background(), db, gen, clk, supervisor.NewWorkspace{
-		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x"},
+		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x", MilestoneRef: "1"},
 		Nodes: []supervisor.NewNode{{ID: node, Added: contracts.NodeAdded{IssueRef: issue, Title: "Agenda API", Areas: []string{"agenda"},
 			Budget: contracts.NodeBudget{Attempts: 2, Minutes: 60, USDMicros: budget}}}},
 	})

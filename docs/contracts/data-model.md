@@ -88,6 +88,7 @@ Catálogo de efeitos (`kind`). Um tipo novo entra aqui no mesmo PR que o cria:
 | `git.milestone` | workspace | cria ou adota `milestone/<nome>`; falha permanente (branches divergentes) pausa o workspace (state-machine.md) |
 | `git.rebase` / `git.merge` | nó | fila de merge (ADR 0009) |
 | `scm.open_pr` | workspace | PR `milestone → main`; grava `pr.opened` |
+| `tracker.close_milestone` | workspace | fecha a milestone do tracker (`workspace.created.milestone_ref`, guardada em `workspace.milestone_ref`) quando o workspace vira `merged` com todos os nós `integrated`; milestone já fechada é sucesso, então repetir depois de uma queda não muda nada; segue a política do outbox e não bloqueia `cleanup.workspace`; workspace sem `milestone_ref` (criado antes dela) falha permanente |
 | `cleanup.node` / `cleanup.workspace` | nó / workspace | limpeza por ciclo de vida (ADR 0025), regras abaixo |
 
 Regras da limpeza (ADR 0025):
@@ -104,6 +105,7 @@ CREATE TABLE workspace (                   -- uma única linha
   profile       TEXT,
   branch        TEXT NOT NULL,             -- milestone/<nome>
   base_sha      TEXT NOT NULL,             -- ponta da main na criação
+  milestone_ref TEXT,                      -- milestone no tracker (workspace.created.milestone_ref)
   head_sha      TEXT,                      -- ponta atual da branch da milestone
   plan_version  INTEGER,                   -- versão do plano aprovado
   flow_cursor   TEXT,                      -- JSON: posição nos flows upstream/closing

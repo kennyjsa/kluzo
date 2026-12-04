@@ -40,8 +40,8 @@ func TestMigrations(t *testing.T) {
 	}
 	var n int
 	must(t, d.sql.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n))
-	if n != 6 {
-		t.Errorf("migrations applied = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("migrations applied = %d, want 7", n)
 	}
 
 	// A database from a newer binary is refused rather than misread.
@@ -331,7 +331,7 @@ func TestMigrationRebuildsNewProjections(t *testing.T) {
 		return nil
 	})
 	// Back to version 2: no sessions nor gate_runs table, no cost, no detail.
-	for _, q := range []string{`ALTER TABLE nodes DROP COLUMN blocked_detail`, `DROP TABLE proposals`, `DROP TABLE sessions`, `DROP TABLE gate_runs`, `UPDATE nodes SET cost_usd_micros = 0`, `UPDATE workspace SET cost_usd_micros = 0`, `DELETE FROM schema_migrations WHERE version >= 3`} {
+	for _, q := range []string{`ALTER TABLE nodes DROP COLUMN blocked_detail`, `ALTER TABLE workspace DROP COLUMN milestone_ref`, `DROP TABLE proposals`, `DROP TABLE sessions`, `DROP TABLE gate_runs`, `UPDATE nodes SET cost_usd_micros = 0`, `UPDATE workspace SET cost_usd_micros = 0`, `DELETE FROM schema_migrations WHERE version >= 3`} {
 		_, err := d.sql.Exec(q)
 		must(t, err)
 	}
@@ -476,7 +476,7 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 	must(t, ro.Close())
 	d = openAt(t, path)
-	_, err = d.sql.Exec(`DELETE FROM schema_migrations WHERE version = 6`)
+	_, err = d.sql.Exec(`DELETE FROM schema_migrations WHERE version = 7`)
 	must(t, err)
 	must(t, d.Close())
 	if _, err := OpenReadOnly(ctx, path); !errors.Is(err, ErrSchema) {
