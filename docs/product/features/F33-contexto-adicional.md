@@ -1,7 +1,7 @@
 # F33 · Contexto adicional e vários repositórios
 
 - **Grupo:** G. Plataforma
-- **Status:** planejada (partes 1 e 2); candidata (parte 3)
+- **Status:** parte 1 implementada; planejada (parte 2); candidata (parte 3)
 
 - **O quê:** dar ao agente mais do que o repositório do nó, sem perder o controle sobre o que ele pode alterar.
 - **Comportamento:**

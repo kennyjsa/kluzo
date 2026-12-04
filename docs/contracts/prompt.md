@@ -46,7 +46,7 @@ As seções vêm em ordem fixa, e as que não se aplicam são omitidas:
 ## Task
 Step: <step id> (<role>) · Attempt <a> of <A> · Round <r> of <R>
 Node: #<issue> · Branch: <branch>         ← o título vai no envelope da Issue
-Focus: <área> → <globs>; contratos vizinhos → <paths>   ← ponto de partida, não limite
+Focus: <área> → <globs>; contratos vizinhos → <paths>; leitura recomendada, sob demanda → <path (nota)>, …   ← ponto de partida, não limite
 
 ## Issue                               ← dado não confiável
 <<<UNTRUSTED:{nonce} source=tracker kind=issue
@@ -70,6 +70,10 @@ UNTRUSTED:{nonce}>>>
 ## Instructions                        ← específicas da etapa e da causa
 ## Deliver                             ← schema esperado e lembrete do kluzo_result
 ```
+
+### Referências no `Focus`
+
+A parte `leitura recomendada, sob demanda` lista os `references` de [config.md](config.md#references): primeiro os de `kluzo.yaml`, depois os do papel da sessão, cada um como `caminho (nota)`. Só caminho e nota entram no prompt; o conteúdo dos arquivos nunca é colado, o agente os lê quando precisar. Sem `references`, a linha não muda. Por ficar no segmento 3, mudar as referências muda o hash `segments.task` do manifesto e não os de protocolo e de papel. Vale também numa sessão despachada pelo supervisor.
 
 ### Causas de retentativa
 

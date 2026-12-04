@@ -48,6 +48,9 @@ type Host struct {
 	Docker *docker.Docker
 	// Connect opens the tracker of the project (Connect when nil).
 	Connect func(ctx context.Context, p *config.Project, env []string) (Integrations, error)
+	// BaseFiles lists the files of the base commit of the milestone, to check
+	// the references (gitops.FilesAt of the repository when nil).
+	BaseFiles func(ctx context.Context, repo, branch, commit string, integ Integrations) ([]string, error)
 }
 
 // Integrations are the adapters of the tracker of a project.

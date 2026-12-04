@@ -233,3 +233,40 @@ func receive(t *testing.T, c chan struct{}, what string) {
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }
+
+// The references of kluzo.yaml and then those of the role reach the Focus of
+// a dispatched session: path and note, never the content of the files.
+func TestSessionFocusListsTheReferences(t *testing.T) {
+	e := newEnvWith(t, envOpts{prepare: func(repo string) {
+		cfg := filepath.Join(repo, ".kluzo", "kluzo.yaml")
+		raw, err := os.ReadFile(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		general := "\nreferences:\n  - { path: \"docs/contracts/\", note: \"contracts rule\" }\n  - { path: \"docs/architecture/packages.md\" }\n"
+		if err := os.WriteFile(cfg, append(raw, general...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		role := filepath.Join(repo, ".kluzo", "roles", "implementer.md")
+		raw, err = os.ReadFile(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withRole := strings.Replace(string(raw), "\nmcp:", "\nreferences: [{ path: \"docs/development.md\", note: \"Definition of Done\" }]\nmcp:", 1)
+		if err := os.WriteFile(role, []byte(withRole), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}}, impl(implemented()), rev(reviewed(true, nil)))
+	e.drain()
+	calls := e.runtime.Calls()
+	if len(calls) != 2 {
+		t.Fatalf("%d calls", len(calls))
+	}
+	want := "recommended reading, read on demand → docs/contracts/ (contracts rule), docs/architecture/packages.md, docs/development.md (Definition of Done)"
+	if !strings.Contains(calls[0].prompt, want) {
+		t.Errorf("the prompt of the implementer misses %q:\n%s", want, calls[0].prompt)
+	}
+	if strings.Contains(calls[1].prompt, "docs/development.md") || !strings.Contains(calls[1].prompt, "docs/contracts/ (contracts rule), docs/architecture/packages.md") {
+		t.Errorf("the reviewer gets the general references only:\n%s", calls[1].prompt)
+	}
+}
