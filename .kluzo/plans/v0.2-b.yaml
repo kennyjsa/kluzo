@@ -1,6 +1,8 @@
 version: 1
 plan_version: 1
 milestone: v0.2-b
+approved_by: "kennyjsa"
+approved_at: 2026-12-04T19:21:42.601Z
 
 # v0.2-a custou US$ 3.03 em 4 nós (US$ 0.76 por nó, contra US$ 6 orçados).
 # 6 nós a US$ 3 = US$ 18: quatro vezes a média real, para cobrir #18 e #19
