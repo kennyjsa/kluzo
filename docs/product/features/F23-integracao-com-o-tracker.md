@@ -1,7 +1,7 @@
 # F23 · Integração com o tracker
 
 - **Grupo:** G. Plataforma
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** os adaptadores `Tracker`, `SCM` e `CI`.
 - **Comportamento:**

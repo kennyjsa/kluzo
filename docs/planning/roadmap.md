@@ -7,7 +7,7 @@ A sequência de entregas do Kluzo. Este arquivo é o **único lugar** onde a ord
 | Entrega | Objetivo | Marco que destrava | Status |
 |---|---|---|---|
 | [v0.1 · Núcleo](milestones/v0.1.md) | Executar uma milestone do GitHub de ponta a ponta, em sequência, com Claude Code, pela CLI. | **O Kluzo passa a orquestrar o próprio desenvolvimento**: a v0.2 já é executada por ele. | entregue em 03/12/2026: tag `v0.1.0` no merge commit `a537966` |
-| [v0.2 · Paralelo e GitLab](milestones/v0.2.md) | Paralelismo seguro, fila de merge, triagem, MCP, OpenCode e GitLab. | Uso real nos projetos em GitLab (Agiclin, Payment.hub). | planejada: fatia `v0.2-a` aprovada em 14/11/2026, ainda não executada |
+| [v0.2 · Paralelo e GitLab](milestones/v0.2.md) | Paralelismo seguro, fila de merge, triagem, MCP, OpenCode e GitLab. | Uso real nos projetos em GitLab (Agiclin, Payment.hub). | em andamento: fatia `v0.2-a` entregue em 04/12/2026 (tag `v0.2.0-a`, merge commit `3549b24`); `v0.2-b` (dívidas da v0.2-a) é a próxima; `v0.2-c` é o scheduler paralelo com a fila de merge |
 | [v0.3 · Web e upstream](milestones/v0.3.md) | Web responsiva mobile-first, operada pela tailnet; upstream completo com entrevistas e aprovação do plano. | Operar tudo pelo celular; o humano atua só no upstream. | planejada |
 | [v0.4 · Fechamento](milestones/v0.4.md) | Fechamento com relatório, perfis, esteira de workspaces e telas complementares. | Ciclo completo sem CLI: da demanda ao merge na `main`. | planejada |
 
@@ -38,7 +38,7 @@ Uma feature pode ser entregue em partes; a tabela mostra o que entra em cada ver
 | F19 Execução ao vivo | | | ● | diff |
 | F20 Times em execução | | | ● | |
 | F21 Custos e métricas | registro | | ● | |
-| F22 Fechamento | PR milestone→main sem relatório | | | ● |
+| F22 Fechamento | PR milestone→main sem relatório | fecha as issues e a milestone, apaga a branch da milestone | | ● |
 | F23 Tracker | GitHub | GitLab | | |
 | F24 Runtimes | Claude Code | OpenCode | | |
 | F25 MCP do Kluzo | só `kluzo_result` | completo | | |

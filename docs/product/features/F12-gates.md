@@ -1,7 +1,7 @@
 # F12 · Gates
 
 - **Grupo:** D. Downstream
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** as verificações determinísticas: testes, lint, SAST e E2E.
 - **Comportamento:**

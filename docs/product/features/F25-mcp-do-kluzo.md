@@ -1,7 +1,7 @@
 # F25 · MCP do Kluzo
 
 - **Grupo:** G. Plataforma
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** o canal agente → Kluzo.
 - **Comportamento:** ferramentas `kluzo_context`, `kluzo_changes`, `kluzo_decision`, `kluzo_propose_node`, `kluzo_ask` e `kluzo_result`, com permissões por papel.

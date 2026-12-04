@@ -1,7 +1,7 @@
 # F21 · Custos e métricas
 
 - **Grupo:** E. Visualização do progresso
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** quanto custa e quanto demora.
 - **Comportamento:**
