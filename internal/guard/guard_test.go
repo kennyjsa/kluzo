@@ -19,33 +19,6 @@ func call(tool string, in map[string]string) Call {
 
 func bash(cmd string) Call { return call("Bash", map[string]string{"command": cmd}) }
 
-func TestMatch(t *testing.T) {
-	tests := []struct {
-		pattern, name string
-		want          bool
-	}{
-		{".kluzo/**", ".kluzo/kluzo.yaml", true},
-		{".kluzo/**", ".kluzo/roles/a/b.md", true},
-		{".kluzo/**", ".kluzo", true},
-		{".kluzo/**", "src/.kluzo/x", false},
-		{"**/.env", ".env", true},
-		{"**/.env", "web/app/.env", true},
-		{"internal/*/x.go", "internal/a/x.go", true},
-		{"internal/*/x.go", "internal/a/b/x.go", false},
-		{"Makefile", "Makefile", true},
-		{"Makefile", "tools/Makefile", true}, // no slash: any depth
-		{".env.*", "apps/web/.env.local", true},
-		{".env.*", "env.local", false},
-		{"web/**/dist", "web/a/b/dist", true},
-		{"./AGENTS.md", "AGENTS.md", true},
-	}
-	for _, tt := range tests {
-		if got := Match(tt.pattern, tt.name); got != tt.want {
-			t.Errorf("Match(%q, %q) = %v, want %v", tt.pattern, tt.name, got, tt.want)
-		}
-	}
-}
-
 func TestBashDenials(t *testing.T) {
 	denied := []struct{ cmd, rule string }{
 		// git that writes, in every disguise

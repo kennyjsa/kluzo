@@ -1,4 +1,5 @@
-package guard
+// Package glob is the Kluzo glob dialect: matching and validity.
+package glob
 
 import (
 	"path"
@@ -44,12 +45,13 @@ func matchSegments(pat, name []string) bool {
 	return len(name) == 0
 }
 
-// matchAny reports whether the name matches one of the globs.
-func matchAny(globs []string, name string) bool {
-	for _, g := range globs {
-		if Match(g, name) {
-			return true
+// Valid reports a malformed pattern: a bad character class in any segment.
+// Segments that are exactly "**" are valid.
+func Valid(pattern string) error {
+	for _, seg := range strings.Split(pattern, "/") {
+		if _, err := path.Match(seg, ""); err != nil {
+			return err
 		}
 	}
-	return false
+	return nil
 }
