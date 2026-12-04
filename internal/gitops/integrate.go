@@ -75,8 +75,7 @@ func (g *Git) SyncBranch(ctx context.Context, repo string, r Remote, branch stri
 	if remote == local {
 		return local, nil
 	}
-	fetched := "refs/kluzo/fetched/" + branch
-	if _, err := g.remoteRun(ctx, repo, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+"+ref+":"+fetched); err != nil {
+	if err := g.fetchBranch(ctx, repo, r, branch); err != nil {
 		return "", err
 	}
 	switch {
@@ -90,6 +89,13 @@ func (g *Git) SyncBranch(ctx context.Context, repo string, r Remote, branch stri
 		return remote, err
 	}
 	return "", fmt.Errorf("branch %s (local %s, remote %s): %w: %w", branch, local, remote, ErrDiverged, ports.ErrPermanent)
+}
+
+// fetchBranch fetches the remote branch into refs/kluzo/fetched/<branch>, which
+// moves no branch and touches no worktree.
+func (g *Git) fetchBranch(ctx context.Context, repo string, r Remote, branch string) error {
+	_, err := g.remoteRun(ctx, repo, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+refs/heads/"+branch+":refs/kluzo/fetched/"+branch)
+	return err
 }
 
 // RemoteBranches returns which of the branches exist on the remote, in the

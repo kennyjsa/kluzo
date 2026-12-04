@@ -58,13 +58,7 @@ type Focus struct {
 	Contracts []string // paths of neighboring contracts
 	// References are the recommended reading of the project: the general ones,
 	// then those of the role. Only path and note go in the prompt.
-	References []Reference
-}
-
-// Reference is a path or glob of the repository the agent may read on demand.
-type Reference struct {
-	Path string
-	Note string
+	References []config.Reference
 }
 
 // AreaGlobs is an area of kluzo.yaml and its globs.

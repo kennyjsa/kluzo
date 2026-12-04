@@ -160,8 +160,7 @@ func TestRetryFailedEffect(t *testing.T) {
 	}
 }
 
-// Edges read from the tracker are journaled with source tracker; the others,
-// with the plan as their source.
+// Edges are journaled with the source they carry: the tracker or the plan.
 func TestCreateWorkspaceRecordsTheEdgeSource(t *testing.T) {
 	db := openDB(t, filepath.Join(t.TempDir(), "state.db"))
 	gen := ids.NewGenerator(rand.Reader)
@@ -177,7 +176,7 @@ func TestCreateWorkspaceRecordsTheEdgeSource(t *testing.T) {
 		Edges: []core.Edge{
 			{From: "1", To: "2", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan},
 			{From: "1", To: "3", Kind: contracts.EdgeContract, Source: core.EdgeSourceTracker},
-			{From: "2", To: "3", Kind: contracts.EdgeBlocks},
+			{From: "2", To: "3", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan},
 		},
 	})
 	if err != nil {

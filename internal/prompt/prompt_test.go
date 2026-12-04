@@ -119,7 +119,7 @@ var cases = []goldenCase{
 	}},
 	{"implementer-references", "implementer", func() Task {
 		t := baseTask("implement")
-		t.Focus.References = []Reference{
+		t.Focus.References = []config.Reference{
 			{Path: "docs/contracts/", Note: "contracts; they rule over the other docs"},
 			{Path: "docs/architecture/packages.md"},
 			{Path: "docs/development.md", Note: "Definition of Done"},
@@ -602,7 +602,7 @@ func TestProjectRulesSegment(t *testing.T) {
 // The references change the task segment and nothing else: the hashes of the
 // protocol and of the role stay (F33).
 func TestReferencesChangeOnlyTheTaskSegment(t *testing.T) {
-	build := func(refs ...Reference) SegmentHashes {
+	build := func(refs ...config.Reference) SegmentHashes {
 		task := baseTask("implement")
 		task.Focus.References = refs
 		p, err := Build(input(t, "implementer", task), fixedNonce)
@@ -611,7 +611,7 @@ func TestReferencesChangeOnlyTheTaskSegment(t *testing.T) {
 		}
 		return p.Manifest(Runtime{}).Segments
 	}
-	none, one, other := build(), build(Reference{Path: "docs/a.md"}), build(Reference{Path: "docs/a.md", Note: "why"})
+	none, one, other := build(), build(config.Reference{Path: "docs/a.md"}), build(config.Reference{Path: "docs/a.md", Note: "why"})
 	if none.Task == one.Task || one.Task == other.Task {
 		t.Errorf("task hashes = %s, %s, %s: want all different", none.Task, one.Task, other.Task)
 	}
@@ -624,7 +624,7 @@ func TestReferencesChangeOnlyTheTaskSegment(t *testing.T) {
 
 func TestReferencesAreListedWithoutTheirContent(t *testing.T) {
 	task := baseTask("implement")
-	task.Focus.References = []Reference{{Path: "docs/a.md", Note: "line one\nline two"}}
+	task.Focus.References = []config.Reference{{Path: "docs/a.md", Note: "line one\nline two"}}
 	p, err := Build(input(t, "implementer", task), fixedNonce)
 	if err != nil {
 		t.Fatal(err)

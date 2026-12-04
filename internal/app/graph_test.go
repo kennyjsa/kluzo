@@ -326,6 +326,16 @@ func TestLoadGraphDoesNotWarnWithoutAreaLabels(t *testing.T) {
 	}
 }
 
+// AC2: a plan that repeats an area is the same set as the label.
+func TestLoadGraphDoesNotWarnWhenThePlanRepeatsAnArea(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: [store, store]", "    areas: [core]")...)
+	e.label(t, "1", "area/store")
+	out := e.run(t)
+	if len(out.Problems) != 0 || len(out.Warnings) != 0 {
+		t.Errorf("problems %v warnings %v", out.Problems, out.Warnings)
+	}
+}
+
 // AC3: without labels and without areas, the node is in shared.
 func TestLoadGraphDefaultsToShared(t *testing.T) {
 	e := newGraphEnv(t, areasPlan("    title: one", "    areas: [core]")...)

@@ -264,8 +264,8 @@ type FollowStatus struct {
 }
 
 // Execute calls emit with the status now and after each change of the journal.
-// It returns nil when ctx ends (Ctrl-C) or when the workspace reaches merged,
-// cancelled or failed.
+// It returns nil when ctx ends (Ctrl-C) or when the workspace reaches a state that is
+// not active (merged, archived, cancelled or failed).
 func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(StatusOutput) error) error {
 	h := u.Host.fill()
 	wait := u.Wait
@@ -304,7 +304,7 @@ func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(Sta
 				return err
 			}
 			seen = last
-			if isFinal(core.WorkspaceState(out.State)) {
+			if !core.WorkspaceState(out.State).Active() {
 				return nil
 			}
 		}
@@ -323,11 +323,6 @@ func lastSeq(ctx context.Context, db *store.DB, after int64) (int64, error) {
 		}
 		after = evs[len(evs)-1].Seq
 	}
-}
-
-// isFinal says whether a workspace in this state no longer changes.
-func isFinal(s core.WorkspaceState) bool {
-	return s == core.WorkspaceMerged || s == core.WorkspaceCancelled || s == core.WorkspaceFailed
 }
 
 // ended is nil when ctx ended (Ctrl-C), the error otherwise.
