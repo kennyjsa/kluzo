@@ -171,7 +171,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		printf(stdout, "workspace of %s created with %d node(s) in %s\nReview the plan, then run `kluzo approve %s`.\n", out.Milestone, out.Nodes, out.Dir, out.Milestone)
+		printPlan(stdout, stderr, out)
 		return nil
 	}
 	root.AddCommand(planCmd)
@@ -455,6 +455,15 @@ func followPrinter(w io.Writer, asJSON bool) func(app.StatusOutput) error {
 }
 
 // printStatus prints the status for a person.
+// printPlan reports the workspace created; the warnings about the areas go to
+// stderr, one per issue, and do not change the exit code.
+func printPlan(stdout, stderr io.Writer, out app.PlanWorkspaceOutput) {
+	for _, w := range out.Warnings {
+		printf(stderr, "warning: %s\n", w)
+	}
+	printf(stdout, "workspace of %s created with %d node(s) in %s\nReview the plan, then run `kluzo approve %s`.\n", out.Milestone, out.Nodes, out.Dir, out.Milestone)
+}
+
 func printStatus(w io.Writer, s app.StatusOutput) {
 	printf(w, "milestone %s (%s): %s\n", s.Milestone, s.Workspace, s.State)
 	printf(w, "branch %s: %s\n", s.Branch, s.BranchOK)

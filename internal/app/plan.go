@@ -41,6 +41,7 @@ type PlanWorkspaceOutput struct {
 	Milestone string // the title, which names the workspace
 	Dir       string
 	Nodes     int
+	Warnings  []string // divergences between the plan and the area labels
 }
 
 // Execute checks the plan and creates the workspace. Problems of the plan
@@ -108,7 +109,7 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		if n.Budget.USD > 0 {
 			b.USD = n.Budget.USD
 		}
-		w.Nodes = append(w.Nodes, supervisor.NewNode{ID: id, Added: contracts.NodeAdded{IssueRef: ref, Title: n.Title, Areas: n.Areas,
+		w.Nodes = append(w.Nodes, supervisor.NewNode{ID: id, Added: contracts.NodeAdded{IssueRef: ref, Title: n.Title, Areas: g.Graph.Nodes[ref].Areas,
 			Budget: contracts.NodeBudget{Attempts: b.Attempts, Minutes: b.Minutes, USDMicros: config.USDMicros(b.USD)}}})
 	}
 	db, err := store.Open(ctx, pl.DB())
@@ -119,7 +120,7 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 	if err := supervisor.CreateWorkspace(ctx, db, h.IDs, h.Clock, w); err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
-	return PlanWorkspaceOutput{Milestone: g.Plan.Milestone, Dir: pl.Dir, Nodes: len(w.Nodes)}, nil
+	return PlanWorkspaceOutput{Milestone: g.Plan.Milestone, Dir: pl.Dir, Nodes: len(w.Nodes), Warnings: g.Warnings}, nil
 }
 
 // milestoneRef finds the milestone titled title in the tracker. Without ref,

@@ -252,3 +252,88 @@ func TestLoadGraphFailsWhenTheTrackerDoes(t *testing.T) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
+
+// label adds labels to an issue of the labels of issues of the env's tracker.
+func (e graphEnv) label(t *testing.T, ref string, labels ...string) {
+	t.Helper()
+	if err := e.tracker.AddLabels(context.Background(), ref, labels); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func areasPlan(areas1, areas2 string) []string {
+	return []string{
+		"version: 1", "plan_version: 1", "milestone: v0.1", "nodes:",
+		"  - issue: 1", areas1, "    acceptance: [a]",
+		"  - issue: 2", areas2, "    blocks_on: [1]", "    acceptance: [b]",
+		"  - issue: 3", "    areas: [shared]", "    blocks_on: [2]", "    acceptance: [c]",
+		"  - issue: 4", "    excluded: true",
+	}
+}
+
+// AC1: without areas in the plan, they come from the area/* labels.
+func TestLoadGraphTakesAreasFromLabels(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: []", "    areas: []")...)
+	e.label(t, "1", "area/store", "area/core", "bug")
+	e.label(t, "2", "area/store")
+	out := e.run(t)
+	if len(out.Problems) != 0 || len(out.Warnings) != 0 {
+		t.Fatalf("problems %v warnings %v", out.Problems, out.Warnings)
+	}
+	if got := out.Graph.Nodes["1"].Areas; !reflect.DeepEqual(got, []string{"core", "store"}) {
+		t.Errorf("areas of #1 = %v", got)
+	}
+	if got := out.Graph.Nodes["2"].Areas; !reflect.DeepEqual(got, []string{"store"}) {
+		t.Errorf("areas of #2 = %v", got)
+	}
+}
+
+// AC1: a label naming an undeclared area is a problem of the plan; shared needs no entry.
+func TestLoadGraphReportsLabelsOfUnknownAreas(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: []", "    areas: []")...)
+	e.label(t, "1", "area/nope")
+	e.label(t, "2", "area/shared")
+	out := e.run(t)
+	if len(out.Problems) != 1 || !strings.Contains(out.Problems[0].Msg, "area/nope") || !strings.Contains(out.Problems[0].Msg, "#1") {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+}
+
+// AC2: the plan wins over different labels, with one warning per issue; the
+// same set in another order is no divergence.
+func TestLoadGraphWarnsWhenLabelsDifferFromThePlan(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: [store]", "    areas: [store, core]")...)
+	e.label(t, "1", "area/core")
+	e.label(t, "2", "area/core", "area/store")
+	out := e.run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+	if got := out.Graph.Nodes["1"].Areas; !reflect.DeepEqual(got, []string{"store"}) {
+		t.Errorf("areas of #1 = %v, the plan must win", got)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "#1") {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+}
+
+// AC2: no area/* label, no warning.
+func TestLoadGraphDoesNotWarnWithoutAreaLabels(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    areas: [store]", "    areas: [core]")...)
+	e.label(t, "1", "bug")
+	if out := e.run(t); len(out.Warnings) != 0 {
+		t.Errorf("warnings = %v", out.Warnings)
+	}
+}
+
+// AC3: without labels and without areas, the node is in shared.
+func TestLoadGraphDefaultsToShared(t *testing.T) {
+	e := newGraphEnv(t, areasPlan("    title: one", "    areas: [core]")...)
+	out := e.run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems = %v", out.Problems)
+	}
+	if got := out.Graph.Nodes["1"].Areas; !reflect.DeepEqual(got, []string{core.SharedArea}) {
+		t.Errorf("areas of #1 = %v", got)
+	}
+}

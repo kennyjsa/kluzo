@@ -63,6 +63,8 @@ Regras:
 - Toda issue **aberta** da milestone no tracker deve estar no plano, ou ser marcada como fora com `excluded: true`. Isso impede que uma issue seja esquecida. Uma issue fechada fica fora do plano sem precisar ser listada; um nó do plano que aponta para uma issue fechada é erro.
 - Dependência de uma issue fechada conta como satisfeita, e a aresta é ignorada. Dependência de uma issue aberta marcada `excluded` é erro: ela nunca seria integrada.
 - Toda área de um nó existe em `areas:` do `kluzo.yaml`, exceto `shared` (ADR 0011).
+- As áreas de um nó vêm do plano ou dos labels `area/<nome>` da issue (ADR 0011). Se o plano declara `areas`, ele vale. Se não declara, as áreas são as dos labels `area/*` da issue, e o nó é gravado com elas em `node.added`. Sem `areas` no plano e sem label `area/*`, o nó fica em `shared`. Um nome de label que não está em `areas:` do `kluzo.yaml` (exceto `shared`) é problema do plano.
+- Se o plano declara `areas` e a issue tem ao menos um label `area/*` cujo conjunto difere do plano, o plano vale e o `kluzo plan` mostra um aviso por issue (em stderr, com `warning:`). O aviso não é erro e não muda o código de saída. O Kluzo não escreve nem corrige labels no tracker.
 - `overrides` aceita, por papel, as chaves `harness`, `model`, `advisor` e `effort`, com os mesmos valores e validações do frontmatter do papel. O papel precisa existir em `roles/`.
 - Issues pai com sub-issues na mesma milestone (por exemplo, funcionalidade e histórias) entram no plano com `excluded: true`; só as folhas viram nós. O agrupamento nativo por sub-issue chega com a visão Estrutura (F30, v0.3).
 - Arestas `contract` valem desde a v0.1. Com o scheduler sequencial, elas só mudam a ordem de despacho; o ganho de paralelismo vem na v0.2.

@@ -158,3 +158,21 @@ func TestFollowPrinterJSONLines(t *testing.T) {
 		}
 	}
 }
+
+// AC2: kluzo plan shows one warning per divergent issue, on stderr, next to
+// the usual report.
+func TestPrintPlanShowsTheAreaWarnings(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	printPlan(&stdout, &stderr, app.PlanWorkspaceOutput{Milestone: "v0.1", Nodes: 2, Dir: "/w", Warnings: []string{"#1: areas differ", "#2: areas differ"}})
+	if got := stderr.String(); got != "warning: #1: areas differ\nwarning: #2: areas differ\n" {
+		t.Errorf("stderr = %q", got)
+	}
+	if !strings.Contains(stdout.String(), "workspace of v0.1 created with 2 node(s)") {
+		t.Errorf("stdout = %q", stdout.String())
+	}
+	stderr.Reset()
+	printPlan(&stdout, &stderr, app.PlanWorkspaceOutput{Milestone: "v0.1"})
+	if stderr.Len() != 0 {
+		t.Errorf("stderr without warnings = %q", stderr.String())
+	}
+}
