@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -379,7 +380,9 @@ func TestFollowStatus(t *testing.T) {
 		}
 		return pl.DB()
 	}()
-	append1 := func(kind string) {
+	appended := 0
+	appendEv := func(kind, payload string) {
+		appended++
 		db, err := store.Open(ctx, dbPath)
 		if err != nil {
 			t.Fatal(err)
@@ -390,9 +393,9 @@ func TestFollowStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 		hd := evs[0].Header
-		hd.ID += "x" + kind
+		hd.ID += "x" + strconv.Itoa(appended)
 		err = db.Tx(ctx, func(x *store.Tx) error {
-			_, err := x.Append(store.Event{Header: hd, Kind: "note." + kind, Payload: []byte("{}")})
+			_, err := x.Append(store.Event{Header: hd, Kind: kind, Payload: []byte(payload)})
 			return err
 		})
 		if err != nil {
@@ -409,7 +412,7 @@ func TestFollowStatus(t *testing.T) {
 			switch waits {
 			case 1, 2: // nothing changed: no new print
 			case 3:
-				append1("a")
+				appendEv("note.a", "{}")
 			case 4:
 				cancel()
 			}
@@ -425,10 +428,18 @@ func TestFollowStatus(t *testing.T) {
 		}
 	})
 
-	t.Run("ends with nil at a final state", func(t *testing.T) {
-		for _, s := range []core.WorkspaceState{core.WorkspaceMerged, core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspacePaused} {
-			if got := isFinal(s); got != (s != core.WorkspacePaused) {
-				t.Errorf("isFinal(%s) = %v", s, got)
+	t.Run("returns nil after the first print at a final state", func(t *testing.T) {
+		for _, to := range []core.WorkspaceState{core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspaceMerged} {
+			st, err := Status{Host: e.host}.Execute(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			appendEv(contracts.EventWorkspaceTransition, `{"from":"`+st.State+`","to":"`+string(to)+`","reason":"test"}`)
+			var got []StatusOutput
+			wait := func(context.Context) error { t.Fatal("Wait called at a final state"); return nil }
+			err = FollowStatus{Host: e.host, Wait: wait}.Execute(ctx, in, func(s StatusOutput) error { got = append(got, s); return nil })
+			if err != nil || len(got) != 1 || got[0].State != string(to) {
+				t.Errorf("%s: err = %v, prints = %+v", to, err, got)
 			}
 		}
 	})
