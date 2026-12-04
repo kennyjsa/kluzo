@@ -165,7 +165,7 @@ func (g *Git) FilesAt(ctx context.Context, repo string, r Remote, branch, commit
 	if _, ok, err := g.resolve(ctx, repo, commit+"^{commit}"); err != nil {
 		return nil, err
 	} else if !ok {
-		if _, err := g.remoteRun(ctx, repo, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+refs/heads/"+branch+":refs/kluzo/fetched/"+branch); err != nil {
+		if err := g.fetchBranch(ctx, repo, r, branch); err != nil {
 			return nil, err
 		}
 	}
