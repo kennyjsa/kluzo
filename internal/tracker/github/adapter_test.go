@@ -241,7 +241,7 @@ func TestDependenciesReadTheDescription(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	body := "Implements the thing.\n\nDepende de: #1, #2\ncontrato: #3 e #1\nDepende de: #3\n"
+	body := "Implements the thing.\n\nDepende de: #1, #2\ncontrato: #3 e #1\nContract: #2, sem #1 de novo\nContract: soon\nDepende de: #3\n"
 	h.f.mu.Lock()
 	h.f.issue(3).Body = body
 	h.f.blockedBy[3] = []int{1} // native, also written in the description
@@ -255,6 +255,7 @@ func TestDependenciesReadTheDescription(t *testing.T) {
 		{FromRef: "1", ToRef: "3", Kind: contracts.EdgeBlocks, Source: ports.SourceNative},
 		{FromRef: "2", ToRef: "3", Kind: contracts.EdgeBlocks, Source: ports.SourceDescription},
 		{FromRef: "1", ToRef: "3", Kind: contracts.EdgeContract, Source: ports.SourceDescription},
+		{FromRef: "2", ToRef: "3", Kind: contracts.EdgeContract, Source: ports.SourceDescription},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("Dependencies (-want +got):\n%s", diff)
@@ -335,6 +336,7 @@ func TestSetContractLine(t *testing.T) {
 		{"replaces", "text\n\nContrato: #9\nmore", []string{"1"}, "text\n\nmore\n\nContrato: #1"},
 		{"removes", "text\n\nContrato: #9\n", nil, "text"},
 		{"case and spaces", "text\n  contrato :#9", []string{"1"}, "text\n\nContrato: #1"},
+		{"english form", "text\nContract: #9", []string{"1"}, "text\n\nContrato: #1"},
 		{"idempotent", "text\n\nContrato: #1", []string{"1"}, "text\n\nContrato: #1"},
 	}
 	for _, tt := range tests {
