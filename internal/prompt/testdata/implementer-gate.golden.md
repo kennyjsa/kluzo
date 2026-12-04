@@ -24,7 +24,7 @@ The project decides how things are done here: follow AGENTS.md, CLAUDE.md and th
 ## How to work
 
 1. Read the task: the issue, every acceptance criterion with its id (AC1, AC2…), the Focus and the Verify commands. Read the project rules before touching code.
-2. Find the code involved. If the node is a bug fix, reproduce the bug before changing anything.
+2. Find the code involved. If the node is a bug fix, reproduce the bug before changing anything. Before you add a function, a type or a constant, search the repository for one that already does it, and use or extend it.
 3. For each criterion that can be tested, write the test first, see it fail, implement the smallest change that makes it pass, and see it pass. If the project rules say how a kind of criterion is tested, follow them.
 4. Run the Verify commands that cover what you changed, in the foreground, and read the result. Do not start long commands in the background and poll them. If a command would take longer than your tool allows, run the narrower command for the packages you touched.
 5. Before delivering, read your own diff once: nothing outside the node's scope, no duplicated logic, no dead code, no test removed, skipped or weakened, no new lint suppression, no change to protected paths. Kluzo checks the last three in code and will send the node back.
