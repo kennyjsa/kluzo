@@ -114,11 +114,13 @@ func TestLoadErrors(t *testing.T) {
 			{"kluzo.yaml", 98, "references[3].path", "must not leave the repository"},
 			{"kluzo.yaml", 99, "references[4].path", "required"},
 			{"kluzo.yaml", 100, "references[5].path", "not a valid glob"},
+			{"kluzo.yaml", 101, "references[6].note", "single line"},
 		}},
 		// roles: frontmatter
 		{"role-bad-references", []want{
 			{"roles/implementer.md", 10, "references[1].path", "not absolute"},
 			{"roles/implementer.md", 11, "references[2].path", "must not leave the repository"},
+			{"roles/implementer.md", 12, "references[3].note", "single line"},
 		}},
 		{"role-no-frontmatter", []want{{"roles/implementer.md", 1, "", "must start with"}}},
 		{"role-unclosed-frontmatter", []want{{"roles/implementer.md", 1, "", "not closed"}}},
