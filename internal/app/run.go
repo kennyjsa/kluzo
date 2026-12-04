@@ -263,6 +263,7 @@ type FollowStatus struct {
 	Wait func(ctx context.Context) error
 }
 
+// Execute calls emit with the status now and after each change of the journal.
 // It returns nil when ctx ends (Ctrl-C) or when the workspace reaches a state that is
 // not active (merged, archived, cancelled or failed).
 func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(StatusOutput) error) error {
