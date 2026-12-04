@@ -45,8 +45,8 @@ type Config struct {
 // Reference is recommended reading: a path or glob of the repository, with an
 // optional note. The agent reads it on demand; nothing is pasted in the prompt.
 type Reference struct {
-	Path string `yaml:"path" json:"path"`
-	Note string `yaml:"note" json:"note,omitempty"`
+	Path string `yaml:"path"`
+	Note string `yaml:"note"`
 }
 
 // ProjectInfo names the project and the language of agent-written text.
