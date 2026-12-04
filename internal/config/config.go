@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
-	"github.com/kennyjsa/kluzo/internal/guard"
+	"github.com/kennyjsa/kluzo/internal/platform/glob"
 )
 
 // Config is kluzo.yaml (docs/contracts/config.md).
@@ -240,7 +240,7 @@ func (c *Config) validateCodeMap(r report) {
 		r.add("code_map.adapter", fmt.Sprintf("unknown adapter %q (want none, cartog or lsp)", a))
 	}
 	for i, g := range c.CodeMap.Exclude {
-		if _, err := path.Match(g, ""); err != nil {
+		if err := glob.Valid(g); err != nil {
 			r.add(idx("code_map.exclude", i), fmt.Sprintf("invalid glob %q: %v", g, err))
 		}
 	}
@@ -305,7 +305,7 @@ var (
 // validateWorkspaceResources checks secret_paths, worktree, caches and retention.
 func (c *Config) validateWorkspaceResources(r report) {
 	for i, g := range c.SecretPaths {
-		if _, err := path.Match(g, ""); err != nil {
+		if glob.Valid(g) != nil {
 			r.add(idx("secret_paths", i), fmt.Sprintf("%q is not a valid glob", g))
 		}
 	}
@@ -439,19 +439,10 @@ func validateReferences(r report, key string, refs []Reference) {
 			r.add(p, fmt.Sprintf("%q must be relative to the repository, not absolute", ref.Path))
 		case slices.Contains(strings.Split(filepath.ToSlash(ref.Path), "/"), ".."):
 			r.add(p, fmt.Sprintf("%q must not leave the repository with ..", ref.Path))
-		case !validGlob(ref.Path):
+		case glob.Valid(ref.Path) != nil:
 			r.add(p, fmt.Sprintf("%q is not a valid glob", ref.Path))
 		}
 	}
-}
-
-func validGlob(g string) bool {
-	for _, seg := range strings.Split(g, "/") {
-		if _, err := path.Match(seg, ""); err != nil {
-			return false
-		}
-	}
-	return true
 }
 
 // checkReferences reports each reference that matches no file of files (the
@@ -468,7 +459,7 @@ func checkReferences(r report, key string, refs []Reference, files []string) {
 func referenceMatches(pattern string, files []string) bool {
 	dir := strings.TrimSuffix(pattern, "/")
 	return slices.ContainsFunc(files, func(f string) bool {
-		return guard.Match(pattern, f) || guard.Match(dir, f) || guard.Match(dir+"/**", f)
+		return glob.Match(pattern, f) || glob.Match(dir, f) || glob.Match(dir+"/**", f)
 	})
 }
 

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kennyjsa/kluzo/internal/platform/glob"
 	"github.com/kennyjsa/kluzo/internal/platform/paths"
 )
 
@@ -207,4 +208,14 @@ func ruleProtectedChange(p Policy, ch Change) []Violation {
 		return []Violation{{Rule: RuleProtectedPath, Path: ch.Path, Reason: ch.Path + " is a protected path"}}
 	}
 	return nil
+}
+
+// matchAny reports whether the name matches one of the globs.
+func matchAny(globs []string, name string) bool {
+	for _, g := range globs {
+		if glob.Match(g, name) {
+			return true
+		}
+	}
+	return false
 }

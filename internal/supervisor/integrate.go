@@ -11,7 +11,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/gitops"
-	"github.com/kennyjsa/kluzo/internal/guard"
+	"github.com/kennyjsa/kluzo/internal/platform/glob"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -161,7 +161,7 @@ func (s *Supervisor) areaCheck(ctx context.Context, n store.NodeRow, r core.Run)
 	for _, f := range files {
 		hit := false
 		for _, name := range slices.Sorted(maps.Keys(areas)) {
-			if slices.ContainsFunc(areas[name], func(g string) bool { return guard.Match(g, f.Path) }) {
+			if slices.ContainsFunc(areas[name], func(g string) bool { return glob.Match(g, f.Path) }) {
 				byArea[name], hit = append(byArea[name], f.Path), true
 			}
 		}
