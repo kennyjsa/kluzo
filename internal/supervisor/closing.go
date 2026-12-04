@@ -133,8 +133,9 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 }
 
 // prBody is the description of the PR milestone → main in v0.1: the nodes
-// integrated, the nodes not delivered (cancelled) with why, and that the
-// merge is human.
+// integrated, each with the closing word the tracker acts on at the human
+// merge, the nodes not delivered (cancelled) with why and without it, and that
+// the merge is human.
 func prBody(milestone string, nodes []store.NodeRow) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Milestone %s, delivered by Kluzo.\n\n", milestone)
@@ -142,7 +143,7 @@ func prBody(milestone string, nodes []store.NodeRow) string {
 	for _, n := range nodes {
 		switch n.State {
 		case core.NodeIntegrated:
-			fmt.Fprintf(&b, "- #%s %s (merge %s)\n", n.IssueRef, n.Title, short(n.MergedSHA))
+			fmt.Fprintf(&b, "- Closes #%s %s (merge %s)\n", n.IssueRef, n.Title, short(n.MergedSHA))
 		case core.NodeCancelled:
 			cancelled = append(cancelled, n)
 		}
