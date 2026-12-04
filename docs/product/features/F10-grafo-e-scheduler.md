@@ -1,7 +1,7 @@
 # F10 · Grafo e scheduler
 
 - **Grupo:** D. Downstream
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** o agendamento determinístico dos nós.
 - **Comportamento:**

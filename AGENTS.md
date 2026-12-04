@@ -30,7 +30,7 @@ O mapa completo da documentação está em [docs/README.md](docs/README.md).
 
 - Código, identificadores, logs, erros e commits em **inglês**. Documentação em **português** (ADR 0008).
 - Conventional Commits (`feat(core): …`).
-- Código duplicado e código morto **bloqueiam** o merge.
+- Código duplicado e código morto **bloqueiam** o merge. Duplicado: a mesma regra, linha de comando ou conjunto de campos em dois lugares, mesmo com uma linha. Morto: símbolo sem chamador de produção, função que só repassa, default que nenhum chamador exercita.
 - Toda transição de estado tem caso na tabela de testes de `internal/core`.
 - Testes unitários sem rede, sem LLM e sem relógio real; use os fakes de `internal/ports/fakes`.
 - A web é responsiva e mobile-first: desenhe para 390 px e expanda para 768 e 1280 px.

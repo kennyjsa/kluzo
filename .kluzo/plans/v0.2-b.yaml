@@ -1,0 +1,62 @@
+version: 1
+plan_version: 1
+milestone: v0.2-b
+
+# v0.2-a custou US$ 3.03 em 4 nós (US$ 0.76 por nó, contra US$ 6 orçados).
+# 6 nós a US$ 3 = US$ 18: quatro vezes a média real, para cobrir #18 e #19
+# (4 e 3 áreas) e uma rodada extra de review com o papel novo.
+budget:
+  usd: 18
+
+nodes:
+  - issue: 14
+    title: Move the glob dialect to platform/glob with a single validity check
+    areas: [platform, gates, config, supervisor]
+    acceptance:
+      - '`internal/platform/glob` tem `Match(pattern, name)` com a semântica atual de `guard.Match` (os casos de teste de `**`, de nome base e de `./` vão junto); `guard.Match` deixa de existir, e `guard`, `config` e `supervisor` chamam `glob.Match`.'
+      - '`glob.Valid` é a única checagem de validade: `code_map.exclude`, `secret_paths` e `references[].path` a usam; `validGlob` e as chamadas diretas a `path.Match(g, "")` em `internal/config` somem; as mensagens de erro das três chaves não mudam (testes atuais de `config` intactos).'
+      - '`glob.Valid` recusa classe malformada em qualquer segmento (`docs/[a`) e aceita segmentos `**`: teste por tabela.'
+      - '`internal/config` não importa `internal/guard`; `make arch` passa; `packages.md` lista `glob` em `platform` ("`glob.Match`, o único").'
+  - issue: 15
+    title: Reject multi-line reference notes
+    areas: [config]
+    blocks_on: [14]
+    acceptance:
+      - '`note` com quebra de linha em `references` do `kluzo.yaml` ou do frontmatter do papel é erro com arquivo, linha e chave (`references[i].note`), no `kluzo plan` e no `doctor`, pelo mesmo caminho dos outros erros de referência.'
+      - 'nota de uma linha continua válida e o prompt não muda (goldens de internal/prompt intactos).'
+      - 'os casos de testdata cobrem o erro nos dois arquivos, e `config.md` diz que a quebra de linha é erro.'
+  - issue: 16
+    title: Read the last journal seq with one query in status --follow
+    areas: [store, app]
+    acceptance:
+      - '`store.DB.LastSeq(ctx)` devolve 0 com o journal vazio e o maior seq depois de gravações, com uma consulta que não lê payload; funciona num banco aberto com `OpenReadOnly`.'
+      - '`FollowStatus` usa `LastSeq`; a função `lastSeq` de internal/app/run.go deixa de existir; `TestFollowStatus` passa sem mudar o que verifica.'
+      - 'erro de `LastSeq` com o contexto encerrado (Ctrl-C) continua saindo com 0; outro erro é devolvido.'
+  - issue: 17
+    title: Close delivered issues from the milestone PR and delete the merged milestone branch
+    areas: [supervisor]
+    acceptance:
+      - 'o corpo do PR `milestone → main` lista cada nó integrado como `- Closes #<n> <título> (merge <sha>)`; os nós cancelados continuam em "Not delivered", sem a palavra de fechamento.'
+      - '`cleanup.workspace` de um workspace `merged` apaga também a branch da milestone no remoto, com a credencial do bot; branch já ausente conta como sucesso; repetir o efeito não muda nada.'
+      - 'num workspace `cancelled` a branch da milestone fica no remoto; a branch local da milestone não é tocada em nenhum dos dois casos.'
+      - 'data-model.md, F22 e integrations.md dizem o comportamento novo.'
+  - issue: 18        # aresta contract de #17 vem da linha `Contrato: #17` da issue (source: tracker)
+    title: Close the tracker milestone when the workspace is merged
+    areas: [contracts, tracker-github, core, supervisor]
+    acceptance:
+      - '`Tracker.CloseMilestone(ctx, ref)` fecha a milestone; milestone já fechada é sucesso; referência desconhecida é `ErrNotFound`. Teste de contrato em `ports/contracttest` contra o fake e caso no `fakegithub`.'
+      - 'a ida para `merged` com todos os nós `integrated` gera o efeito `tracker.close_milestone`, além de `cleanup.workspace` (caso na tabela de internal/core).'
+      - 'com algum nó `cancelled`, o efeito não é gerado: a milestone fica aberta, porque tem issue aberta.'
+      - 'o executor chama `CloseMilestone` uma vez por efeito; repetir depois de uma queda não muda nada; a falha segue a política do outbox e não impede `cleanup.workspace` (teste em internal/supervisor com os fakes).'
+      - 'interfaces.md, data-model.md, state-machine.md e integrations.md atualizados.'
+  - issue: 19
+    title: Write plan-only dependency edges to the tracker on approval
+    areas: [core, app, supervisor]
+    acceptance:
+      - 'uma aresta `blocks_on` ou `contract_on` que está só no plano não é mais problema: o `kluzo plan` mostra um aviso por aresta (será gravada no tracker na aprovação) e o código de saída não muda; o `approve` não falha por ela.'
+      - 'o `approve` grava, na mesma transação da ida para `approved`, um efeito `tracker.set_dependencies` por issue com aresta só no plano; o executor chama `SetDependencies` com todas as arestas de entrada da issue (plano e tracker), sem remover nada que já estava no tracker; repetir o efeito não muda nada.'
+      - 'aresta `blocks` que está só no tracker continua sendo problema do plano, com a mensagem atual.'
+      - 'depois do efeito, carregar o grafo de novo não mostra aviso nem problema para aquelas arestas (teste com o fake do tracker).'
+      - 'toda aresta gravada em `edge.added` tem `source` `plan` ou `tracker`: `CreateWorkspace` devolve erro para aresta sem `Source`, e o comentário de `core.Edge.Source` diz essa invariante.'
+
+new_issues: []

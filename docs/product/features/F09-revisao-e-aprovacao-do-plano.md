@@ -1,7 +1,7 @@
 # F09 · Revisão e aprovação do plano
 
 - **Grupo:** C. Upstream
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** o portão entre upstream e downstream.
 - **Comportamento:**

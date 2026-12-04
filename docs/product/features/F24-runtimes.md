@@ -1,7 +1,7 @@
 # F24 · Runtimes
 
 - **Grupo:** G. Plataforma
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** os adaptadores de harness.
 - **Comportamento:** contrato `Start`, `Resume`, `Events`, `Result` e `Cancel`; eventos normalizados; versões fixadas.

@@ -1,7 +1,7 @@
 # F01 · Projetos
 
 - **Grupo:** A. Navegação e organização
-- **Status:** planejada
+- **Status:** em andamento
 
 - **O quê:** a lista dos repositórios que o Kluzo gerencia.
 - **Comportamento:**

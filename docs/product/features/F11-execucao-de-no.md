@@ -1,7 +1,7 @@
 # F11 · Execução de nó
 
 - **Grupo:** D. Downstream
-- **Status:** planejada
+- **Status:** entregue
 
 - **O quê:** a pipeline `node.yaml` aplicada a um nó.
 - **Comportamento:**

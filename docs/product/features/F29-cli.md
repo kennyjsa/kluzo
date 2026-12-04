@@ -1,7 +1,7 @@
 # F29 · CLI
 
 - **Grupo:** G. Plataforma
-- **Status:** parcial (v0.1 itens 10a, 10b, 10e, 10f e 10g: `init`, `roles check`, `doctor`, `plan`, `approve`, `run`, `status`, `pause`, `resume`, `clean`, `proposal`, `node`, `effect`)
+- **Status:** em andamento
 
 - **O quê:** a interface de linha de comando, base de todas as outras superfícies.
 - **Comportamento:**
@@ -26,4 +26,4 @@
   - `status --follow` imprime o status e o reimprime a cada evento novo do journal (lido só para leitura, consulta a cada segundo), sem reimprimir quando nada mudou; sai com 0 no Ctrl-C e quando o workspace chega a um estado não ativo (`merged`, `archived`, `cancelled` ou `failed`). Com `--json` emite um objeto por linha (JSON Lines).
   - Códigos de saída: 0 ok, 1 erro de uso, 2 configuração inválida, 3 falha de integração.
 - **Aceite:** todo comando com efeito também funciona pela web (a partir da v0.3), e com o mesmo resultado.
-- **Versão:** v0.1 (`serve` na v0.3).
+- **Versão:** v0.1 (`serve` na v0.3). Na v0.1: `init`, `roles check`, `doctor`, `plan`, `approve`, `run`, `status`, `pause`, `resume`, `clean`, `proposal`, `node` e `effect` (itens 10a, 10b, 10e, 10f e 10g).
