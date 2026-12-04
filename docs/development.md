@@ -49,7 +49,7 @@ kluzo doctor                     # 0 ok, 2 configuração inválida, 3 integraç
 kluzo plan <título> [--ref n]    # cria o workspace, aguardando aprovação
 kluzo approve <título> [--by l]  # aprova (um dos tracker.operators); o plano vai em commit na branch da milestone
 kluzo run <título>               # executa até o PR milestone → main ser mergeado (por você)
-kluzo status <título> [--json]
+kluzo status <título> [--json] [--follow]
 kluzo pause|resume <título>
 kluzo proposal list|approve <id>|reject <id>
 kluzo node retry|unblock|cancel <issue>

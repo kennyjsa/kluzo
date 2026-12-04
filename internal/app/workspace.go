@@ -218,6 +218,12 @@ type opened struct {
 
 // open opens the workspace of a milestone; ErrNoWorkspace when there is none.
 func open(ctx context.Context, h Host, configDir, milestone string) (*opened, error) {
+	return openWith(ctx, h, configDir, milestone, store.Open)
+}
+
+// openWith is open with the way the journal is opened: store.Open to write,
+// store.OpenReadOnly to only read.
+func openWith(ctx context.Context, h Host, configDir, milestone string, openDB func(context.Context, string) (*store.DB, error)) (*opened, error) {
 	p, err := project(configDir)
 	if err != nil {
 		return nil, err
@@ -229,7 +235,7 @@ func open(ctx context.Context, h Host, configDir, milestone string) (*opened, er
 	if _, err := os.Stat(pl.DB()); errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("%w for milestone %q (run kluzo plan first)", ErrNoWorkspace, milestone)
 	}
-	db, err := store.Open(ctx, pl.DB())
+	db, err := openDB(ctx, pl.DB())
 	if err != nil {
 		return nil, err
 	}
