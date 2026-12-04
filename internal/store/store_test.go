@@ -211,6 +211,30 @@ func TestEventsPaging(t *testing.T) {
 	}
 }
 
+func TestLastSeq(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	d := openAt(t, path)
+	if seq, err := d.LastSeq(ctx); err != nil || seq != 0 {
+		t.Fatalf("empty journal: LastSeq = %d, %v, want 0", seq, err)
+	}
+	createWorkspace(t, d, 1)
+	addNode(t, d, 3, "nd_1", "1")
+	evs, err := d.Events(ctx, 0, 0)
+	must(t, err)
+	want := evs[len(evs)-1].Seq
+	if seq, err := d.LastSeq(ctx); err != nil || seq != want || want < 2 {
+		t.Fatalf("LastSeq = %d, %v, want %d", seq, err, want)
+	}
+	must(t, d.Close())
+	ro, err := OpenReadOnly(ctx, path)
+	must(t, err)
+	defer func() { _ = ro.Close() }()
+	if seq, err := ro.LastSeq(ctx); err != nil || seq != want {
+		t.Errorf("read-only: LastSeq = %d, %v, want %d", seq, err, want)
+	}
+}
+
 func TestOutbox(t *testing.T) {
 	d := openTemp(t)
 	ctx := context.Background()
