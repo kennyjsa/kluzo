@@ -288,7 +288,7 @@ func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(Sta
 	defer func() { _ = o.db.Close() }()
 	var seen int64 // seq of the last event printed
 	for {
-		last, err := lastSeq(ctx, o.db, seen)
+		last, err := o.db.LastSeq(ctx)
 		if err != nil {
 			return ended(ctx, err)
 		}
@@ -311,17 +311,6 @@ func (u FollowStatus) Execute(ctx context.Context, in StatusInput, emit func(Sta
 		if err := wait(ctx); err != nil {
 			return ended(ctx, err)
 		}
-	}
-}
-
-// lastSeq is the seq of the last event of the journal, after the one given.
-func lastSeq(ctx context.Context, db *store.DB, after int64) (int64, error) {
-	for {
-		evs, err := db.Events(ctx, after, 1000)
-		if err != nil || len(evs) == 0 {
-			return after, err
-		}
-		after = evs[len(evs)-1].Seq
 	}
 }
 

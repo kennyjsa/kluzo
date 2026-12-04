@@ -130,3 +130,13 @@ func (d *DB) Events(ctx context.Context, after int64, limit int) ([]Event, error
 func (d *DB) NodeEvents(ctx context.Context, node string) ([]Event, error) {
 	return queryEvents(ctx, d.sql, 0, 0, node)
 }
+
+// LastSeq returns the seq of the last journal entry, or zero when the journal
+// is empty. It reads no payload.
+func (d *DB) LastSeq(ctx context.Context) (int64, error) {
+	var seq int64
+	if err := d.sql.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM events`).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("read last seq: %w", err)
+	}
+	return seq, nil
+}

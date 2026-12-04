@@ -429,6 +429,16 @@ func TestFollowStatus(t *testing.T) {
 		}
 	})
 
+	t.Run("an error reading the journal after Ctrl-C ends with nil", func(t *testing.T) {
+		cctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		wait := func(context.Context) error { cancel(); return nil } // the next LastSeq sees the ended ctx
+		err := FollowStatus{Host: e.host, Wait: wait}.Execute(cctx, in, func(StatusOutput) error { return nil })
+		if err != nil {
+			t.Errorf("Ctrl-C: err = %v, want nil", err)
+		}
+	})
+
 	t.Run("returns nil after the first print at a final state", func(t *testing.T) {
 		for _, to := range []core.WorkspaceState{core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspaceMerged, core.WorkspaceArchived} {
 			st, err := Status{Host: e.host}.Execute(ctx, in)
@@ -451,6 +461,20 @@ func TestFollowStatus(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+}
+
+// The error of a read ends the command with nil on Ctrl-C and is returned
+// otherwise.
+func TestEnded(t *testing.T) {
+	boom := errors.New("boom")
+	live, cancel := context.WithCancel(context.Background())
+	if err := ended(live, boom); !errors.Is(err, boom) {
+		t.Errorf("live ctx: err = %v, want boom", err)
+	}
+	cancel()
+	if err := ended(live, boom); err != nil {
+		t.Errorf("ended ctx: err = %v, want nil", err)
+	}
 }
 
 // AC1, AC2: node.added carries the areas of the labels, and the warnings of
