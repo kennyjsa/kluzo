@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -129,15 +128,15 @@ func resolveAreas(plan *config.Plan, proj *config.Project, nodes []core.PlanNode
 		from := labels[n.Issue]
 		switch {
 		case len(n.Areas) > 0:
-			if len(from) > 0 && !slices.Equal(slices.Sorted(slices.Values(n.Areas)), slices.Compact(slices.Sorted(slices.Values(from)))) {
+			if len(from) > 0 && !slices.Equal(slices.Compact(slices.Sorted(slices.Values(n.Areas))), from) {
 				warnings = append(warnings, fmt.Sprintf("#%s: the plan declares areas [%s] but the issue is labeled [%s]; the plan wins", n.Issue, strings.Join(n.Areas, ", "), strings.Join(from, ", ")))
 			}
 		case len(from) > 0:
 			n.Areas = from
 			num, _ := strconv.Atoi(n.Issue)
 			for _, a := range from {
-				if _, ok := proj.Config.Areas[a]; !ok && a != core.SharedArea {
-					problems = append(problems, config.Error{File: plan.File(), Line: plan.NodeLine(num), Key: "nodes", Msg: fmt.Sprintf("#%s: label %s%s names an area that is not in areas: of kluzo.yaml (declared: %s; %s needs no entry)", n.Issue, AreaLabelPrefix, a, strings.Join(slices.Sorted(maps.Keys(proj.Config.Areas)), ", "), core.SharedArea)})
+				if why, unknown := proj.UnknownArea(a); unknown {
+					problems = append(problems, config.Error{File: plan.File(), Line: plan.NodeLine(num), Key: "nodes", Msg: fmt.Sprintf("#%s: label %s%s names an area that is %s", n.Issue, AreaLabelPrefix, a, why)})
 				}
 			}
 		default:
