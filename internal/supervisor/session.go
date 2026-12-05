@@ -337,7 +337,7 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 		s.d.Log.Warn("prompt log failed", "session", sessionID, "err", err)
 	}
 	stop := s.watchStop(ctx, sess)
-	if err := s.journal(ctx, n, sessionID, started{ref: sess.HarnessRef(), prompt: sent}, sess.Events()); err != nil {
+	if err := s.journal(ctx, n, sessionID, started{ref: sess.HarnessRef(), prompt: sent, base: cmp.Or(done.Base, r.Base)}, sess.Events()); err != nil {
 		s.d.Log.Warn("journal of session events failed", "session", sessionID, "err", err)
 	}
 	res, err := sess.Wait()
@@ -479,6 +479,7 @@ func (s *Supervisor) writePrompt(session string, runNo int, p prompt.Prompt) err
 type started struct {
 	ref    string
 	prompt prompt.Prompt
+	base   string // the commit the worktree of the session started from
 }
 
 // journal writes the normalized events of a session as they arrive, with the
@@ -517,6 +518,7 @@ func (s *Supervisor) manifest(payload json.RawMessage, st started) (json.RawMess
 	}
 	m := st.prompt.Manifest(prompt.Runtime{KluzoVersion: s.cfg.Version, Harness: p.Harness, HarnessVersion: p.HarnessVersion, Model: p.Model})
 	p.HarnessSessionRef = st.ref
+	p.BaseSHA = st.base
 	p.Manifest, _ = json.Marshal(m) // plain data
 	out, _ := json.Marshal(p)       // plain data
 	return out, nil

@@ -4,8 +4,11 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
@@ -63,6 +66,10 @@ type line struct {
 	Errors []string `json:"errors"`
 }
 
+// exitCode matches the line the harness puts first in the output of a Bash
+// call that exited with a non-zero status.
+var exitCode = regexp.MustCompile(`^Exit code (\d+)`)
+
 // block is an element of a message's content.
 type block struct {
 	Type      string          `json:"type"`
@@ -105,22 +112,25 @@ type tracker struct {
 	maxTurns      int
 	prior         ports.Usage // what the conversation used before this session
 	redact        func(string) string
+	now           func() time.Time            // the injected clock of the adapter
 	hooked        func(toolUseID string) bool // the hook endpoint received the call
 
-	hooks     map[string]int    // tool -> PreToolUse hook events not yet matched to a tool_result (diagnosis only)
-	toolNames map[string]string // tool_use id -> tool
-	messages  map[string]bool   // assistant message ids already counted
+	hooks     map[string]int       // tool -> PreToolUse hook events not yet matched to a tool_result (diagnosis only)
+	toolNames map[string]string    // tool_use id -> tool
+	calledAt  map[string]time.Time // tool_use id -> when its line arrived
+	commands  map[string]string    // tool_use id -> the command of a Bash call, until its result
+	messages  map[string]bool      // assistant message ids already counted
 	turns     int
 	unknown   map[string]int
 	version   string
 	end       *ended
 }
 
-func newTracker(spec ports.SessionSpec, harness string, expected, argv []string, redact func(string) string) *tracker {
+func newTracker(spec ports.SessionSpec, harness string, expected, argv []string, redact func(string) string, now func() time.Time) *tracker {
 	return &tracker{
 		role: spec.Role.Name, harness: harness, attempt: spec.Attempt, round: spec.Round,
-		expectedTools: expected, argv: argv, maxTurns: spec.Role.MaxTurns, prior: spec.PriorUsage, redact: redact, hooked: spec.Hooked,
-		hooks: map[string]int{}, toolNames: map[string]string{}, messages: map[string]bool{}, unknown: map[string]int{},
+		expectedTools: expected, argv: argv, maxTurns: spec.Role.MaxTurns, prior: spec.PriorUsage, redact: redact, now: now, hooked: spec.Hooked,
+		hooks: map[string]int{}, toolNames: map[string]string{}, calledAt: map[string]time.Time{}, commands: map[string]string{}, messages: map[string]bool{}, unknown: map[string]int{},
 	}
 }
 
@@ -221,6 +231,7 @@ func (t *tracker) assistant(l line) ([]ports.Event, *abort) {
 			evs = append(evs, event(contracts.EventSessionMessage, contracts.SessionMessage{Role: "assistant", Text: t.redact(b.Text)}))
 		case "tool_use":
 			t.toolNames[b.ID] = b.Name
+			t.calledAt[b.ID] = t.now()
 			evs = append(evs, t.toolCall(b)...)
 		case "thinking", "redacted_thinking":
 			// reasoning is not a session event
@@ -255,7 +266,7 @@ func (t *tracker) toolCall(b block) []ports.Event {
 	case "NotebookEdit":
 		evs = append(evs, event(contracts.EventFileEdited, contracts.FileEdited{Path: in.NotebookPath, Added: lines(in.NewSource)}))
 	case "Bash":
-		evs = append(evs, event(contracts.EventCommandRun, contracts.CommandRun{Command: t.summary(in.Command)}))
+		t.commands[b.ID] = t.summary(in.Command) // command.run waits for the result: it carries the duration and the exit code
 	}
 	return evs
 }
@@ -295,8 +306,23 @@ func (t *tracker) user(l line) ([]ports.Event, *abort) {
 			case hooked && !byName:
 				t.unknown["system/hook_started-missing"]++ // the endpoint saw the call, the stream did not report it
 			}
+			var took int64
+			if at, ok := t.calledAt[b.ToolUseID]; ok {
+				took = t.now().Sub(at).Milliseconds()
+				delete(t.calledAt, b.ToolUseID)
+			}
+			if cmd, ok := t.commands[b.ToolUseID]; ok {
+				run := contracts.CommandRun{Command: cmd, DurationMS: took}
+				if m := exitCode.FindStringSubmatch(out); m != nil {
+					if n, err := strconv.Atoi(m[1]); err == nil {
+						run.ExitCode = &n
+					}
+				}
+				evs = append(evs, event(contracts.EventCommandRun, run))
+				delete(t.commands, b.ToolUseID)
+			}
 			evs = append(evs, event(contracts.EventToolResult, contracts.ToolResult{
-				Tool: t.toolNames[b.ToolUseID], OK: !b.IsError, OutputSummary: t.summary(out),
+				Tool: t.toolNames[b.ToolUseID], OK: !b.IsError, OutputSummary: t.summary(out), DurationMS: took,
 			}))
 		case "text":
 			evs = append(evs, event(contracts.EventSessionMessage, contracts.SessionMessage{Role: "user", Text: text.Clip(t.redact(b.Text), userTextMax, text.Ellipsis)}))
