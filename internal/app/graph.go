@@ -33,7 +33,8 @@ type LoadGraphOutput struct {
 	Graph    core.Graph // fit to start only when Problems is empty
 	Problems []config.Error
 	// Warnings are divergences that do not stop the plan: one per issue whose
-	// area/* labels differ from the areas the plan declares.
+	// area/* labels differ from the areas the plan declares, and one per edge
+	// that only the plan has.
 	Warnings []string
 	// PlanOnly are the edges only the plan has: the approval writes them to
 	// the tracker. Each also has a warning.

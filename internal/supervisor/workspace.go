@@ -109,7 +109,8 @@ type PlanApproval struct {
 }
 
 // ApprovePlan journals plan.approved with the commit of the plan on the
-// milestone branch (git.plan) and the first orch/* label of each node, and
+// milestone branch (git.plan), one tracker.set_dependencies per issue with a
+// plan-only edge, and the first orch/* label of each node, and
 // moves the workspace to approved, in one transaction (kluzo approve). The loop starts the workspace once the
 // milestone branch is ready.
 func ApprovePlan(ctx context.Context, db *store.DB, gen *ids.Generator, clk clock.Clock, a PlanApproval) error {

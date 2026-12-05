@@ -44,7 +44,7 @@ type PlanWorkspaceOutput struct {
 	Milestone string // the title, which names the workspace
 	Dir       string
 	Nodes     int
-	Warnings  []string // divergences between the plan and the area labels
+	Warnings  []string // area label divergences and plan-only edges
 }
 
 // Execute checks the plan and creates the workspace. Problems of the plan
