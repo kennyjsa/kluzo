@@ -91,7 +91,19 @@
           "reason": "proposal",
           "detail": "the work needs a human decision: change of go.mod"
         }
-      ]
+      ],
+      "cost": {
+        "sessions": 3,
+        "cost_usd": 1.75,
+        "tokens": {
+          "input": 310,
+          "output": 75,
+          "cache_read": 830,
+          "cache_creation": 300
+        },
+        "cache_rate": 0.5763888888888888
+      },
+      "rework_cost_usd": 0.5
     },
     {
       "issue": "2",
@@ -140,7 +152,14 @@
           "reason": "paused",
           "detail": "paused by a person"
         }
-      ]
+      ],
+      "cost": {
+        "sessions": 1,
+        "cost_usd": 0.1,
+        "tokens": null,
+        "cache_rate": null
+      },
+      "rework_cost_usd": 0
     },
     {
       "issue": "3",
@@ -154,7 +173,14 @@
           "seconds": 546
         }
       ],
-      "returns": []
+      "returns": [],
+      "cost": {
+        "sessions": 0,
+        "cost_usd": 0,
+        "tokens": null,
+        "cache_rate": null
+      },
+      "rework_cost_usd": 0
     }
   ],
   "gates": [
@@ -170,5 +196,134 @@
       "failures": 0,
       "avg_seconds": 0
     }
-  ]
+  ],
+  "cost": {
+    "by_role": [
+      {
+        "key": "implementer",
+        "sessions": 3,
+        "cost_usd": 1.6,
+        "tokens": {
+          "input": 300,
+          "output": 70,
+          "cache_read": 800,
+          "cache_creation": 300
+        },
+        "cache_rate": 0.5714285714285714,
+        "prompt": {
+          "prompts": 2,
+          "avg_bytes": 5250,
+          "max_bytes": 7000
+        }
+      },
+      {
+        "key": "reviewer",
+        "sessions": 1,
+        "cost_usd": 0.25,
+        "tokens": {
+          "input": 10,
+          "output": 5,
+          "cache_read": 30,
+          "cache_creation": 0
+        },
+        "cache_rate": 0.75,
+        "prompt": {
+          "prompts": 1,
+          "avg_bytes": 1750,
+          "max_bytes": 1750
+        }
+      }
+    ],
+    "by_model": [
+      {
+        "key": "m1",
+        "sessions": 3,
+        "cost_usd": 1.6,
+        "tokens": {
+          "input": 300,
+          "output": 70,
+          "cache_read": 800,
+          "cache_creation": 300
+        },
+        "cache_rate": 0.5714285714285714
+      },
+      {
+        "key": "m2",
+        "sessions": 1,
+        "cost_usd": 0.25,
+        "tokens": {
+          "input": 10,
+          "output": 5,
+          "cache_read": 30,
+          "cache_creation": 0
+        },
+        "cache_rate": 0.75
+      }
+    ],
+    "top_sessions": [
+      {
+        "id": "ss_a",
+        "issue": "1",
+        "role": "implementer",
+        "model": "m1",
+        "attempt": 1,
+        "round": 0,
+        "cost_usd": 1,
+        "tokens": {
+          "input": 100,
+          "output": 50,
+          "cache_read": 800,
+          "cache_creation": 100
+        },
+        "turns": 10,
+        "cache_rate": 0.8
+      },
+      {
+        "id": "ss_c",
+        "issue": "1",
+        "role": "implementer",
+        "model": "m1",
+        "attempt": 1,
+        "round": 1,
+        "cost_usd": 0.5,
+        "tokens": {
+          "input": 200,
+          "output": 20,
+          "cache_read": 0,
+          "cache_creation": 200
+        },
+        "turns": 4,
+        "cache_rate": 0
+      },
+      {
+        "id": "ss_b",
+        "issue": "1",
+        "role": "reviewer",
+        "model": "m2",
+        "attempt": 1,
+        "round": 0,
+        "cost_usd": 0.25,
+        "tokens": {
+          "input": 10,
+          "output": 5,
+          "cache_read": 30,
+          "cache_creation": 0
+        },
+        "turns": 3,
+        "cache_rate": 0.75
+      },
+      {
+        "id": "ss_old",
+        "issue": "2",
+        "role": "implementer",
+        "model": "m1",
+        "attempt": 1,
+        "round": 0,
+        "cost_usd": 0.1,
+        "tokens": null,
+        "turns": null,
+        "cache_rate": null
+      }
+    ]
+  }
 }
