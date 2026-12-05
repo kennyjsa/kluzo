@@ -3,6 +3,7 @@ package guard
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -52,35 +53,153 @@ var suppressionMarkers = []string{
 	"@phpstan-ignore", "@psalm-suppress", // PHP
 }
 
-// ruleTestRemoved flags a test file the round deleted.
-func ruleTestRemoved(_ Policy, ch Change) []Violation {
-	if ch.Deleted && IsTest(ch.Path) {
-		return []Violation{{Rule: RuleTestRemoved, Path: ch.Path, Reason: ch.Path + " is a test file and was deleted"}}
-	}
-	return nil
+// declForms are the forms of a test declaration (ADR 0027): only declarations
+// of the same form make up for each other. A named form carries the name of
+// the test on its own line; @Test and #[test] are markers, the name is on the
+// next line.
+var declForms = []struct {
+	form  string
+	named bool
+	re    *regexp.Regexp
+}{
+	{"go-test", true, regexp.MustCompile(`^\s*func Test\w*\(`)},
+	{"go-bench", true, regexp.MustCompile(`^\s*func Benchmark\w*\(`)},
+	{"go-fuzz", true, regexp.MustCompile(`^\s*func Fuzz\w*\(`)},
+	{"go-example", true, regexp.MustCompile(`^\s*func Example\w*\(`)},
+	{"py-test", true, regexp.MustCompile(`^\s*def test_\w*`)},
+	{"js-case", true, regexp.MustCompile("^\\s*(it|test)\\(\\s*['\"`]")},
+	{"js-group", true, regexp.MustCompile("^\\s*(describe|context)\\(\\s*['\"`]")},
+	{"junit", false, regexp.MustCompile(`^\s*@Test\b`)},
+	{"rust", false, regexp.MustCompile(`^\s*#\[test\]`)},
 }
 
-// testDecl matches the line that declares a test.
-var testDecl = regexp.MustCompile("^\\s*(func (Test|Benchmark|Fuzz|Example)\\w*\\(|def test_\\w*|(it|test|describe|context)\\(\\s*['\"`]|@Test\\b|#\\[test\\])")
+// declOf returns the form of the test declared by the line, and whether the
+// declaration carries a name; the form is empty when the line declares none.
+func declOf(text string) (form string, named bool) {
+	for _, f := range declForms {
+		if f.re.MatchString(text) {
+			return f.form, f.named
+		}
+	}
+	return "", false
+}
 
-// ruleTestDeclRemoved flags a test declaration removed from a test file the
-// round kept, unless the same line was added back (a move): a test deleted
-// or renamed out of the runner (TestX → testX).
-func ruleTestDeclRemoved(_ Policy, ch Change) []Violation {
-	if ch.Deleted || !IsTest(ch.Path) {
-		return nil
+// moved is the set of removed lines, by path and index in Change.Removed, that
+// a declaration added in another test file makes up for.
+type moved map[string]map[int]bool
+
+// pairMoves pairs each named declaration removed from a test file with one
+// added, with the same trimmed line and form, in another test file of the same
+// diff. One added declaration makes up for one removed; the files are walked
+// in path order so the result does not depend on the order of the diff.
+func pairMoves(changes []Change) moved {
+	sorted := slices.SortedFunc(slices.Values(changes), func(a, b Change) int { return strings.Compare(a.Path, b.Path) })
+	type key struct{ form, text string }
+	type dest struct {
+		path string
+		used bool
 	}
-	added := map[string]bool{}
-	for _, l := range ch.Added {
-		added[strings.TrimSpace(l.Text)] = true
+	pool := map[key][]*dest{}
+	for _, ch := range sorted {
+		if ch.Deleted || !IsTest(ch.Path) || (ch.Created && disabledFile(ch)) {
+			continue
+		}
+		for _, l := range ch.Added {
+			if form, named := declOf(l.Text); named {
+				k := key{form, strings.TrimSpace(l.Text)}
+				pool[k] = append(pool[k], &dest{path: ch.Path})
+			}
+		}
 	}
-	var out []Violation
-	for _, l := range ch.Removed {
-		if testDecl.MatchString(l.Text) && !added[strings.TrimSpace(l.Text)] {
-			out = append(out, Violation{Rule: RuleTestRemoved, Path: ch.Path, Reason: fmt.Sprintf("a test was removed from %s: %s", ch.Path, strings.TrimSpace(l.Text))})
+	out := moved{}
+	for _, ch := range sorted {
+		if !IsTest(ch.Path) {
+			continue
+		}
+		sameFile := map[string]bool{}
+		for _, l := range ch.Added {
+			sameFile[strings.TrimSpace(l.Text)] = true
+		}
+		for i, l := range ch.Removed {
+			form, named := declOf(l.Text)
+			text := strings.TrimSpace(l.Text)
+			if !named || (!ch.Deleted && sameFile[text]) {
+				continue
+			}
+			for _, d := range pool[key{form, text}] {
+				if d.used || d.path == ch.Path {
+					continue
+				}
+				d.used = true
+				if out[ch.Path] == nil {
+					out[ch.Path] = map[int]bool{}
+				}
+				out[ch.Path][i] = true
+				break
+			}
 		}
 	}
 	return out
+}
+
+// disabledFile reports whether a file created in the attempt also gained a
+// build constraint or a skip of the file: a move to it leaves the test out of
+// the runner.
+func disabledFile(ch Change) bool {
+	for _, l := range ch.Added {
+		if marker(l.Text, skipMarkers) != "" || marker(l.Text, existingFileMarkers) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleTestRemoved flags a test file the round deleted, unless it declared at
+// least one recognized test and every one moved to another test file.
+func ruleTestRemoved(m moved) changeRule {
+	return func(_ Policy, ch Change) []Violation {
+		if !ch.Deleted || !IsTest(ch.Path) {
+			return nil
+		}
+		var out []Violation
+		recognized := false
+		for i, l := range ch.Removed {
+			if form, _ := declOf(l.Text); form == "" {
+				continue
+			}
+			recognized = true
+			if !m[ch.Path][i] {
+				out = append(out, Violation{Rule: RuleTestRemoved, Path: ch.Path, Reason: fmt.Sprintf("%s is a test file and was deleted with a test that moved nowhere: %s", ch.Path, strings.TrimSpace(l.Text))})
+			}
+		}
+		if !recognized {
+			return []Violation{{Rule: RuleTestRemoved, Path: ch.Path, Reason: ch.Path + " is a test file and was deleted"}}
+		}
+		return out
+	}
+}
+
+// ruleTestDeclRemoved flags a test declaration removed from a test file the
+// round kept, unless the same line was added back in the file or the
+// declaration moved to another test file (a move): a test deleted or renamed
+// out of the runner (TestX → testX).
+func ruleTestDeclRemoved(m moved) changeRule {
+	return func(_ Policy, ch Change) []Violation {
+		if ch.Deleted || !IsTest(ch.Path) {
+			return nil
+		}
+		added := map[string]bool{}
+		for _, l := range ch.Added {
+			added[strings.TrimSpace(l.Text)] = true
+		}
+		var out []Violation
+		for i, l := range ch.Removed {
+			if form, _ := declOf(l.Text); form != "" && !added[strings.TrimSpace(l.Text)] && !m[ch.Path][i] {
+				out = append(out, Violation{Rule: RuleTestRemoved, Path: ch.Path, Reason: fmt.Sprintf("a test was removed from %s: %s", ch.Path, strings.TrimSpace(l.Text))})
+			}
+		}
+		return out
+	}
 }
 
 // ruleTestDisabled flags a skip marker added to a test file; the markers of

@@ -106,7 +106,7 @@ Uma **tentativa** (`attempt`) começa a cada entrada em `running` vinda de `read
 | `blocked_reason` | Quando | Como resolve |
 |---|---|---|
 | `question` | `kluzo_ask` | resposta humana |
-| `proposal` | `kluzo_propose_node` com `blocking: true`; ou a conferência depois de uma rodada do implementer encontra mudança em `protected_paths`, teste apagado ou teste desativado (ADR 0020), com `proposal.created` (`kind: change`) | proposta aprovada (e o nó novo integrado) ou recusada |
+| `proposal` | `kluzo_propose_node` com `blocking: true`; ou a conferência depois de uma rodada do implementer encontra mudança em `protected_paths`, teste apagado sem compensação ou teste desativado (ADR 0020, ADR 0027: um teste com nome movido para outro arquivo de teste é compensado; o guard não sabe se o runner alcança o destino), com `proposal.created` (`kind: change`) | proposta aprovada (e o nó novo integrado) ou recusada |
 | `budget` | orçamento do nó estourou | humano aumenta o orçamento, troca o modelo ou cancela |
 | `triage` | triagem decide `escalate` | ação humana indicada no item da Inbox |
 | `dependency_failed` | uma dependência virou `failed` ou `cancelled` | dependência resolvida, ou o nó é replanejado |
