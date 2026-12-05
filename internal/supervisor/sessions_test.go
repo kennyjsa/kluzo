@@ -48,13 +48,14 @@ func TestSessionsAndManifest(t *testing.T) {
 		if err := json.Unmarshal(p.Manifest, &m); err != nil {
 			t.Fatalf("manifest of %s: %v", ev.SessionID, err)
 		}
-		if p.HarnessSessionRef == "" || m.Protocol != contracts.ProtocolVersion || m.Harness != "script" || m.KluzoVersion != "test" ||
-			!strings.HasPrefix(m.Segments.Task, "sha256:") || m.ProjectRules["AGENTS.md"] == nil || m.Limits.Findings == 0 {
+		if p.HarnessSessionRef == "" || len(p.BaseSHA) != 40 || m.Protocol != contracts.ProtocolVersion || m.Harness != "script" || m.KluzoVersion != "test" ||
+			!strings.HasPrefix(m.Segments.Task, "sha256:") || m.ProjectRules["AGENTS.md"] == nil || m.Limits.Findings == 0 ||
+			m.Sizes.Protocol == 0 || m.Sizes.Role == 0 || m.Sizes.Task == 0 {
 			t.Errorf("session.started of %s: ref %q, manifest %+v", ev.SessionID, p.HarnessSessionRef, m)
 		}
 	}
 	for _, ss := range snap.Sessions {
-		b, err := os.ReadFile(filepath.Join(e.dir, "ws", "logs", "sessions", ss.ID+".prompt.md"))
+		b, err := os.ReadFile(filepath.Join(e.dir, "ws", "logs", "sessions", ss.ID+".1.prompt.md"))
 		if err != nil || !strings.Contains(string(b), "## Deliver") {
 			t.Errorf("prompt log of %s: %v", ss.ID, err)
 		}

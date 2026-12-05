@@ -54,7 +54,7 @@ security:
   allow_host_credentials: false
 
 budgets:
-  node: { attempts: 3, minutes: 60, usd: 6 }
+  node: { attempts: 3, minutes: 60, usd: 6, idle_minutes: 10 }
   milestone: { usd: 60, alert_at: 1.1 }
 
 runtimes:

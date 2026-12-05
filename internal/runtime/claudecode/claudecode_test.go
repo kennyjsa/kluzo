@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -241,10 +242,13 @@ func TestSuccessNormalizesTheStream(t *testing.T) {
 		t.Errorf("tool.result = %+v", r)
 	}
 	// Cost comes from modelUsage, summed over the models: 0.10 + 0.02.
-	if c := payload[contracts.Cost](t, find(evs, "cost")[0]); c != (contracts.Cost{InputTokens: 120, OutputTokens: 60, CostUSDMicros: 120_000}) {
+	if c := payload[contracts.Cost](t, find(evs, "cost")[0]); !reflect.DeepEqual(c, contracts.Cost{InputTokens: 120, OutputTokens: 60, Turns: 3, CostUSDMicros: 120_000, Models: []contracts.ModelUsage{
+		{Model: "claude-haiku-4", InputTokens: 20, OutputTokens: 10, CostUSDMicros: 20_000},
+		{Model: "claude-sonnet-4", InputTokens: 100, OutputTokens: 50, CostUSDMicros: 100_000},
+	}}) {
 		t.Errorf("cost = %+v", c)
 	}
-	if res.CostUSD != 120_000 || res.Cumulative != (ports.Usage{InputTokens: 120, OutputTokens: 60, CostUSD: 120_000}) || res.Turns != 4 || res.Version != "2.1.319" {
+	if res.CostUSD != 120_000 || res.Cumulative.InputTokens != 120 || res.Cumulative.OutputTokens != 60 || res.Cumulative.CostUSD != 120_000 || len(res.Cumulative.Models) != 2 || res.Turns != 4 || res.Version != "2.1.319" {
 		t.Errorf("result totals = %+v", res)
 	}
 	fin := payload[contracts.SessionFinished](t, evs[len(evs)-1])
@@ -598,10 +602,10 @@ func TestResume(t *testing.T) {
 	// The harness sums cost and tokens over the resumes (0.12 then 0.18):
 	// the resumed session counts only the difference.
 	res, evs := e.finish(rs)
-	if res.State != ports.StateFinished || res.CostUSD != 60_000 || res.Cumulative != (ports.Usage{InputTokens: 180, OutputTokens: 90, CostUSD: 180_000}) {
+	if res.State != ports.StateFinished || res.CostUSD != 60_000 || res.Cumulative.InputTokens != 180 || res.Cumulative.OutputTokens != 90 || res.Cumulative.CostUSD != 180_000 {
 		t.Errorf("resumed result = %+v", res)
 	}
-	if c := payload[contracts.Cost](t, find(evs, "cost")[0]); c != (contracts.Cost{InputTokens: 60, OutputTokens: 30, CostUSDMicros: 60_000}) {
+	if c := payload[contracts.Cost](t, find(evs, "cost")[0]); c.InputTokens != 60 || c.OutputTokens != 30 || c.CostUSDMicros != 60_000 || len(c.Models) != 2 {
 		t.Errorf("resumed cost = %+v", c)
 	}
 	// A resumed session that ends without a result carries the prior total
@@ -614,7 +618,7 @@ func TestResume(t *testing.T) {
 		t.Fatalf("Resume: %v", err)
 	}
 	_ = hs.Cancel()
-	if hres, _ := e.finish(hs); hres.State != ports.StateCancelled || hres.Cumulative != res.Cumulative || hres.CostUSD != 0 {
+	if hres, _ := e.finish(hs); hres.State != ports.StateCancelled || !reflect.DeepEqual(hres.Cumulative, res.Cumulative) || hres.CostUSD != 0 {
 		t.Errorf("cancelled resume = %+v", hres)
 	}
 	// A prior larger than the harness total counts zero and says so.
@@ -845,4 +849,34 @@ func errorsIs(err, target error) bool {
 		return true
 	}
 	return err != nil && errors.Is(err, target)
+}
+
+// A resumed conversation with a subagent (a second model): every field is the
+// difference to the prior usage, per model too; a model the prior did not know
+// counts whole.
+func TestResumeSubtractsUsagePerModel(t *testing.T) {
+	e := newEnv(t)
+	spec := e.spec("resumed_subagent", nil)
+	spec.PriorUsage = ports.Usage{
+		InputTokens: 100, OutputTokens: 50, CacheReadTokens: 1000, CacheCreationTokens: 500, Turns: 3, CostUSD: 100_000,
+		Models: []contracts.ModelUsage{{Model: "claude-sonnet-4", InputTokens: 100, OutputTokens: 50, CacheReadTokens: 1000, CacheCreationTokens: 500, CostUSDMicros: 100_000}},
+	}
+	res, evs := e.play(spec)
+	want := contracts.Cost{
+		InputTokens: 40, OutputTokens: 20, CacheReadTokens: 800, CacheCreationTokens: 250, Turns: 4, CostUSDMicros: 70_000,
+		Models: []contracts.ModelUsage{
+			{Model: "claude-haiku-4", InputTokens: 30, OutputTokens: 15, CacheReadTokens: 300, CacheCreationTokens: 50, CostUSDMicros: 20_000},
+			{Model: "claude-sonnet-4", InputTokens: 10, OutputTokens: 5, CacheReadTokens: 500, CacheCreationTokens: 200, CostUSDMicros: 50_000},
+		},
+	}
+	if c := payload[contracts.Cost](t, find(evs, "cost")[0]); !reflect.DeepEqual(c, want) {
+		t.Errorf("cost = %+v, want %+v", c, want)
+	}
+	if res.Cumulative.CacheReadTokens != 1800 || res.Cumulative.Turns != 7 || len(res.Cumulative.Models) != 2 {
+		t.Errorf("cumulative = %+v", res.Cumulative)
+	}
+	fin := payload[contracts.SessionFinished](t, evs[len(evs)-1])
+	if fin.Tokens != (contracts.Tokens{Input: 40, Output: 20, CacheRead: 800, CacheCreation: 250}) || fin.Turns != 4 || fin.CostUSDMicros != 70_000 {
+		t.Errorf("session.finished = %+v", fin)
+	}
 }

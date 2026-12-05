@@ -40,6 +40,8 @@ type Role struct {
 type RoleBudget struct {
 	Minutes int     `yaml:"minutes"`
 	USD     float64 `yaml:"usd"`
+	// IdleMinutes overrides budgets.node.idle_minutes; nil keeps it.
+	IdleMinutes *int `yaml:"idle_minutes"`
 }
 
 // PromptLimits overrides the limits of docs/contracts/prompt.md#limites.
@@ -152,7 +154,7 @@ func (ro *Role) validate(r report, d Defaults, outputs []string) {
 		}
 		r.add("output", msg)
 	}
-	if ro.Budget.Minutes < 0 || ro.Budget.USD < 0 {
+	if ro.Budget.Minutes < 0 || ro.Budget.USD < 0 || (ro.Budget.IdleMinutes != nil && *ro.Budget.IdleMinutes < 0) {
 		r.add("budget", "limits must not be negative")
 	}
 	if ro.MaxTurns < 0 {

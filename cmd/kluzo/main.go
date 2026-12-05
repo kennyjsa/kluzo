@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -227,6 +228,25 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		return nil
 	}
 	root.AddCommand(statusCmd)
+
+	reportCmd := &cobra.Command{
+		Use: "report <milestone>", Short: "retrospective of the milestone: timeline, time per state and the cause of each return", Args: args(1),
+	}
+	reportJSON := reportCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	reportCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		out, err := app.Report{Host: host()}.Execute(cmd.Context(), app.ReportInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		if *reportJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
+		printReport(stdout, out)
+		return nil
+	}
+	root.AddCommand(reportCmd)
 
 	for _, m := range []struct {
 		use, short string
@@ -497,6 +517,108 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 	for _, f := range s.Failed {
 		printf(w, "%s  %-18s %s\n", f.ID, f.Kind, f.LastError)
 	}
+}
+
+// printReport prints the report for a person.
+func printReport(w io.Writer, r app.ReportOutput) {
+	printf(w, "milestone %s (%s): %s\n", r.Milestone, r.Workspace, r.State)
+	printf(w, "from %s to %s (%s)\n", r.StartedAt, r.EndedAt, time.Duration(r.DurationSeconds)*time.Second)
+	printf(w, "cost US$ %.2f", r.CostUSD)
+	if r.BudgetUSD > 0 {
+		printf(w, " of US$ %.2f", r.BudgetUSD)
+	}
+	printf(w, "\nnodes:")
+	for _, c := range r.NodesByState {
+		printf(w, " %s %d", c.State, c.Nodes)
+	}
+	printf(w, "\n")
+	for _, n := range r.Nodes {
+		printf(w, "\n#%s %s: %s, %d attempt(s), %d review round(s)\n", n.Issue, n.Title, n.State, n.Attempts, n.Rounds)
+		printf(w, "  cost %s, rework US$ %.2f\n", usageText(n.Cost), n.ReworkCostUSD)
+		for _, t := range n.Time {
+			state := t.State
+			if t.Reason != "" {
+				state += " (" + t.Reason + ")"
+			}
+			printf(w, "  %-22s %s\n", state, time.Duration(t.Seconds)*time.Second)
+		}
+		for _, v := range n.Returns {
+			printf(w, "  %s %s -> %s: %s", v.At, v.From, v.To, v.Kind)
+			for _, x := range [][]string{v.Findings, v.Gates} {
+				if len(x) > 0 {
+					printf(w, " %s", strings.Join(x, ","))
+				}
+			}
+			for _, x := range []string{v.Cause, v.Reason, v.Detail} {
+				if x != "" {
+					printf(w, " | %s", x)
+				}
+			}
+			printf(w, "\n")
+		}
+	}
+	printCost(w, r.Cost)
+	if len(r.Gates) > 0 {
+		printf(w, "\ngates:\n")
+	}
+	for _, g := range r.Gates {
+		printf(w, "  %-20s %d run(s), %d failure(s), %.1fs on average\n", g.Gate, g.Runs, g.Failures, g.AvgSeconds)
+	}
+}
+
+// printCost prints the cost and context part of the report.
+func printCost(w io.Writer, c app.ReportCost) {
+	for _, g := range []struct {
+		title string
+		list  []app.ReportUsage
+	}{{"role", c.ByRole}, {"model", c.ByModel}} {
+		if len(g.list) > 0 {
+			printf(w, "\ncost by %s:\n", g.title)
+		}
+		for _, u := range g.list {
+			printf(w, "  %-22s %s", u.Key, usageText(u))
+			if p := u.Prompt; p != nil {
+				printf(w, ", prompt avg %.0f max %d bytes", p.Avg, p.Max)
+			} else if g.title == "role" {
+				printf(w, ", prompt n/d")
+			}
+			printf(w, "\n")
+		}
+	}
+	if len(c.TopSessions) > 0 {
+		printf(w, "\nmost expensive sessions:\n")
+	}
+	for _, s := range c.TopSessions {
+		printf(w, "  %s #%s %s %s a%d r%d: US$ %.2f, tokens %s, turns %s, cache %s\n", s.ID, s.Issue, s.Role, s.Model, s.Attempt, s.Round,
+			s.CostUSD, tokensText(s.Tokens), turnsText(s.Turns), ndPercent(s.CacheRate))
+	}
+}
+
+// usageText is the cost and tokens of a sum, with n/d where the journal has none.
+func usageText(u app.ReportUsage) string {
+	return fmt.Sprintf("US$ %.2f, tokens %s, cache %s", u.CostUSD, tokensText(u.Tokens), ndPercent(u.CacheRate))
+}
+
+func turnsText(n *int64) string {
+	if n == nil {
+		return "n/d"
+	}
+	return fmt.Sprint(*n)
+}
+
+func tokensText(t *app.ReportTokens) string {
+	if t == nil {
+		return "n/d"
+	}
+	return fmt.Sprintf("in %d out %d cache-read %d cache-write %d", t.Input, t.Output, t.CacheRead, t.CacheCreation)
+}
+
+// ndPercent formats a rate that may be missing.
+func ndPercent(v *float64) string {
+	if v == nil {
+		return "n/d"
+	}
+	return fmt.Sprintf("%.0f%%", *v*100)
 }
 
 // printf writes to a terminal stream. A failed write to stdout/stderr cannot

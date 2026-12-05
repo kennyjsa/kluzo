@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // Runtime runs agent sessions on a harness (docs/contracts/interfaces.md).
@@ -163,8 +165,12 @@ func (c Cause) Retryable() bool { return c == CauseRateLimit || c == CauseRuntim
 
 // Usage is what a harness conversation consumed.
 type Usage struct {
-	InputTokens, OutputTokens int64
-	CostUSD                   int64 // micro-dollars
+	InputTokens, OutputTokens            int64
+	CacheReadTokens, CacheCreationTokens int64
+	Turns                                int64
+	CostUSD                              int64 // micro-dollars
+	// Models is the usage per model, sorted by model name.
+	Models []contracts.ModelUsage
 }
 
 // Result is how a session ended.
@@ -180,9 +186,41 @@ type Result struct {
 	// Cumulative is what the harness reported for the whole conversation;
 	// pass it as PriorUsage to the next Resume.
 	Cumulative Usage
-	Turns      int
+	// Session is what this session used: Cumulative minus PriorUsage.
+	Session Usage
+	Turns   int
 	// Unknown counts the stream event types the adapter does not know; they
 	// go to the raw log only (events.md).
 	Unknown map[string]int
 	Version string // harness version seen when the session started
+}
+
+// Minus is what u used beyond prior, per field and per model; a field that
+// went down counts zero. Models unknown to prior count whole.
+func (u Usage) Minus(prior Usage) Usage {
+	d := Usage{
+		InputTokens:         max(u.InputTokens-prior.InputTokens, 0),
+		OutputTokens:        max(u.OutputTokens-prior.OutputTokens, 0),
+		CacheReadTokens:     max(u.CacheReadTokens-prior.CacheReadTokens, 0),
+		CacheCreationTokens: max(u.CacheCreationTokens-prior.CacheCreationTokens, 0),
+		Turns:               max(u.Turns-prior.Turns, 0),
+		CostUSD:             max(u.CostUSD-prior.CostUSD, 0),
+		Models:              []contracts.ModelUsage{},
+	}
+	before := make(map[string]contracts.ModelUsage, len(prior.Models))
+	for _, m := range prior.Models {
+		before[m.Model] = m
+	}
+	for _, m := range u.Models {
+		p := before[m.Model]
+		d.Models = append(d.Models, contracts.ModelUsage{
+			Model:               m.Model,
+			InputTokens:         max(m.InputTokens-p.InputTokens, 0),
+			OutputTokens:        max(m.OutputTokens-p.OutputTokens, 0),
+			CacheReadTokens:     max(m.CacheReadTokens-p.CacheReadTokens, 0),
+			CacheCreationTokens: max(m.CacheCreationTokens-p.CacheCreationTokens, 0),
+			CostUSDMicros:       max(m.CostUSDMicros-p.CostUSDMicros, 0),
+		})
+	}
+	return d
 }

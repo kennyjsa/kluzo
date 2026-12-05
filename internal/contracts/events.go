@@ -31,6 +31,7 @@ const (
 	EventEffectFailed    = "effect.failed"
 	EventEffectRetried   = "effect.retried"
 	EventBudgetAlert     = "budget.alert"
+	EventSessionStalled  = "session.stalled"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
 	EventPlanApproved    = "plan.approved"
@@ -78,6 +79,13 @@ type BudgetAlert struct {
 	Scope          string `json:"scope"`
 	SpentUSDMicros int64  `json:"spent_usd_micros"`
 	LimitUSDMicros int64  `json:"limit_usd_micros"`
+}
+
+// SessionStalled is the payload of session.stalled: the session got no event
+// from the harness for IdleMS; LastKind is the kind of the last one.
+type SessionStalled struct {
+	IdleMS   int64  `json:"idle_ms"`
+	LastKind string `json:"last_kind"`
 }
 
 // WorkspaceCreated is the payload of workspace.created: the facts the
@@ -233,6 +241,9 @@ type SessionStarted struct {
 	// Argv is the frozen command line of the harness (the system prompt as its
 	// hash), for the session manifest (docs/contracts/prompt.md).
 	Argv []string `json:"argv,omitempty"`
+	// BaseSHA is the commit the worktree of the session started from; the
+	// supervisor adds it.
+	BaseSHA string `json:"base_sha,omitempty"`
 	// HarnessSessionRef and Manifest are added by the supervisor, which knows
 	// the harness conversation and the prompt it sent.
 	HarnessSessionRef string          `json:"harness_session_ref,omitempty"`
@@ -256,6 +267,8 @@ type ToolResult struct {
 	Tool          string `json:"tool"`
 	OK            bool   `json:"ok"`
 	OutputSummary string `json:"output_summary"`
+	// DurationMS is the time between the tool_use line and the tool_result line.
+	DurationMS int64 `json:"duration_ms,omitempty"`
 }
 
 // FileEdited is the payload of file.edited.
@@ -274,9 +287,32 @@ type CommandRun struct {
 
 // Cost is the payload of cost.
 type Cost struct {
-	InputTokens   int64 `json:"input_tokens"`
-	OutputTokens  int64 `json:"output_tokens"`
-	CostUSDMicros int64 `json:"cost_usd_micros"`
+	InputTokens         int64 `json:"input_tokens"`
+	OutputTokens        int64 `json:"output_tokens"`
+	CacheReadTokens     int64 `json:"cache_read_tokens"`
+	CacheCreationTokens int64 `json:"cache_creation_tokens"`
+	Turns               int64 `json:"turns"`
+	CostUSDMicros       int64 `json:"cost_usd_micros"`
+	// Models is the usage per model (the main one and the subagents').
+	Models []ModelUsage `json:"models"`
+}
+
+// ModelUsage is what one model consumed in a session.
+type ModelUsage struct {
+	Model               string `json:"model"`
+	InputTokens         int64  `json:"input_tokens"`
+	OutputTokens        int64  `json:"output_tokens"`
+	CacheReadTokens     int64  `json:"cache_read_tokens"`
+	CacheCreationTokens int64  `json:"cache_creation_tokens"`
+	CostUSDMicros       int64  `json:"cost_usd_micros"`
+}
+
+// Tokens is the token count of a session in session.finished.
+type Tokens struct {
+	Input         int64 `json:"input"`
+	Output        int64 `json:"output"`
+	CacheRead     int64 `json:"cache_read"`
+	CacheCreation int64 `json:"cache_creation"`
 }
 
 // SessionFinished is the payload of session.finished.
@@ -284,6 +320,8 @@ type SessionFinished struct {
 	State         string `json:"state"`
 	DurationMS    int64  `json:"duration_ms"`
 	CostUSDMicros int64  `json:"cost_usd_micros"`
+	Tokens        Tokens `json:"tokens"`
+	Turns         int64  `json:"turns"`
 	Cause         string `json:"cause,omitempty"`
 	// Result is the result the session delivered and Kluzo accepted
 	// (results.md), when it finished.

@@ -93,7 +93,7 @@ security:
   allow_host_credentials: false   # true só com isolamento próprio (ADR 0020)
 
 budgets:                       # padrão; papéis e milestones podem sobrescrever
-  node: { attempts: 3, minutes: 60, usd: 6 }
+  node: { attempts: 3, minutes: 60, usd: 6, idle_minutes: 10 }   # idle_minutes: sessão sem evento do harness por esse tempo grava session.stalled e notifica, sem cancelar (padrão 10; 0 desliga)
   milestone: { usd: 60, alert_at: 1.1 }   # alerta uma vez quando o custo passa de usd × alert_at; não pausa
 
 worktree:                      # preparo de cada worktree, executado pelo Kluzo antes da sessão
@@ -154,7 +154,7 @@ skills: [testing-conventions]
 references: [{ path: "docs/development.md", note: "Definition of Done" }]   # somadas às gerais, depois delas
 mcp: [kluzo_context, kluzo_changes, kluzo_code_map, kluzo_code_find, kluzo_code_refs, kluzo_decision, kluzo_ask, kluzo_propose_node, kluzo_result]
 output: node-result
-budget: { minutes: 45, usd: 4 }
+budget: { minutes: 45, usd: 4, idle_minutes: 20 }   # idle_minutes opcional: sobrescreve budgets.node.idle_minutes neste papel
 max_turns: 80
 fallback:
   - { model: opus }

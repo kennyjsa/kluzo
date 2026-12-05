@@ -20,6 +20,17 @@ type Manifest struct {
 	ProjectRules   map[string]*string  `json:"project_rules"`
 	Skills         map[string]string   `json:"skills"`
 	Limits         config.PromptLimits `json:"limits"`
+	Sizes          SegmentSizes        `json:"sizes"`
+	References     int                 `json:"references"`
+}
+
+// SegmentSizes are the sizes in bytes of the segments sent; the rules segment
+// is 0 when the project has none.
+type SegmentSizes struct {
+	Protocol int `json:"protocol"`
+	Role     int `json:"role"`
+	Rules    int `json:"rules"`
+	Task     int `json:"task"`
 }
 
 // SegmentHashes are the sha256 of the three segments.
@@ -68,7 +79,9 @@ func (p Prompt) Manifest(rt Runtime) Manifest {
 		Harness: rt.Harness, HarnessVersion: rt.HarnessVersion, Model: rt.Model,
 		Segments:     SegmentHashes{Protocol: hash(p.Protocol), Role: hash(p.Role), Rules: hash(p.Rules), Task: hash(p.Task)},
 		ProjectRules: p.files.rules, Skills: p.files.skills,
-		Limits: p.limits,
+		Limits:     p.limits,
+		Sizes:      SegmentSizes{Protocol: len(p.Protocol), Role: len(p.Role), Rules: len(p.Rules), Task: len(p.Task)},
+		References: p.references,
 	}
 }
 

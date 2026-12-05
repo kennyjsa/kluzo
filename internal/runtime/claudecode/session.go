@@ -74,7 +74,7 @@ func (rt *Runtime) launch(ctx context.Context, spec ports.SessionSpec, ref strin
 	s := &session{
 		ref: ref, spec: spec, proc: proc, grace: rt.cfg.KillGrace, now: rt.cfg.Clock.Now, started: rt.cfg.Clock.Now(),
 		cleanup: cleanup, log: logf, rd: rd, stdinOpen: true,
-		t:      newTracker(spec, rt.Name(), ts.expectedInit(), freeze(args, spec.System, true), rd.String),
+		t:      newTracker(spec, rt.Name(), ts.expectedInit(), freeze(args, spec.System, true), rd.String, rt.cfg.Clock.Now),
 		events: make(chan ports.Event, eventBuffer), done: make(chan struct{}),
 	}
 	go s.pump()
@@ -132,6 +132,8 @@ func (s *session) pump() {
 	res := classify(o)
 	fin := contracts.SessionFinished{
 		State: res.State, Cause: string(res.Cause), DurationMS: s.now().Sub(s.started).Milliseconds(), CostUSDMicros: res.CostUSD,
+		Tokens: contracts.Tokens{Input: res.Session.InputTokens, Output: res.Session.OutputTokens, CacheRead: res.Session.CacheReadTokens, CacheCreation: res.Session.CacheCreationTokens},
+		Turns:  res.Session.Turns,
 	}
 	if res.State == ports.StateFinished {
 		fin.Result = res.Raw

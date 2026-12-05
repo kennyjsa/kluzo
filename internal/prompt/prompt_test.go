@@ -633,3 +633,26 @@ func TestReferencesAreListedWithoutTheirContent(t *testing.T) {
 		t.Errorf("task = %s", p.Task)
 	}
 }
+
+func TestManifestSizes(t *testing.T) {
+	task := baseTask("implement")
+	in := input(t, "implementer", task)
+	in.Task.Focus.References = []config.Reference{{Path: "docs/a.md", Note: "a"}, {Path: "docs/b.md"}}
+	full, err := Build(in, fixedNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := full.Manifest(Runtime{})
+	want := SegmentSizes{Protocol: len(full.Protocol), Role: len(full.Role), Rules: len(full.Rules), Task: len(full.Task)}
+	if m.Sizes != want || m.Sizes.Protocol == 0 || m.Sizes.Task == 0 || m.References != 2 {
+		t.Errorf("sizes = %+v, references = %d", m.Sizes, m.References)
+	}
+	in.Task.Reduced = true
+	red, err := Build(in, fixedNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := red.Manifest(Runtime{}); m.Sizes.Task != len(red.Task) || m.Sizes.Task >= want.Task || m.References != 0 {
+		t.Errorf("reduced: sizes = %+v, references = %d", m.Sizes, m.References)
+	}
+}

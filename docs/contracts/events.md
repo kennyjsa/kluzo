@@ -56,21 +56,22 @@ Cada adaptador de runtime traduz o stream do seu harness para estes eventos. A w
 
 | `kind` | Payload | Origem no Claude Code (`stream-json`) |
 |---|---|---|
-| `session.started` | `{role, harness, model, attempt, round, harness_version, permission_mode, argv, harness_session_ref, manifest}` (`argv`: linha de comando congelada, com o system prompt como hash; `harness_session_ref` e `manifest` ([prompt.md](prompt.md#manifesto-da-sessão)) são acrescentados pelo supervisor, que conhece a conversa do harness e o prompt enviado) | mensagem `system` de init |
+| `session.started` | `{role, harness, model, attempt, round, harness_version, permission_mode, argv, base_sha, harness_session_ref, manifest}` (`argv`: linha de comando congelada, com o system prompt como hash; `base_sha`, `harness_session_ref` e `manifest` ([prompt.md](prompt.md#manifesto-da-sessão)) são acrescentados pelo supervisor, que conhece a conversa do harness, o prompt enviado e o commit de onde a worktree da sessão partiu) | mensagem `system` de init |
 | `session.message` | `{role: assistant\|user, text}` | mensagens de texto |
 | `tool.call` | `{tool, input_summary}` | `tool_use` |
-| `tool.result` | `{tool, ok, output_summary}` | `tool_result` |
+| `tool.result` | `{tool, ok, output_summary, duration_ms?}` (`duration_ms`: do `tool_use` ao `tool_result`, medido pelo relógio injetado do adaptador) | `tool_result` |
 | `file.edited` | `{path, added, removed}` | `tool_use` de edição |
-| `command.run` | `{command, exit_code?, duration_ms?}` | `tool_use` de shell |
+| `command.run` | `{command, exit_code?, duration_ms?}` (emitido quando o `tool_result` chega, logo antes do `tool.result`; `duration_ms` como em `tool.result`; `exit_code` só quando o resultado do harness o informa ("Exit code N"), senão o campo fica ausente) | `tool_use` de shell e o `tool_result` dele |
 | `subagent.started` / `subagent.finished` | `{model, task_summary}` | chamadas de subagent |
 | `advisor.consulted` | `{model, advice_summary}` | chamada do advisor |
 | `mcp.call` | `{tool, ok}` | chamadas `kluzo_*` |
 | `guard.denied` | `{tool, rule, reason, input_summary}` | hook `PreToolUse` do Kluzo que negou a chamada (ADR 0024); `rule` é `git_write`, `hosting_cli`, `protected_path`, `secret_path` ou `outside_worktree` |
-| `cost` | `{input_tokens, output_tokens, cost_usd_micros}` | totais de uso da sessão: `modelUsage` do `result` menos o acumulado das sessões anteriores da mesma conversa, que o harness soma entre retomadas |
-| `session.finished` | `{state, duration_ms, cost_usd_micros, cause?, result?}` (`result`: o resultado aceito pelo `kluzo_result` (schema e cobertura), quando a sessão terminou com um; a conferência pós-sessão ainda pode recusar a sessão; o custo vai para a sessão, o nó e o workspace na projeção deste evento, antes da decisão sobre a sessão) | mensagem `result` |
+| `cost` | `{input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, turns, cost_usd_micros, models: [{model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd_micros}]}` (`turns`: `num_turns`; a subtração do acumulado vale para todos os campos, por modelo também; evento antigo sem os campos novos é lido com zero) | totais de uso da sessão: `modelUsage` do `result` menos o acumulado das sessões anteriores da mesma conversa, que o harness soma entre retomadas |
+| `session.stalled` | `{idle_ms, last_kind}` (gravado pelo supervisor, não pelo harness: a sessão ficou `budgets.node.idle_minutes` sem nenhum evento do harness, `last_kind` é o `kind` do último, vazio se não houve nenhum; uma vez por período de silêncio, o próximo evento do harness abre outro; notifica; a sessão **não** é cancelada, o teto `budget.minutes` segue valendo) | — |
+| `session.finished` | `{state, duration_ms, cost_usd_micros, tokens: {input, output, cache_read, cache_creation}, turns, cause?, result?}` (`result`: o resultado aceito pelo `kluzo_result` (schema e cobertura), quando a sessão terminou com um; a conferência pós-sessão ainda pode recusar a sessão; o custo vai para a sessão, o nó e o workspace na projeção deste evento, antes da decisão sobre a sessão) | mensagem `result` |
 
 Regras:
-- `session.started` e `session.finished` alimentam a tabela `sessions` ([data-model.md](data-model.md)). Uma sessão do Kluzo (`ss_<ulid>`, uma por efeito `session.start`) pode rodar mais de uma sessão do harness (as repetições do outbox): cada `session.started` assume a linha, e cada `session.finished` soma o seu custo.
+- `session.started` e `session.finished` alimentam a tabela `sessions` ([data-model.md](data-model.md)). Uma sessão do Kluzo (`ss_<ulid>`, uma por efeito `session.start`) pode rodar mais de uma sessão do harness (as repetições do outbox): cada `session.started` assume a linha, e cada `session.finished` soma o seu custo, os tokens e os turnos.
 - Tipos de evento do harness que o adaptador não conhece ficam só no log bruto e são contados no manifesto; não viram evento no journal.
 - Os campos `*_summary` têm no máximo 300 caracteres. O conteúdo completo fica só no log bruto.
 - Antes de gravar, o adaptador remove segredos (valores das variáveis de ambiente marcadas como secretas e padrões de token).
