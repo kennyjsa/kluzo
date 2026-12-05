@@ -10,7 +10,6 @@ import (
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
-	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
@@ -62,18 +61,17 @@ func (s *Supervisor) stall(ctx context.Context, n store.NodeRow, session string,
 	if err != nil {
 		return err
 	}
-	id, err := s.d.IDs.New(ids.Effect, h.TS)
-	if err != nil {
-		return err
-	}
 	payload, _ := json.Marshal(contracts.SessionStalled{IdleMS: idle.Milliseconds(), LastKind: kind}) // plain data
-	notify, _ := json.Marshal(effectPayload{Node: n.ID, Issue: n.IssueRef, Do: core.Effect{           // plain data
+	notify, err := s.effectSpecs(h, n.ID, n.IssueRef, []core.Effect{{
 		Kind: core.EffectNotify, Key: "notify", Title: "Session stalled", Priority: ports.PriorityHigh,
 		Body: fmt.Sprintf("node #%s: no event from the harness for %d min", n.IssueRef, int(idle.Minutes())),
 	}})
+	if err != nil {
+		return err
+	}
 	return s.d.DB.Tx(ctx, func(t *store.Tx) error {
 		_, err := t.Append(store.Event{Header: h, Kind: contracts.EventSessionStalled, NodeID: n.ID, SessionID: session, Payload: payload},
-			store.EffectSpec{ID: id, Kind: string(core.EffectNotify), Key: "notify", Payload: notify})
+			notify...)
 		return err
 	})
 }
