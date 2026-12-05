@@ -63,6 +63,8 @@ type SessionRow struct {
 	State                                        string
 	Result                                       json.RawMessage // nil until a result was accepted
 	CostUSDMicros                                int64
+	Tokens                                       contracts.Tokens
+	Turns                                        int64
 	StartedAt, FinishedAt                        string
 }
 
@@ -202,13 +204,13 @@ func (d *DB) sessionRows(ctx context.Context) ([]SessionRow, error) {
 	var out []SessionRow
 	err := each(ctx, d.sql,
 		`SELECT id, COALESCE(node_id, ''), role, harness, model, COALESCE(harness_session_ref, ''), COALESCE(attempt, 0), COALESCE(round, 0),
-		        state, COALESCE(result, ''), cost_usd_micros, started_at, COALESCE(finished_at, '')
+		        state, COALESCE(result, ''), cost_usd_micros, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, turns, started_at, COALESCE(finished_at, '')
 		   FROM sessions ORDER BY id`, nil,
 		func(rows *sql.Rows) error {
 			var r SessionRow
 			var result string
 			if err := rows.Scan(&r.ID, &r.NodeID, &r.Role, &r.Harness, &r.Model, &r.HarnessRef, &r.Attempt, &r.Round,
-				&r.State, &result, &r.CostUSDMicros, &r.StartedAt, &r.FinishedAt); err != nil {
+				&r.State, &result, &r.CostUSDMicros, &r.Tokens.Input, &r.Tokens.Output, &r.Tokens.CacheRead, &r.Tokens.CacheCreation, &r.Turns, &r.StartedAt, &r.FinishedAt); err != nil {
 				return err
 			}
 			if result != "" {
