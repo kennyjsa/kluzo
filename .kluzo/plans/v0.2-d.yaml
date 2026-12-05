@@ -3,9 +3,9 @@ plan_version: 1
 milestone: v0.2-d
 
 # v0.2-c: US$ 3,40 em 6 nós (US$ 0,38 a 0,80 por nó). A guarda (d1–d3) é o bloco mais delicado.
-# 7 nós a US$ 3 = US$ 21.
+# 8 nós a US$ 3 = US$ 24.
 budget:
-  usd: 21
+  usd: 24
 
 nodes:
   - issue: 31
@@ -69,3 +69,12 @@ nodes:
       - '`retention.logs` vazio usa o padrão de 90 dias; `0d` desliga a limpeza.'
       - 'teste com relógio falso e arquivos com datas de modificação ajustadas (`os.Chtimes`), cobrindo: recente intacto, compactado, removido, compactado antigo removido, e `0d`. Sem relógio real nem `time.Sleep`.'
       - '`config.md` e a linha "Retenção" do ADR 0025 continuam corretos; `config.md` descreve a compactação na metade do prazo e o `0d`.'
+  - issue: 39
+    title: Let kluzo report read a journal from an older schema through a migrated copy
+    areas: [app, store]
+    acceptance:
+      - 'quando `OpenReadOnly` devolve `ErrSchema` de um banco **mais antigo** que o binário, `kluzo report` copia o `state.db` (com o `-wal`, se houver, por backup do SQLite ou cópia consistente) para um diretório temporário, migra a cópia com `store.Open` e gera o relatório a partir dela. O banco original não é alterado (teste confere o hash e a versão do schema do original depois do report).'
+      - 'banco **mais novo** que o binário (`ErrFutureSchema`) continua recusado, com a mensagem atual.'
+      - 'a saída avisa, numa linha, que o journal foi lido de uma cópia migrada da versão N para M; no `--json`, um campo `migrated_from` com a versão de origem (ausente quando não houve cópia).'
+      - 'a cópia temporária é apagada ao fim, também em erro.'
+      - 'teste com uma fixture de banco no schema 7 (criada no teste aplicando só as migrações até a 7), sem relógio real; F29 documenta o comportamento.'
