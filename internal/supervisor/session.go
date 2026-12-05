@@ -336,8 +336,9 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 	if err := s.writePrompt(sessionID, runNo, sent); err != nil {
 		s.d.Log.Warn("prompt log failed", "session", sessionID, "err", err)
 	}
-	stop := s.watchStop(ctx, sess)
-	if err := s.journal(ctx, n, sessionID, started{ref: sess.HarnessRef(), prompt: sent, base: cmp.Or(done.Base, r.Base)}, sess.Events()); err != nil {
+	idle := newIdleWatch(s.d.Clock, s.cfg.Project.Config.IdleLimit(role))
+	stop := s.watchStop(ctx, sess, n, sessionID, idle)
+	if err := s.journal(ctx, n, sessionID, started{ref: sess.HarnessRef(), prompt: sent, base: cmp.Or(done.Base, r.Base)}, sess.Events(), idle); err != nil {
 		s.d.Log.Warn("journal of session events failed", "session", sessionID, "err", err)
 	}
 	res, err := sess.Wait()
@@ -365,8 +366,10 @@ func (e *stopped) Error() string {
 // cancelled, by this process or another one (kluzo pause, the web). While the
 // loop waits for the session, the state is read again every Idle
 // (state-machine.md). The returned function ends the watch and returns the
-// state that stopped the session ("" when none did).
-func (s *Supervisor) watchStop(ctx context.Context, sess ports.Session) func() core.WorkspaceState {
+// state that stopped the session ("" when none did). On the same tick it
+// journals a session that stays silent for the idle limit; that does not
+// cancel it.
+func (s *Supervisor) watchStop(ctx context.Context, sess ports.Session, n store.NodeRow, session string, idle *idleWatch) func() core.WorkspaceState {
 	stop, over := make(chan struct{}), make(chan struct{})
 	var by core.WorkspaceState
 	go func() {
@@ -380,6 +383,11 @@ func (s *Supervisor) watchStop(ctx context.Context, sess ports.Session) func() c
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+			}
+			if silent, kind, stalled := idle.check(); stalled {
+				if err := s.stall(ctx, n, session, silent, kind); err != nil {
+					s.d.Log.Warn("journal of a stalled session failed", "session", session, "err", err)
+				}
 			}
 			snap, err := s.d.DB.Snapshot(ctx)
 			if err != nil || snap.Workspace == nil || snap.Workspace.State == core.WorkspaceRunning {
@@ -488,9 +496,10 @@ type started struct {
 // on its own: a failure loses that entry only, never the session.finished
 // that follows. It reads to the end: the session must not block on its
 // channel.
-func (s *Supervisor) journal(ctx context.Context, n store.NodeRow, session string, st started, events <-chan ports.Event) error {
+func (s *Supervisor) journal(ctx context.Context, n store.NodeRow, session string, st started, events <-chan ports.Event, idle *idleWatch) error {
 	var errs []error
 	for ev := range events {
+		idle.seen(ev.Kind)
 		e := store.Event{Kind: ev.Kind, NodeID: n.ID, SessionID: session, Payload: ev.Payload}
 		var err error
 		switch ev.Kind {
