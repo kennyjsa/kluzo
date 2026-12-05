@@ -132,6 +132,8 @@ func (s *session) pump() {
 	res := classify(o)
 	fin := contracts.SessionFinished{
 		State: res.State, Cause: string(res.Cause), DurationMS: s.now().Sub(s.started).Milliseconds(), CostUSDMicros: res.CostUSD,
+		Tokens: contracts.Tokens{Input: res.Session.InputTokens, Output: res.Session.OutputTokens, CacheRead: res.Session.CacheReadTokens, CacheCreation: res.Session.CacheCreationTokens},
+		Turns:  res.Session.Turns,
 	}
 	if res.State == ports.StateFinished {
 		fin.Result = res.Raw

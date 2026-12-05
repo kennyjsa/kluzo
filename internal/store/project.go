@@ -176,8 +176,10 @@ func (t *Tx) projectSessionFinished(e Event) error {
 	// A harness that died before its init has no session.started: its row is
 	// missing, but its cost still counts.
 	if _, err := t.tx.ExecContext(t.ctx,
-		`UPDATE sessions SET state = ?, result = ?, cost_usd_micros = cost_usd_micros + ?, finished_at = ? WHERE id = ?`,
-		p.State, nullJSON(p.Result), p.CostUSDMicros, ts, e.SessionID); err != nil {
+		`UPDATE sessions SET state = ?, result = ?, cost_usd_micros = cost_usd_micros + ?,
+		 input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cache_read_tokens = cache_read_tokens + ?,
+		 cache_creation_tokens = cache_creation_tokens + ?, turns = turns + ?, finished_at = ? WHERE id = ?`,
+		p.State, nullJSON(p.Result), p.CostUSDMicros, p.Tokens.Input, p.Tokens.Output, p.Tokens.CacheRead, p.Tokens.CacheCreation, p.Turns, ts, e.SessionID); err != nil {
 		return err
 	}
 	if e.NodeID != "" {

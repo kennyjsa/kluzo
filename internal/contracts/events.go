@@ -274,9 +274,32 @@ type CommandRun struct {
 
 // Cost is the payload of cost.
 type Cost struct {
-	InputTokens   int64 `json:"input_tokens"`
-	OutputTokens  int64 `json:"output_tokens"`
-	CostUSDMicros int64 `json:"cost_usd_micros"`
+	InputTokens         int64 `json:"input_tokens"`
+	OutputTokens        int64 `json:"output_tokens"`
+	CacheReadTokens     int64 `json:"cache_read_tokens"`
+	CacheCreationTokens int64 `json:"cache_creation_tokens"`
+	Turns               int64 `json:"turns"`
+	CostUSDMicros       int64 `json:"cost_usd_micros"`
+	// Models is the usage per model (the main one and the subagents').
+	Models []ModelUsage `json:"models"`
+}
+
+// ModelUsage is what one model consumed in a session.
+type ModelUsage struct {
+	Model               string `json:"model"`
+	InputTokens         int64  `json:"input_tokens"`
+	OutputTokens        int64  `json:"output_tokens"`
+	CacheReadTokens     int64  `json:"cache_read_tokens"`
+	CacheCreationTokens int64  `json:"cache_creation_tokens"`
+	CostUSDMicros       int64  `json:"cost_usd_micros"`
+}
+
+// Tokens is the token count of a session in session.finished.
+type Tokens struct {
+	Input         int64 `json:"input"`
+	Output        int64 `json:"output"`
+	CacheRead     int64 `json:"cache_read"`
+	CacheCreation int64 `json:"cache_creation"`
 }
 
 // SessionFinished is the payload of session.finished.
@@ -284,6 +307,8 @@ type SessionFinished struct {
 	State         string `json:"state"`
 	DurationMS    int64  `json:"duration_ms"`
 	CostUSDMicros int64  `json:"cost_usd_micros"`
+	Tokens        Tokens `json:"tokens"`
+	Turns         int64  `json:"turns"`
 	Cause         string `json:"cause,omitempty"`
 	// Result is the result the session delivered and Kluzo accepted
 	// (results.md), when it finished.

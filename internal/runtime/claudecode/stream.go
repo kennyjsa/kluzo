@@ -53,9 +53,11 @@ type line struct {
 	NumTurns       int     `json:"num_turns"`
 	TotalCostUSD   float64 `json:"total_cost_usd"`
 	ModelUsage     map[string]struct {
-		InputTokens  int64   `json:"inputTokens"`
-		OutputTokens int64   `json:"outputTokens"`
-		CostUSD      float64 `json:"costUSD"`
+		InputTokens         int64   `json:"inputTokens"`
+		OutputTokens        int64   `json:"outputTokens"`
+		CacheReadTokens     int64   `json:"cacheReadInputTokens"`
+		CacheCreationTokens int64   `json:"cacheCreationInputTokens"`
+		CostUSD             float64 `json:"costUSD"`
 	} `json:"modelUsage"`
 	Result string   `json:"result"`
 	Errors []string `json:"errors"`
@@ -309,13 +311,20 @@ func (t *tracker) user(l line) ([]ports.Event, *abort) {
 // over every resume of the harness conversation (subagents included), so what
 // this session used is the difference to the prior usage of the spec.
 func (t *tracker) result(l line) []ports.Event {
-	var total ports.Usage
+	total := ports.Usage{Turns: int64(l.NumTurns)}
 	var cost float64
-	for _, u := range l.ModelUsage {
+	for model, u := range l.ModelUsage {
 		total.InputTokens += u.InputTokens
 		total.OutputTokens += u.OutputTokens
+		total.CacheReadTokens += u.CacheReadTokens
+		total.CacheCreationTokens += u.CacheCreationTokens
 		cost += u.CostUSD
+		total.Models = append(total.Models, contracts.ModelUsage{
+			Model: model, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CacheReadTokens: u.CacheReadTokens,
+			CacheCreationTokens: u.CacheCreationTokens, CostUSDMicros: config.USDMicros(u.CostUSD),
+		})
 	}
+	slices.SortFunc(total.Models, func(a, b contracts.ModelUsage) int { return strings.Compare(a.Model, b.Model) })
 	if len(l.ModelUsage) == 0 {
 		cost = l.TotalCostUSD
 	}
@@ -323,11 +332,7 @@ func (t *tracker) result(l line) []ports.Event {
 	if total.CostUSD < t.prior.CostUSD || total.InputTokens < t.prior.InputTokens || total.OutputTokens < t.prior.OutputTokens {
 		t.unknown["usage/prior-exceeds-total"]++ // a wrong prior: the session counts zero, and the log says why
 	}
-	session := ports.Usage{
-		InputTokens:  max(total.InputTokens-t.prior.InputTokens, 0),
-		OutputTokens: max(total.OutputTokens-t.prior.OutputTokens, 0),
-		CostUSD:      max(total.CostUSD-t.prior.CostUSD, 0),
-	}
+	session := total.Minus(t.prior)
 	e := &ended{
 		Subtype: l.Subtype, IsError: l.IsError, TerminalReason: l.TerminalReason, StopReason: l.StopReason,
 		Turns: l.NumTurns, Cumulative: total, Session: session, Text: l.Result,
@@ -344,7 +349,10 @@ func (t *tracker) result(l line) []ports.Event {
 			t.unknown["system/hook_started-unmatched"] += n // hook events no tool_result took (diagnosis only)
 		}
 	}
-	return []ports.Event{event(contracts.EventCost, contracts.Cost{InputTokens: session.InputTokens, OutputTokens: session.OutputTokens, CostUSDMicros: session.CostUSD})}
+	return []ports.Event{event(contracts.EventCost, contracts.Cost{
+		InputTokens: session.InputTokens, OutputTokens: session.OutputTokens, CacheReadTokens: session.CacheReadTokens,
+		CacheCreationTokens: session.CacheCreationTokens, Turns: session.Turns, CostUSDMicros: session.CostUSD, Models: session.Models,
+	})}
 }
 
 // summary redacts and cuts a text to the size of a *_summary field.

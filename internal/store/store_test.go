@@ -40,8 +40,8 @@ func TestMigrations(t *testing.T) {
 	}
 	var n int
 	must(t, d.sql.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n))
-	if n != 7 {
-		t.Errorf("migrations applied = %d, want 7", n)
+	if n != 8 {
+		t.Errorf("migrations applied = %d, want 8", n)
 	}
 
 	// A database from a newer binary is refused rather than misread.
@@ -476,7 +476,7 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 	must(t, ro.Close())
 	d = openAt(t, path)
-	_, err = d.sql.Exec(`DELETE FROM schema_migrations WHERE version = 7`)
+	_, err = d.sql.Exec(`DELETE FROM schema_migrations WHERE version = 8`)
 	must(t, err)
 	must(t, d.Close())
 	if _, err := OpenReadOnly(ctx, path); !errors.Is(err, ErrSchema) {
@@ -484,5 +484,41 @@ func TestOpenReadOnly(t *testing.T) {
 	}
 	if _, err := OpenReadOnly(ctx, filepath.Join(t.TempDir(), "none.db")); err == nil {
 		t.Error("a missing journal was opened")
+	}
+}
+
+// A session.finished written before the usage fields (v0.2-b) reads with zero
+// tokens and turns, and still adds its cost.
+func TestSessionFinishedWithoutUsageFields(t *testing.T) {
+	old := []byte(`{"state":"finished","duration_ms":10,"cost_usd_micros":9}`)
+	var p contracts.SessionFinished
+	must(t, json.Unmarshal(old, &p))
+	if p.Tokens != (contracts.Tokens{}) || p.Turns != 0 || p.CostUSDMicros != 9 {
+		t.Fatalf("old payload = %+v", p)
+	}
+	var c contracts.Cost
+	must(t, json.Unmarshal([]byte(`{"input_tokens":1,"output_tokens":2,"cost_usd_micros":3}`), &c))
+	if c.CacheReadTokens != 0 || c.CacheCreationTokens != 0 || c.Turns != 0 || len(c.Models) != 0 {
+		t.Fatalf("old cost = %+v", c)
+	}
+
+	d := openAt(t, filepath.Join(t.TempDir(), "state.db"))
+	createWorkspace(t, d, 1)
+	addNode(t, d, 3, "nd_1", "1")
+	tx(t, d, func(x *Tx) error {
+		for i, e := range []Event{
+			{Kind: contracts.EventSessionStarted, Payload: payload(contracts.SessionStarted{Role: "implementer", Harness: "h", Model: "m"})},
+			{Kind: contracts.EventSessionFinished, Payload: old},
+		} {
+			e.Header, e.NodeID, e.SessionID = hdr(10+i), "nd_1", "ss_1"
+			if _, err := x.Append(e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s := snapshot(t, d)
+	if len(s.Sessions) != 1 || s.Sessions[0].CostUSDMicros != 9 || s.Sessions[0].Tokens != (contracts.Tokens{}) || s.Sessions[0].Turns != 0 {
+		t.Errorf("sessions = %+v", s.Sessions)
 	}
 }

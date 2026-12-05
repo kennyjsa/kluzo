@@ -132,7 +132,7 @@ func TestNodeCommandOnAnOlderJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`DROP TABLE proposals`, `ALTER TABLE nodes DROP COLUMN blocked_detail`, `ALTER TABLE workspace DROP COLUMN milestone_ref`, `DELETE FROM schema_migrations WHERE version >= 5`} {
+	for _, q := range []string{`DROP TABLE proposals`, `ALTER TABLE nodes DROP COLUMN blocked_detail`, `ALTER TABLE workspace DROP COLUMN milestone_ref`, `ALTER TABLE sessions DROP COLUMN input_tokens`, `ALTER TABLE sessions DROP COLUMN output_tokens`, `ALTER TABLE sessions DROP COLUMN cache_read_tokens`, `ALTER TABLE sessions DROP COLUMN cache_creation_tokens`, `ALTER TABLE sessions DROP COLUMN turns`, `DELETE FROM schema_migrations WHERE version >= 5`} {
 		if _, err := raw.Exec(q); err != nil {
 			t.Fatal(err)
 		}

@@ -291,9 +291,9 @@ func TestRebuildEqualsIncremental(t *testing.T) {
 	tx(t, d, func(x *Tx) error {
 		for i, e := range []Event{
 			{Kind: contracts.EventSessionStarted, NodeID: "nd_1", SessionID: "ss_1", Payload: payload(contracts.SessionStarted{Role: "implementer", Harness: "claude-code", Model: "m1", Attempt: 1, HarnessSessionRef: "h1"})},
-			{Kind: contracts.EventSessionFinished, NodeID: "nd_1", SessionID: "ss_1", Payload: payload(contracts.SessionFinished{State: "failed", CostUSDMicros: 100})},
+			{Kind: contracts.EventSessionFinished, NodeID: "nd_1", SessionID: "ss_1", Payload: payload(contracts.SessionFinished{State: "failed", CostUSDMicros: 100, Tokens: contracts.Tokens{Input: 1, Output: 2, CacheRead: 3, CacheCreation: 4}, Turns: 5})},
 			{Kind: contracts.EventSessionStarted, NodeID: "nd_1", SessionID: "ss_1", Payload: payload(contracts.SessionStarted{Role: "implementer", Harness: "claude-code", Model: "m1", Attempt: 1, HarnessSessionRef: "h2"})},
-			{Kind: contracts.EventSessionFinished, NodeID: "nd_1", SessionID: "ss_1", Payload: payload(contracts.SessionFinished{State: "finished", CostUSDMicros: 50, Result: json.RawMessage(`{"status":"done"}`)})},
+			{Kind: contracts.EventSessionFinished, NodeID: "nd_1", SessionID: "ss_1", Payload: payload(contracts.SessionFinished{State: "finished", CostUSDMicros: 50, Tokens: contracts.Tokens{Input: 10, Output: 20, CacheRead: 30, CacheCreation: 40}, Turns: 6, Result: json.RawMessage(`{"status":"done"}`)})},
 			{Kind: contracts.EventSessionFinished, NodeID: "nd_2", SessionID: "ss_2", Payload: payload(contracts.SessionFinished{State: "failed", CostUSDMicros: 7})},
 		} {
 			e.Header = hdr(500 + i)
@@ -315,7 +315,7 @@ func TestRebuildEqualsIncremental(t *testing.T) {
 	}
 	if s := incremental.Sessions; len(s) != 1 || s[0].State != "finished" || s[0].HarnessRef != "h2" || s[0].CostUSDMicros != 150 ||
 		string(s[0].Result) != `{"status":"done"}` || incremental.Nodes[0].CostUSDMicros != 150 || incremental.Nodes[1].CostUSDMicros != 7 ||
-		incremental.Workspace.CostUSDMicros != 157 {
+		incremental.Workspace.CostUSDMicros != 157 || s[0].Tokens != (contracts.Tokens{Input: 11, Output: 22, CacheRead: 33, CacheCreation: 44}) || s[0].Turns != 11 {
 		t.Fatalf("sessions and costs: %+v, nodes %+v, workspace %+v", s, incremental.Nodes, incremental.Workspace)
 	}
 

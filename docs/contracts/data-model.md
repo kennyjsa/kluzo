@@ -170,6 +170,11 @@ CREATE TABLE sessions (
   state         TEXT NOT NULL,             -- 'running' | 'finished' | 'failed' | 'cancelled'
   result        TEXT,                      -- JSON validado (results.md)
   cost_usd_micros INTEGER NOT NULL DEFAULT 0,
+  input_tokens  INTEGER NOT NULL DEFAULT 0, -- tokens e turnos somados a cada session.finished, como o custo
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
+  cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+  turns         INTEGER NOT NULL DEFAULT 0,
   started_at    TEXT NOT NULL,
   finished_at   TEXT
 );
