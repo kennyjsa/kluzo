@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/exec"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
@@ -47,7 +49,7 @@ func TestRecordedStreams(t *testing.T) {
 				t.Fatal(err)
 			}
 			hooked := func(id string) bool { return id != tt.unhooked }
-			tr := newTracker(ports.SessionSpec{Role: ports.RoleConfig{Name: "reporter"}, Hooked: hooked}, Name, tt.expected, nil, func(s string) string { return s })
+			tr := newTracker(ports.SessionSpec{Role: ports.RoleConfig{Name: "reporter"}, Hooked: hooked}, Name, tt.expected, nil, func(s string) string { return s }, clock.NewManual(time.Time{}).Now)
 			var evs []ports.Event
 			var ab *abort
 			if tt.rename != "" {

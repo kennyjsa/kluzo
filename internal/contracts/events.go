@@ -233,6 +233,9 @@ type SessionStarted struct {
 	// Argv is the frozen command line of the harness (the system prompt as its
 	// hash), for the session manifest (docs/contracts/prompt.md).
 	Argv []string `json:"argv,omitempty"`
+	// BaseSHA is the commit the worktree of the session started from; the
+	// supervisor adds it.
+	BaseSHA string `json:"base_sha,omitempty"`
 	// HarnessSessionRef and Manifest are added by the supervisor, which knows
 	// the harness conversation and the prompt it sent.
 	HarnessSessionRef string          `json:"harness_session_ref,omitempty"`
@@ -256,6 +259,8 @@ type ToolResult struct {
 	Tool          string `json:"tool"`
 	OK            bool   `json:"ok"`
 	OutputSummary string `json:"output_summary"`
+	// DurationMS is the time between the tool_use line and the tool_result line.
+	DurationMS int64 `json:"duration_ms,omitempty"`
 }
 
 // FileEdited is the payload of file.edited.

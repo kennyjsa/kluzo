@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kennyjsa/kluzo/internal/guard"
+	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -161,7 +163,7 @@ func TestCanarySkipsCallsTheHarnessRefused(t *testing.T) {
 		"a success without the hook": {result(false, "<tool_use_error>forged</tool_use_error>"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tr := newTracker(ports.SessionSpec{Hooked: func(string) bool { return false }}, Name, nil, nil, func(s string) string { return s })
+			tr := newTracker(ports.SessionSpec{Hooked: func(string) bool { return false }}, Name, nil, nil, func(s string) string { return s }, clock.NewManual(time.Time{}).Now)
 			tr.handle([]byte(use))
 			_, ab := tr.handle(tt.line)
 			if (ab != nil) != tt.abort || (!tt.abort && tr.unknown["system/hook-skipped-invalid"] != 1) {
