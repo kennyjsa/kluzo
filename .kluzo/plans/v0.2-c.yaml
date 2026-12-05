@@ -1,6 +1,8 @@
 version: 1
 plan_version: 1
 milestone: v0.2-c
+approved_by: "kennyjsa"
+approved_at: 2026-12-05T10:27:42.761Z
 
 # v0.2-a: US$ 3,03 em 4 nós; v0.2-b: US$ 2,99 em 6 nós (US$ 0,50 a 0,76 por nó).
 # 6 nós a US$ 3 = US$ 18, com folga para o report (o4, o5), que é o maior.
