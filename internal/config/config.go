@@ -142,6 +142,26 @@ type NodeBudget struct {
 	Attempts int     `yaml:"attempts"`
 	Minutes  int     `yaml:"minutes"`
 	USD      float64 `yaml:"usd"`
+	// IdleMinutes is how long a session may stay without any harness event
+	// before it is journaled as stalled; nil means DefaultIdleMinutes, 0 off.
+	IdleMinutes *int `yaml:"idle_minutes"`
+}
+
+// DefaultIdleMinutes is budgets.node.idle_minutes when unset.
+const DefaultIdleMinutes = 10
+
+// IdleLimit is the silence after which a session of the role is journaled as
+// stalled: the role's budget.idle_minutes, else budgets.node.idle_minutes,
+// else DefaultIdleMinutes. Zero means the watch is off.
+func (c *Config) IdleLimit(role *Role) time.Duration {
+	m := DefaultIdleMinutes
+	if p := c.Budgets.Node.IdleMinutes; p != nil {
+		m = *p
+	}
+	if role != nil && role.Budget.IdleMinutes != nil {
+		m = *role.Budget.IdleMinutes
+	}
+	return time.Duration(m) * time.Minute
 }
 
 // MilestoneBudget limits a whole milestone.
@@ -337,7 +357,7 @@ func (c *Config) validateWorkspaceResources(r report) {
 
 func (c *Config) validateBudgets(r report) {
 	n, m := c.Budgets.Node, c.Budgets.Milestone
-	if n.Attempts < 0 || n.Minutes < 0 || n.USD < 0 {
+	if n.Attempts < 0 || n.Minutes < 0 || n.USD < 0 || (n.IdleMinutes != nil && *n.IdleMinutes < 0) {
 		r.add("budgets.node", "limits must not be negative")
 	}
 	if m.USD < 0 || m.AlertAt < 0 {

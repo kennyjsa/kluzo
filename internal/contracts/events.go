@@ -31,6 +31,7 @@ const (
 	EventEffectFailed    = "effect.failed"
 	EventEffectRetried   = "effect.retried"
 	EventBudgetAlert     = "budget.alert"
+	EventSessionStalled  = "session.stalled"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
 	EventPlanApproved    = "plan.approved"
@@ -78,6 +79,13 @@ type BudgetAlert struct {
 	Scope          string `json:"scope"`
 	SpentUSDMicros int64  `json:"spent_usd_micros"`
 	LimitUSDMicros int64  `json:"limit_usd_micros"`
+}
+
+// SessionStalled is the payload of session.stalled: the session got no event
+// from the harness for IdleMS; LastKind is the kind of the last one.
+type SessionStalled struct {
+	IdleMS   int64  `json:"idle_ms"`
+	LastKind string `json:"last_kind"`
 }
 
 // WorkspaceCreated is the payload of workspace.created: the facts the
