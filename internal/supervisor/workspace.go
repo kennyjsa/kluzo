@@ -12,6 +12,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -82,6 +83,9 @@ func CreateWorkspace(ctx context.Context, db *store.DB, gen *ids.Generator, clk 
 			}
 		}
 		for _, e := range w.Edges {
+			if e.Source != core.EdgeSourcePlan && e.Source != core.EdgeSourceTracker {
+				return fmt.Errorf("edge %s → %s: source %q is neither %s nor %s", e.From, e.To, e.Source, core.EdgeSourcePlan, core.EdgeSourceTracker)
+			}
 			from, to := byRef[e.From], byRef[e.To]
 			if from == "" || to == "" {
 				return fmt.Errorf("edge %s → %s: a node is not in the plan", e.From, e.To)
@@ -99,6 +103,9 @@ type PlanApproval struct {
 	Approved contracts.PlanApproved
 	Path     string // the plan file, relative to the repository
 	Content  []byte // the plan as written; approved_by and approved_at are added to it
+	// SyncDependencies are the edges only the plan has (issue references):
+	// each issue they point to gets a tracker.set_dependencies effect.
+	SyncDependencies []core.Edge
 }
 
 // ApprovePlan journals plan.approved with the commit of the plan on the
@@ -128,6 +135,11 @@ func ApprovePlan(ctx context.Context, db *store.DB, gen *ids.Generator, clk cloc
 			return err
 		}
 		specs = append(specs, labels...)
+		deps, err := s.approvalDependencies(snap, h, a.SyncDependencies)
+		if err != nil {
+			return err
+		}
+		specs = append(specs, deps...)
 		body, _ := json.Marshal(a.Approved) // plain data
 		if _, err := t.Append(store.Event{Header: h, Kind: contracts.EventPlanApproved, Payload: body}, specs...); err != nil {
 			return err
@@ -186,6 +198,58 @@ func (s *Supervisor) approvalLabels(snap store.Snapshot, h store.Header) ([]stor
 		specs = append(specs, spec...)
 	}
 	return specs, nil
+}
+
+// approvalDependencies are the tracker.set_dependencies effects of the
+// approval: one per issue that has an edge only the plan has.
+func (s *Supervisor) approvalDependencies(snap store.Snapshot, h store.Header, planOnly []core.Edge) ([]store.EffectSpec, error) {
+	var issues []string
+	for _, e := range planOnly {
+		if !slices.Contains(issues, e.To) {
+			issues = append(issues, e.To)
+		}
+	}
+	slices.Sort(issues)
+	var specs []store.EffectSpec
+	for _, issue := range issues {
+		n, err := snap.NodeByIssue(issue)
+		if err != nil {
+			return nil, err
+		}
+		spec, err := s.effectSpecs(h, n.ID, issue, []core.Effect{{Kind: core.EffectSetDependencies, Key: "deps-" + issue}})
+		if err != nil {
+			return nil, err
+		}
+		specs = append(specs, spec...)
+	}
+	return specs, nil
+}
+
+// setDependencies runs tracker.set_dependencies: every incoming edge of the
+// issue, the plan's and the tracker's, written with what the tracker holds
+// already, so nothing is removed and a repeat changes nothing.
+func (s *Supervisor) setDependencies(ctx context.Context, p effectPayload) error {
+	snap, err := s.d.DB.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	deps, err := s.d.Tracker.Dependencies(ctx, p.Issue)
+	if err != nil {
+		return err
+	}
+	for _, e := range snap.Edges {
+		if e.To != p.Node || e.Kind != string(contracts.EdgeBlocks) && e.Kind != string(contracts.EdgeContract) {
+			continue
+		}
+		from, err := snap.Node(e.From)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(deps, func(d ports.Dependency) bool { return d.FromRef == from.IssueRef && string(d.Kind) == e.Kind }) {
+			deps = append(deps, ports.Dependency{FromRef: from.IssueRef, ToRef: p.Issue, Kind: contracts.EdgeKind(e.Kind)})
+		}
+	}
+	return s.d.Tracker.SetDependencies(ctx, p.Issue, deps)
 }
 
 // commitPlan runs git.plan: the approved plan, committed on the milestone

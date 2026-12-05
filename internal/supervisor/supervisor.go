@@ -637,6 +637,8 @@ func (s *Supervisor) execute(ctx context.Context, f store.Effect) error {
 		}
 	case core.EffectCommitPlan:
 		err = s.commitPlan(ctx, p)
+	case core.EffectSetDependencies:
+		err = s.setDependencies(ctx, p)
 	default:
 		err = fmt.Errorf("unknown effect kind %q: %w", f.Kind, ports.ErrPermanent)
 	}

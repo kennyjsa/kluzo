@@ -262,6 +262,6 @@ func (u ApprovePlan) Execute(ctx context.Context, in ApprovePlanInput) error {
 	}
 	return supervisor.ApprovePlan(ctx, o.db, h.IDs, h.Clock, supervisor.PlanApproval{
 		Approved: contracts.PlanApproved{PlanVersion: g.Plan.PlanVersion, CreatedIssues: []int{}, By: by},
-		Path:     filepath.ToSlash(rel), Content: content,
+		Path:     filepath.ToSlash(rel), Content: content, SyncDependencies: g.PlanOnly,
 	})
 }

@@ -546,3 +546,42 @@ func TestPlanChecksTheReferencesAgainstTheBaseCommit(t *testing.T) {
 		t.Error("a workspace was created")
 	}
 }
+
+// An edge only in the plan neither stops kluzo plan nor the approval: the
+// approval queues the effect that writes it to the tracker (AC1, AC2).
+func TestApprovalSyncsPlanOnlyEdges(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	lines := append([]string(nil), graphPlan...)
+	lines[13] = "    blocks_on: [2, 1]" // #1 → #3 is not in the tracker
+	if err := os.WriteFile(filepath.Join(e.dir, "plans", "v0.1.yaml"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := PlanWorkspace{Host: e.host}.Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "#1 → #3 (blocks) is only in the plan") {
+		t.Errorf("warnings = %q", out.Warnings)
+	}
+	e.operators(t, "kenny")
+	if err := (ApprovePlan{Host: e.host}).Execute(ctx, ApprovePlanInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	o, err := open(ctx, e.host.fill(), e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.db.Close() }()
+	pending, _ := o.db.PendingEffects(ctx, time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), 20)
+	var got []string
+	for _, f := range pending {
+		if f.Kind == string(core.EffectSetDependencies) {
+			_, key, _ := strings.Cut(f.IdemKey, "/") // event id / key
+			got = append(got, key)
+		}
+	}
+	if !reflect.DeepEqual(got, []string{"deps-3"}) {
+		t.Errorf("set_dependencies effects = %v, want one for #3", got)
+	}
+}

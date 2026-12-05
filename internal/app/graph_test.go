@@ -186,7 +186,6 @@ func TestLoadGraphReportsProblemsWithFileAndLine(t *testing.T) {
 		rule  error
 	}{
 		{"tracker link missing from the plan", nil, func(t *testing.T, e graphEnv) { link(t, e.tracker, "3", "1") }, 12, core.ErrDivergentEdge},
-		{"plan link missing from the tracker", func(l []string) []string { l[13] = "    blocks_on: [2, 1]"; return l }, nil, 12, core.ErrDivergentEdge},
 		{"issue forgotten by the plan", func(l []string) []string { return l[:len(l)-2] }, nil, 1, core.ErrNotInPlan},
 		{"cycle through the tracker", nil, func(t *testing.T, e graphEnv) { link(t, e.tracker, "1", "3") }, 5, core.ErrCycle},
 		{"unknown area", func(l []string) []string { l[5] = "    areas: [stor]"; return l }, nil, 6, errors.New(`area "stor" is not in areas: of kluzo.yaml`)},
@@ -231,6 +230,24 @@ func TestLoadGraphReportsProblemsWithFileAndLine(t *testing.T) {
 				t.Errorf("want %q at line %d, got:\n%v", tt.rule, tt.line, out.Problems)
 			}
 		})
+	}
+}
+
+// An edge only in the plan is a warning per edge, not a problem; the approval
+// writes it to the tracker (AC1).
+func TestLoadGraphWarnsOfPlanOnlyEdges(t *testing.T) {
+	lines := append([]string(nil), graphPlan...)
+	lines[13] = "    blocks_on: [2, 1]"
+	out := newGraphEnv(t, lines...).run(t)
+	if len(out.Problems) != 0 {
+		t.Fatalf("problems: %v", out.Problems)
+	}
+	want := []string{"#1 → #3 (blocks) is only in the plan: approving the plan writes it to the tracker"}
+	if !slices.Equal(out.Warnings, want) {
+		t.Errorf("warnings = %q, want %q", out.Warnings, want)
+	}
+	if want := []core.Edge{{From: "1", To: "3", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan}}; !slices.Equal(out.PlanOnly, want) {
+		t.Errorf("plan-only = %v, want %v", out.PlanOnly, want)
 	}
 }
 

@@ -88,6 +88,7 @@ Catálogo de efeitos (`kind`). Um tipo novo entra aqui no mesmo PR que o cria:
 | `git.milestone` | workspace | cria ou adota `milestone/<nome>`; falha permanente (branches divergentes) pausa o workspace (state-machine.md) |
 | `git.rebase` / `git.merge` | nó | fila de merge (ADR 0009) |
 | `scm.open_pr` | workspace | PR `milestone → main`; grava `pr.opened` |
+| `tracker.set_dependencies` | nó | gravado pelo `approve`, um por issue com aresta de entrada só no plano; chama `SetDependencies` com todas as arestas de entrada da issue (plano e tracker), sem remover nada que o tracker já tinha, então repetir não muda nada; não bloqueia o despacho (as arestas já estão no journal) |
 | `tracker.close_milestone` | workspace | fecha a milestone do tracker (`workspace.created.milestone_ref`, guardada em `workspace.milestone_ref`) quando o workspace vira `merged` com todos os nós `integrated`; milestone já fechada é sucesso, então repetir depois de uma queda não muda nada; segue a política do outbox e não bloqueia `cleanup.workspace`; workspace sem `milestone_ref` (criado antes dela) falha permanente |
 | `cleanup.node` / `cleanup.workspace` | nó / workspace | limpeza por ciclo de vida (ADR 0025), regras abaixo |
 
@@ -141,7 +142,7 @@ CREATE TABLE edges (
   from_node     TEXT NOT NULL REFERENCES nodes(id),
   to_node       TEXT NOT NULL REFERENCES nodes(id),
   kind          TEXT NOT NULL,             -- 'blocks' | 'contract' | 'conflict'
-  source        TEXT NOT NULL,             -- 'tracker' | 'plan' | 'area' | 'diff'
+  source        TEXT NOT NULL,             -- 'tracker' | 'plan' | 'area' | 'diff'; todo edge.added de blocks/contract grava 'plan' ou 'tracker'
   PRIMARY KEY (from_node, to_node, kind)
 );
 
