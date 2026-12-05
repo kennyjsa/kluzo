@@ -1,0 +1,62 @@
+version: 1
+plan_version: 1
+milestone: v0.2-c
+
+# v0.2-a: US$ 3,03 em 4 nós; v0.2-b: US$ 2,99 em 6 nós (US$ 0,50 a 0,76 por nó).
+# 6 nós a US$ 3 = US$ 18, com folga para o report (o4, o5), que é o maior.
+budget:
+  usd: 18
+
+nodes:
+  - issue: 23
+    title: Record cache tokens, turns and per-model usage in the session cost
+    areas: [runtime-claudecode, contracts, store]
+    acceptance:
+      - '`ports.Usage` e o evento `cost` ganham `cache_read_tokens`, `cache_creation_tokens` e `turns` (`num_turns`), além de `models: [{model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd_micros}]`, lidos do `modelUsage` do `result`. A subtração do acumulado anterior (retomada da mesma conversa) vale para todos os campos, inclusive por modelo.'
+      - '`session.finished` ganha `tokens: {input, output, cache_read, cache_creation}` e `turns` da sessão. A tabela `sessions` ganha as colunas `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens` e `turns` (migração nova), somadas como o custo a cada `session.finished`; `store.Rebuild` reconstrói tudo a partir do journal.'
+      - 'evento antigo, sem os campos novos, é lido com zero, sem erro (caso de teste com payload da v0.2-b).'
+      - 'teste com fixture de stream de sessão retomada e com subagente (dois modelos), conferindo os deltas por modelo; os fixtures gravados existentes continuam passando.'
+      - 'events.md e data-model.md atualizados.'
+  - issue: 24
+    title: Record prompt segment sizes in the manifest and keep one prompt log per run
+    areas: [prompt, supervisor]
+    acceptance:
+      - 'o manifesto ganha `sizes: {protocol, role, rules, task}` em bytes e `references: <n>`. Numa retomada, `task` é o tamanho da tarefa reduzida efetivamente enviada.'
+      - 'o log do prompt passa a ser `logs/sessions/<id>.<n>.prompt.md`, um por execução do harness (`n` a partir de 1), sem sobrescrever; a limpeza por `retention.logs` cobre o nome novo.'
+      - 'os hashes dos segmentos e os goldens de `internal/prompt` não mudam.'
+      - 'prompt.md atualizado.'
+  - issue: 25
+    title: Record tool durations, command exit codes and the dispatch base
+    areas: [runtime-claudecode, contracts, supervisor]
+    acceptance:
+      - '`tool.result` ganha `duration_ms`, medido entre a linha do `tool_use` e a do `tool_result` pelo relógio injetado do adaptador; os testes não usam relógio real.'
+      - '`command.run` passa a ter `duration_ms` e, quando o resultado do harness informar, `exit_code`; sem código, o campo fica ausente.'
+      - '`session.started` ganha `base_sha`: o commit de onde a worktree da sessão partiu.'
+      - 'events.md atualizado.'
+  - issue: 26
+    title: Add kluzo report with the timeline, time per state and rework causes
+    areas: [app, store]
+    acceptance:
+      - '`kluzo report <milestone> [--json]` abre o journal só para leitura (`OpenReadOnly`) e funciona com o workspace rodando ou encerrado.'
+      - 'o resumo traz a duração total (do `plan.approved` ao último evento), o custo contra o orçamento e os nós por estado.'
+      - 'para cada nó: tentativas, rodadas e o tempo somado em cada estado (`planned`, `ready`, `running`, `in_review`, `gating`, `queued`, `integrating`, `blocked` por motivo), a partir das `node.transition`.'
+      - 'cada volta do nó tem uma causa classificada: finding de review (com o id), gate (com o nome), causa da sessão (`cause` do `session.finished`), rebase, pausa ou bloqueio (com o motivo e o `detail`). Os gates mostram execuções, falhas e duração média.'
+      - 'o `--json` tem formato estável, documentado em F29; golden sobre uma fixture de journal com volta de review, gate falho e bloqueio por proposta; sem relógio real.'
+  - issue: 27
+    title: Add cost and context per node, role and session to kluzo report
+    areas: [app]
+    blocks_on: [26, 23]
+    acceptance:
+      - 'custo e tokens (input, output, cache lido, cache gravado) por nó, por papel e por modelo; as 5 sessões mais caras com tokens, turnos e taxa de cache (`cache_read / (input + cache_read + cache_creation)`).'
+      - 'o tamanho do prompt por papel (média e máximo, do manifesto) ao lado dos tokens de entrada.'
+      - 'custo de retrabalho por nó: o custo das sessões das rodadas e tentativas além da primeira.'
+      - 'journal sem os campos novos (fixture da v0.2-b) mostra `n/d` nesses campos, sem erro.'
+      - '`--json` estende o formato da F29 sem quebrar o que já existe.'
+  - issue: 28
+    title: Journal sessions that stay idle
+    areas: [supervisor, config, contracts]
+    acceptance:
+      - '`budgets.node.idle_minutes` (padrão 10; `0` desliga), também por papel no frontmatter. Sem nenhum evento do harness por esse tempo, o supervisor grava `session.stalled {idle_ms, last_kind}` uma vez por período de silêncio e notifica.'
+      - 'a sessão não é cancelada; o teto de parede segue como está.'
+      - 'teste com relógio falso; sem relógio real nem `time.Sleep`.'
+      - 'config.md e events.md atualizados.'

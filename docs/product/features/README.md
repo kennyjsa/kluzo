@@ -39,7 +39,7 @@ Toda feature com tela precisa funcionar em 390, 768 e 1280 px de largura, sem ro
 | F19 | [Execução ao vivo do nó](F19-execucao-ao-vivo-do-no.md) | Visualização do progresso | v0.3 | planejada |
 | F20 | [Times em execução](F20-times-em-execucao.md) | Visualização do progresso | v0.3 | planejada |
 | F21 | [Custos e métricas](F21-custos-e-metricas.md) | Visualização do progresso | v0.3 | em andamento |
-| F22 | [Fechamento da milestone](F22-fechamento-da-milestone.md) | Fechamento | v0.4 (na v0.1, só o MR sem relatório) | em andamento |
+| F22 | [Fechamento da milestone](F22-fechamento-da-milestone.md) | Fechamento | v0.1 (só o MR, sem relatório); v0.2 (fecha as issues e a milestone, apaga a branch da milestone); v0.4 (relatório) | em andamento |
 | F23 | [Integração com o tracker](F23-integracao-com-o-tracker.md) | Plataforma | GitHub v0.1; GitLab v0.2 | em andamento |
 | F24 | [Runtimes](F24-runtimes.md) | Plataforma | Claude Code v0.1; OpenCode v0.2 | em andamento |
 | F25 | [MCP do Kluzo](F25-mcp-do-kluzo.md) | Plataforma | v0.2 (na v0.1, o resultado vem pela saída estruturada do harness) | em andamento |
