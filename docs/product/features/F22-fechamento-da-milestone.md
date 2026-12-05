@@ -11,4 +11,4 @@
   - Depois do seu merge, arquiva o workspace e apaga a branch da milestone no remoto (a local fica; num workspace cancelado, a remota também fica). Com o merge humano observado e todos os nós `integrated`, também fecha a milestone do tracker; com algum nó `cancelled` ela fica aberta (detalhe em `docs/contracts/state-machine.md` e `docs/architecture/integrations.md`). O Kluzo não toca na `main` e não cria tag.
 - **Telas:** Workspace › Visão geral (estado de fechamento); item na Inbox.
 - **Aceite:** o MR só abre com o E2E verde; o relatório vai na descrição do MR.
-- **Versão:** v0.4 (na v0.1, só o MR sem relatório: os nós integrados e, na seção "Not delivered", cada nó cancelado com o motivo — quem cancelou e a falha ou o bloqueio anterior).
+- **Versão:** v0.4, com o relatório. Na v0.2, fecha as issues e a milestone e apaga a branch da milestone. Na v0.1, só o MR sem relatório: os nós integrados e, na seção "Not delivered", cada nó cancelado com o motivo — quem cancelou e a falha ou o bloqueio anterior).
