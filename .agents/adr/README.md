@@ -6,6 +6,7 @@ Regras:
 - Uma decisão por arquivo, numerada em sequência: `NNNN-titulo-curto.md`.
 - Status: `proposto` → `aceito` → (`substituído por NNNN` | `obsoleto`).
 - ADR aceito não é reescrito. Para mudar uma decisão, crie um ADR novo que substitui o anterior, e atualize o status do antigo.
+- Um ADR pode alterar um item de outro: o antigo fica `aceito (item N alterado pelo NNNN)` e não é reescrito.
 - Toda mudança de arquitetura, de stack ou de padrão de projeto exige um ADR no mesmo PR.
 
 | # | Decisão | Status |
@@ -29,10 +30,11 @@ Regras:
 | 0017 | [Critérios para aceitar dependências](0017-criterios-de-dependencias.md) | aceito |
 | 0018 | [Modelo de segurança dos agentes](0018-modelo-de-seguranca.md) | aceito |
 | 0019 | [Montagem do prompt em três segmentos, com fronteira de confiança única](0019-montagem-do-prompt.md) | aceito |
-| 0020 | [Garantias aplicadas em código, não pedidas no prompt](0020-garantias-fora-do-prompt.md) | aceito |
+| 0020 | [Garantias aplicadas em código, não pedidas no prompt](0020-garantias-fora-do-prompt.md) | aceito (item 2 alterado pelo 0027) |
 | 0021 | [MCP do Kluzo como camada de contexto, com o mapa de código atrás de um port](0021-mcp-como-camada-de-contexto.md) | aceito |
 | 0022 | [Memória do projeto: só o Kluzo grava, e só o que o humano aprovou](0022-memoria-do-projeto.md) | aceito |
 | 0023 | [Papéis padrão do implementer e do reviewer, com veredito derivado pelo Kluzo](0023-papeis-padrao.md) | aceito |
 | 0024 | [Adaptador do Claude Code: modo restrito, ambiente sintético e regras do projeto injetadas pelo Kluzo](0024-adaptador-claude-code.md) | aceito |
 | 0025 | [Recursos do workspace: caches compartilhados por projeto e limpeza determinística](0025-recursos-e-limpeza.md) | aceito |
 | 0026 | [Uma versão do Go fixada para build, teste e dist](0026-versao-unica-do-go.md) | aceito |
+| 0027 | [O que conta como remoção de teste](0027-o-que-conta-como-remocao-de-teste.md) | aceito |

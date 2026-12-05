@@ -1,0 +1,71 @@
+version: 1
+plan_version: 1
+milestone: v0.2-d
+
+# v0.2-c: US$ 3,40 em 6 nós (US$ 0,38 a 0,80 por nó). A guarda (d1–d3) é o bloco mais delicado.
+# 7 nós a US$ 3 = US$ 21.
+budget:
+  usd: 21
+
+nodes:
+  - issue: 31
+    title: Recognize a test moved to another test file in the post-round check
+    areas: [gates]
+    acceptance:
+      - 'cada declaração reconhecida por `testDecl` ganha uma forma: `go-test`, `go-bench`, `go-fuzz`, `go-example`, `py-test`, `js-case` (`it`/`test`), `js-group` (`describe`/`context`), `junit` ou `rust`. Teste por tabela cobrindo cada forma.'
+      - 'uma declaração **com nome** removida de um arquivo de teste e adicionada, com a mesma linha (sem os espaços das pontas) e a mesma forma, em outro arquivo de teste do mesmo diff não gera violação. A compensação é uma para uma, e os arquivos são percorridos em ordem de caminho. Casos por tabela: destino que já existia e destino criado na tentativa.'
+      - 'não compensam: - `@Test` e `#[test]` em outro arquivo; - uma forma diferente (`func TestX(` → `func BenchmarkX(`; `it(` → `describe(`); - uma declaração em arquivo que não é de teste; - uma declaração em arquivo criado na tentativa que também ganhou restrição de build ou skip de arquivo. Cada caso tem uma linha na tabela de teste.'
+      - 'um arquivo de teste apagado não gera `test_removed` quando tem ao menos uma declaração reconhecida e todas têm par. Com alguma sem par, a violação cita a declaração. Sem nenhuma declaração reconhecida, continua sendo violação.'
+      - 'as regras de caminho protegido, teste desativado e supressão não mudam. Os casos atuais de `change_test.go` passam sem alteração.'
+      - '`security.md` e a linha `proposal` de `state-machine.md` descrevem o caso 1 e o limite conhecido.'
+  - issue: 32
+    title: Let a renamed or rewritten test through with a journal record
+    areas: [supervisor, contracts, gates]
+    blocks_on: [31]
+    acceptance:
+      - '`CheckChanges` devolve as substituições num tipo próprio, separado das `Violation`. Para cada arquivo de teste mantido e cada forma, descontadas as movidas, sejam R as declarações removidas e A as adicionadas: - com A ≥ R, o arquivo entra na lista com as duas listas de linhas; - com A < R, todas as R viram `test_removed`, sem substituição parcial. Casos por tabela: renomeado; reescrito com mais testes; 2 removidas e 1 adicionada (duas `test_removed`); `@Test` trocado no mesmo arquivo.'
+      - 'a lista é calculada sobre o diff da tentativa, segue na `SessionDone` e fica guardada no `Run` do nó (`node.flow`). Uma rodada seguinte que desfaz a troca deixa a lista vazia.'
+      - 'em toda rodada com lista não vazia, o supervisor grava `guard.test_replaced` `{attempt, round, files: [{path, form, removed, added}], moved: [{from, to, decl}]}`, na transação da decisão da sessão, como o `area.deviation`. As linhas são cortadas em 300 caracteres e passam pelo redact. O nó não vai para `blocked`. Teste em `internal/supervisor` com os fakes.'
+      - 'uma rodada com substituição e `test_removed` ao mesmo tempo bloqueia por proposta como hoje, e o evento é gravado mesmo assim.'
+      - '`events.md` ganha a linha do evento na tabela "Eventos do núcleo". `security.md`, `state-machine.md` e `packages.md` descrevem a regra.'
+  - issue: 33
+    title: Show replaced tests to the reviewer and in the milestone PR
+    areas: [prompt, supervisor]
+    blocks_on: [32]
+    acceptance:
+      - 'a tarefa do reviewer ganha a seção `Tests replaced`, com a lista guardada no `Run` (última rodada do implementer da tentativa). - As linhas vão **dentro do envelope de dado não confiável**, com limite de itens e de caracteres. - A instrução fica fora do envelope: conferir que o teste novo cobre o que o removido cobria e abrir finding `blocking` quando não cobre. - Há um golden novo. O teste de propriedade do envelope cobre a seção.'
+      - 'sem substituições, o prompt do reviewer não muda (goldens atuais intactos). O hash da tarefa muda com a lista; os de protocolo e de papel não mudam.'
+      - 'o corpo do PR `milestone → main` ganha a seção "Tests replaced", em bloco de código, com uma linha por arquivo (`#<issue> <arquivo>: -<removidas> +<adicionadas>`), cortada e com redact. A seção usa a lista da tentativa integrada; sem substituições, ela não aparece. Teste em `internal/supervisor`.'
+      - '`prompt.md`, `docs/contracts/roles/reviewer.md` e a F22 descrevem a seção. O protocolo continua em `protocol: 1`.'
+  - issue: 34
+    title: Show area deviations in kluzo status
+    areas: [app, store]
+    acceptance:
+      - '`kluzo status <milestone>` mostra, na linha do nó, as áreas que entraram por `area.deviation`, marcadas como desvio e separadas das declaradas.'
+      - 'o `--json` traz `area_deviation` por nó, numa lista ordenada que fica vazia quando não houve desvio.'
+      - 'para nó sem desvio, a saída em texto não muda.'
+      - 'a leitura usa `OpenReadOnly`, e o `--follow` reimprime quando o desvio é gravado.'
+  - issue: 35
+    title: Supervisor debts from the v0.2-b review
+    areas: [supervisor]
+    acceptance:
+      - 'a montagem de `[]core.NodeState` repetida em `closing.go` e `supervisor.go` passa a usar um helper só.'
+      - 'os testes de `internal/supervisor` passam a ter um caminho só para reconstruir o supervisor com outro tracker: o `mergedEnv` usa o `rebuild`, ou o contrário.'
+      - 'o `case core.EffectSetDependencies` de `execute` é exercitado por um teste que passa pelo `Step`.'
+      - 'nenhuma mudança de comportamento. Os testes atuais passam sem mudar o que verificam.'
+  - issue: 36
+    title: Small debts in glob, config and store from the v0.2-b review
+    areas: [app, config, platform]
+    acceptance:
+      - 'a tabela de `TestValid` (`glob_test.go`) ganha o caso `a[/]b`, com o resultado decidido e comentado. Se `Valid` estiver errado nesse caso, ele é corrigido.'
+      - '`note: |` de `references`, com uma linha só e quebra final, é aceito tanto no `kluzo.yaml` quanto no frontmatter do papel, e a quebra final é aparada. Mais de uma linha continua sendo erro, como fixou a #15. `config.md` passa a dizer isso, e o golden do prompt não muda.'
+      - 'um erro de `LastSeq` que não seja de contexto encerrado é devolvido por `FollowStatus`, coberto por um teste que passa pelo fluxo do follow.'
+  - issue: 37
+    title: Apply retention.logs to session and gate logs
+    areas: [supervisor]
+    acceptance:
+      - 'a limpeza do workspace (`internal/supervisor/cleanup.go`) aplica `retention.logs` a `logs/sessions/` e `logs/gates/`: arquivo com data de modificação mais antiga que a metade do prazo é compactado (`.gz`, original removido); arquivo, compactado ou não, mais antigo que o prazo é removido. O `state.db` e o journal nunca são tocados.'
+      - 'a limpeza roda no início de `kluzo run` e no fechamento do workspace; uma falha ao limpar é registrada e não falha o run.'
+      - '`retention.logs` vazio usa o padrão de 90 dias; `0d` desliga a limpeza.'
+      - 'teste com relógio falso e arquivos com datas de modificação ajustadas (`os.Chtimes`), cobrindo: recente intacto, compactado, removido, compactado antigo removido, e `0d`. Sem relógio real nem `time.Sleep`.'
+      - '`config.md` e a linha "Retenção" do ADR 0025 continuam corretos; `config.md` descreve a compactação na metade do prazo e o `0d`.'
