@@ -1,0 +1,174 @@
+{
+  "milestone": "v1",
+  "workspace": "ws_1",
+  "state": "running",
+  "started_at": "2026-11-08T12:00:10Z",
+  "ended_at": "2026-11-08T12:09:10Z",
+  "duration_seconds": 540,
+  "cost_usd": 2.5,
+  "budget_usd": 10,
+  "nodes_by_state": [
+    {
+      "state": "planned",
+      "nodes": 1
+    },
+    {
+      "state": "gating",
+      "nodes": 1
+    },
+    {
+      "state": "blocked",
+      "nodes": 1
+    }
+  ],
+  "nodes": [
+    {
+      "issue": "1",
+      "title": "Node n1",
+      "state": "gating",
+      "attempts": 1,
+      "rounds": 3,
+      "time_in_state": [
+        {
+          "state": "planned",
+          "seconds": 18
+        },
+        {
+          "state": "ready",
+          "seconds": 10
+        },
+        {
+          "state": "running",
+          "seconds": 300
+        },
+        {
+          "state": "in_review",
+          "seconds": 70
+        },
+        {
+          "state": "gating",
+          "seconds": 50
+        },
+        {
+          "state": "blocked",
+          "reason": "proposal",
+          "seconds": 100
+        }
+      ],
+      "returns": [
+        {
+          "at": "2026-11-08T12:02:40Z",
+          "from": "in_review",
+          "to": "running",
+          "kind": "review",
+          "attempt": 1,
+          "round": 1,
+          "findings": [
+            "F1",
+            "F2"
+          ],
+          "detail": "0 unmet criteria and 2 open findings (F1 major at a.go:3: x; F2 minor at b.go:9: y)"
+        },
+        {
+          "at": "2026-11-08T12:05:00Z",
+          "from": "gating",
+          "to": "running",
+          "kind": "gate",
+          "attempt": 1,
+          "round": 1,
+          "gates": [
+            "test"
+          ],
+          "detail": "gates failed: test"
+        },
+        {
+          "at": "2026-11-08T12:07:30Z",
+          "from": "gating",
+          "to": "blocked",
+          "kind": "block",
+          "attempt": 1,
+          "round": 2,
+          "reason": "proposal",
+          "detail": "the work needs a human decision: change of go.mod"
+        }
+      ]
+    },
+    {
+      "issue": "2",
+      "title": "Node n2",
+      "state": "blocked",
+      "attempts": 1,
+      "rounds": 0,
+      "time_in_state": [
+        {
+          "state": "planned",
+          "seconds": 37
+        },
+        {
+          "state": "ready",
+          "seconds": 10
+        },
+        {
+          "state": "running",
+          "seconds": 21
+        },
+        {
+          "state": "blocked",
+          "reason": "paused",
+          "seconds": 479
+        }
+      ],
+      "returns": [
+        {
+          "at": "2026-11-08T12:01:01Z",
+          "from": "running",
+          "to": "blocked",
+          "kind": "session",
+          "attempt": 1,
+          "round": 0,
+          "cause": "auth",
+          "reason": "paused",
+          "detail": "implementer session: auth"
+        },
+        {
+          "at": "2026-11-08T12:01:40Z",
+          "from": "running",
+          "to": "blocked",
+          "kind": "pause",
+          "attempt": 1,
+          "round": 0,
+          "reason": "paused",
+          "detail": "paused by a person"
+        }
+      ]
+    },
+    {
+      "issue": "3",
+      "title": "Node n3",
+      "state": "planned",
+      "attempts": 0,
+      "rounds": 0,
+      "time_in_state": [
+        {
+          "state": "planned",
+          "seconds": 546
+        }
+      ],
+      "returns": []
+    }
+  ],
+  "gates": [
+    {
+      "gate": "test",
+      "runs": 2,
+      "failures": 1,
+      "avg_seconds": 15
+    },
+    {
+      "gate": "lint",
+      "runs": 1,
+      "failures": 0,
+      "avg_seconds": 0
+    }
+  ]
+}

@@ -176,3 +176,30 @@ func TestPrintPlanShowsTheAreaWarnings(t *testing.T) {
 		t.Errorf("stderr without warnings = %q", stderr.String())
 	}
 }
+
+// kluzo report for a person: the summary, the time of each node and the cause of each return.
+func TestPrintReport(t *testing.T) {
+	var out bytes.Buffer
+	printReport(&out, app.ReportOutput{
+		Milestone: "v1", Workspace: "ws_1", State: "running", StartedAt: "2026-11-08T12:00:10Z", EndedAt: "2026-11-08T12:01:40Z", DurationSeconds: 90,
+		CostUSD: 2.5, BudgetUSD: 10, NodesByState: []app.ReportCount{{State: "gating", Nodes: 1}},
+		Nodes: []app.ReportNode{{Issue: "1", Title: "Hello", State: "gating", Attempts: 1, Rounds: 2,
+			Time:    []app.ReportTime{{State: "blocked", Reason: "proposal", Seconds: 100}},
+			Returns: []app.ReportReturn{{At: "t1", From: "in_review", To: "running", Kind: "review", Findings: []string{"F1"}, Detail: "open"}}}},
+		Gates: []app.ReportGate{{Gate: "test", Runs: 2, Failures: 1, AvgSeconds: 15}},
+	})
+	for _, want := range []string{"(1m30s)", "cost US$ 2.50 of US$ 10.00", "nodes: gating 1", "blocked (proposal)", "1m40s", "in_review -> running: review F1 | open", "test", "2 run(s), 1 failure(s), 15.0s"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestReportUsage(t *testing.T) {
+	if code, _, errOut := runIn("report", "--nope", "v1"); code != 1 || !strings.Contains(errOut, "unknown flag") {
+		t.Errorf("code %d, stderr %q", code, errOut)
+	}
+	if code, _, _ := runIn("report", "v1", "--dir", "testdata/none"); code != 2 {
+		t.Errorf("report without workspace: code %d", code)
+	}
+}

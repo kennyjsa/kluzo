@@ -1,0 +1,329 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"time"
+
+	"github.com/kennyjsa/kluzo/internal/config"
+	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/ports"
+	"github.com/kennyjsa/kluzo/internal/store"
+)
+
+// Report is kluzo report: the retrospective of a milestone, read from the
+// journal (docs/product/features/F29-cli.md). It only reads, so it works with
+// the workspace running or over.
+type Report struct{ Host Host }
+
+// ReportInput names the milestone.
+type ReportInput = StatusInput
+
+// Kinds of a return of a node (ReportReturn.Kind).
+const (
+	ReturnReview  = "review"  // the review sent the node back with findings
+	ReturnGate    = "gate"    // a gate failed
+	ReturnRebase  = "rebase"  // the integration failed (rebase conflict or red freshness gates)
+	ReturnSession = "session" // a session did not deliver: the node blocked with its cause
+	ReturnPause   = "pause"   // the node blocked because the workspace paused
+	ReturnBlock   = "block"   // the node blocked for another reason
+)
+
+// ReportOutput is the JSON of kluzo report --json (F29).
+type ReportOutput struct {
+	Milestone       string        `json:"milestone"`
+	Workspace       string        `json:"workspace"`
+	State           string        `json:"state"`
+	StartedAt       string        `json:"started_at"`
+	EndedAt         string        `json:"ended_at"`
+	DurationSeconds int64         `json:"duration_seconds"`
+	CostUSD         float64       `json:"cost_usd"`
+	BudgetUSD       float64       `json:"budget_usd"`
+	NodesByState    []ReportCount `json:"nodes_by_state"`
+	Nodes           []ReportNode  `json:"nodes"`
+	Gates           []ReportGate  `json:"gates"`
+}
+
+// ReportCount is the number of nodes in a state.
+type ReportCount struct {
+	State string `json:"state"`
+	Nodes int    `json:"nodes"`
+}
+
+// ReportNode is the retrospective of one node.
+type ReportNode struct {
+	Issue    string `json:"issue"`
+	Title    string `json:"title"`
+	State    string `json:"state"`
+	Attempts int    `json:"attempts"`
+	// Rounds are the review rounds of every attempt.
+	Rounds  int            `json:"rounds"`
+	Time    []ReportTime   `json:"time_in_state"`
+	Returns []ReportReturn `json:"returns"`
+}
+
+// ReportTime is the time a node spent in a state; Reason is the reason of the
+// block, for blocked.
+type ReportTime struct {
+	State   string `json:"state"`
+	Reason  string `json:"reason,omitempty"`
+	Seconds int64  `json:"seconds"`
+}
+
+// ReportReturn is one return of a node (a move back to work, or a block) with
+// its classified cause.
+type ReportReturn struct {
+	At      string `json:"at"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Kind    string `json:"kind"`
+	Attempt int    `json:"attempt"`
+	Round   int    `json:"round"`
+	// Findings are the ids of the findings of a review return.
+	Findings []string `json:"findings,omitempty"`
+	// Gates are the gates that failed in a gate return.
+	Gates []string `json:"gates,omitempty"`
+	// Cause is the cause of the session.finished before the return.
+	Cause string `json:"cause,omitempty"`
+	// Reason is the blocked reason of a block.
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// ReportGate is what the runs of a gate show.
+type ReportGate struct {
+	Gate            string  `json:"gate"`
+	Runs            int     `json:"runs"`
+	Failures        int     `json:"failures"`
+	AvgSeconds      float64 `json:"avg_seconds"`
+	finished        int
+	totalDurationMS int64
+}
+
+// Execute reads the journal of the workspace, only for reading.
+func (u Report) Execute(ctx context.Context, in ReportInput) (ReportOutput, error) {
+	o, err := openWith(ctx, u.Host.fill(), in.ConfigDir, in.Milestone, store.OpenReadOnly)
+	if err != nil {
+		return ReportOutput{}, err
+	}
+	defer func() { _ = o.db.Close() }()
+	events, err := o.db.Events(ctx, 0, 0)
+	if err != nil {
+		return ReportOutput{}, err
+	}
+	return buildReport(in.Milestone, o.snap, events)
+}
+
+// findingID finds the ids in the detail of a review return ("F1 major at …").
+var findingID = regexp.MustCompile(`(F\d+) \w+ at `)
+
+// stay is the time between two transitions of a node.
+type stay struct {
+	state, reason string
+	since         time.Time
+}
+
+func buildReport(milestone string, snap store.Snapshot, events []store.Event) (ReportOutput, error) {
+	w := snap.Workspace
+	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
+		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}}
+	var start, end time.Time
+	if len(events) > 0 {
+		start, end = events[0].TS, events[len(events)-1].TS
+	}
+	for _, e := range events {
+		if e.Kind == contracts.EventPlanApproved {
+			start = e.TS
+			break
+		}
+	}
+	out.StartedAt, out.EndedAt, out.DurationSeconds = formatReportTS(start), formatReportTS(end), int64(end.Sub(start).Seconds())
+
+	counts := map[string]int{}
+	for _, n := range snap.Nodes {
+		counts[string(n.State)]++
+	}
+	for _, s := range core.NodeStates {
+		if counts[string(s)] > 0 {
+			out.NodesByState = append(out.NodesByState, ReportCount{State: string(s), Nodes: counts[string(s)]})
+		}
+	}
+	for _, n := range snap.Nodes {
+		rn, err := nodeReport(n, events, end)
+		if err != nil {
+			return out, err
+		}
+		out.Nodes = append(out.Nodes, rn)
+	}
+	sort.SliceStable(out.Nodes, func(i, j int) bool { return issueLess(out.Nodes[i].Issue, out.Nodes[j].Issue) })
+	var err error
+	out.Gates, err = gateReport(snap.GateRuns)
+	return out, err
+}
+
+func formatReportTS(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// issueLess orders issue refs by number when both are numbers.
+func issueLess(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a < b
+}
+
+// nodeReport reads the transitions of one node: the time in each state and
+// the cause of each return.
+func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNode, error) {
+	rn := ReportNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Attempts: n.Attempt, Time: []ReportTime{}, Returns: []ReportReturn{}}
+	var cur stay
+	spent := map[[2]string]int64{}
+	var order [][2]string
+	leave := func(at time.Time) {
+		if cur.state == "" || cur.state == string(core.NodeFailed) || cur.state == string(core.NodeCancelled) || cur.state == string(core.NodeIntegrated) {
+			return
+		}
+		k := [2]string{cur.state, cur.reason}
+		if _, ok := spent[k]; !ok {
+			order = append(order, k)
+		}
+		spent[k] += int64(at.Sub(cur.since).Seconds())
+	}
+	var lastCause string
+	var failedGates []string
+	for _, e := range events {
+		if e.NodeID != n.ID {
+			continue
+		}
+		switch e.Kind {
+		case contracts.EventNodeAdded:
+			cur = stay{state: string(core.NodePlanned), since: e.TS}
+		case contracts.EventSessionFinished:
+			var p contracts.SessionFinished
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return rn, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			if p.Cause != "" {
+				lastCause = p.Cause
+			}
+		case contracts.EventGateFinished:
+			var p contracts.GateRun
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return rn, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			if p.State != ports.GatePassed && !contains(failedGates, p.Gate) {
+				failedGates = append(failedGates, p.Gate)
+			}
+		case contracts.EventNodeTransition:
+			var p contracts.NodeTransition
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return rn, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			leave(e.TS)
+			if p.From == string(core.NodeInReview) && p.To != string(core.NodeBlocked) {
+				rn.Rounds++
+			}
+			if r, ok := classify(e.TS, p, lastCause, failedGates); ok {
+				rn.Returns = append(rn.Returns, r)
+			}
+			cur = stay{state: p.To, since: e.TS}
+			if p.To == string(core.NodeBlocked) {
+				cur.reason = p.BlockedReason
+			}
+			lastCause, failedGates = "", nil
+		}
+	}
+	leave(end)
+	for _, k := range order {
+		rn.Time = append(rn.Time, ReportTime{State: k[0], Reason: k[1], Seconds: spent[k]})
+	}
+	return rn, nil
+}
+
+// classify says why a transition is a return: a move back to running, or a
+// block. Other transitions are the normal flow.
+func classify(at time.Time, p contracts.NodeTransition, cause string, gates []string) (ReportReturn, bool) {
+	r := ReportReturn{At: formatReportTS(at), From: p.From, To: p.To, Attempt: p.Attempt, Round: p.Round, Detail: p.Detail}
+	switch {
+	case p.To == string(core.NodeBlocked):
+		r.Reason, r.Cause = p.BlockedReason, cause
+		switch {
+		case cause != "":
+			r.Kind = ReturnSession
+		case p.BlockedReason == string(core.BlockedPaused):
+			r.Kind = ReturnPause
+		default:
+			r.Kind = ReturnBlock
+		}
+	case p.To != string(core.NodeRunning):
+		return r, false
+	case p.From == string(core.NodeInReview):
+		r.Kind = ReturnReview
+		for _, m := range findingID.FindAllStringSubmatch(p.Detail, -1) {
+			r.Findings = append(r.Findings, m[1])
+		}
+	case p.From == string(core.NodeGating):
+		r.Kind, r.Gates = ReturnGate, gates
+	case p.From == string(core.NodeIntegrating):
+		r.Kind = ReturnRebase
+	default:
+		return r, false
+	}
+	return r, true
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// gateReport sums the runs of each gate, in order of first appearance.
+func gateReport(runs []store.GateRunRow) ([]ReportGate, error) {
+	out := []ReportGate{}
+	at := map[string]int{}
+	for _, r := range runs {
+		i, ok := at[r.Gate]
+		if !ok {
+			i = len(out)
+			at[r.Gate] = i
+			out = append(out, ReportGate{Gate: r.Gate})
+		}
+		g := &out[i]
+		g.Runs++
+		if r.FinishedAt == "" {
+			continue
+		}
+		if r.State != ports.GatePassed && r.State != "interrupted" {
+			g.Failures++
+		}
+		s, err := time.Parse(time.RFC3339, r.StartedAt)
+		if err != nil {
+			return nil, fmt.Errorf("gate run %s: %w", r.ID, err)
+		}
+		f, err := time.Parse(time.RFC3339, r.FinishedAt)
+		if err != nil {
+			return nil, fmt.Errorf("gate run %s: %w", r.ID, err)
+		}
+		g.finished++
+		g.totalDurationMS += f.Sub(s).Milliseconds()
+	}
+	for i := range out {
+		if out[i].finished > 0 {
+			out[i].AvgSeconds = float64(out[i].totalDurationMS) / float64(out[i].finished) / 1000
+		}
+	}
+	return out, nil
+}
