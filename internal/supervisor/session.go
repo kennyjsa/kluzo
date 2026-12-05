@@ -333,7 +333,7 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 		res := ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: err.Error()}
 		return s.checked(ctx, snap, branch, res, done), nil, nil
 	}
-	if err := s.writePrompt(sessionID, sent); err != nil {
+	if err := s.writePrompt(sessionID, runNo, sent); err != nil {
 		s.d.Log.Warn("prompt log failed", "session", sessionID, "err", err)
 	}
 	stop := s.watchStop(ctx, sess)
@@ -463,15 +463,15 @@ func (s *Supervisor) check(st core.FlowStep, n store.NodeRow, r core.Run, wt str
 }
 
 // writePrompt keeps the text of the prompt a session got, redacted, in
-// logs/sessions/<id>.prompt.md (prompt.md#manifesto-da-sessão); a session that
-// runs again overwrites it with its own.
-func (s *Supervisor) writePrompt(session string, p prompt.Prompt) error {
+// logs/sessions/<id>.<n>.prompt.md (prompt.md#manifesto-da-sessão), one per
+// harness run (n from 1); a run never overwrites another.
+func (s *Supervisor) writePrompt(session string, runNo int, p prompt.Prompt) error {
 	dir := s.layout().SessionLogs()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	text := redact.New().String(p.System() + "\n\n" + p.Task)
-	return os.WriteFile(filepath.Join(dir, session+".prompt.md"), []byte(text), 0o600)
+	return os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.%d.prompt.md", session, runNo)), []byte(text), 0o600)
 }
 
 // started is what the supervisor adds to the session.started of the adapter:
