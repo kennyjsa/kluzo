@@ -142,11 +142,15 @@ O supervisor o grava no campo `manifest` do evento `session.started` ([events.md
   "project_rules": { "AGENTS.md": "sha256:…", "CLAUDE.md": null },
   "skills": { "testing-conventions": "sha256:…" },
   "limits": { "findings": 20, "log_head": 60, "log_tail": 120 },
+  "sizes": { "protocol": 5200, "role": 1800, "rules": 3100, "task": 4600 },
+  "references": 3,
   "argv": ["-p", "--restricted", "…", "--append-system-prompt-file", "sha256:…"]
 }
 ```
 
-O texto completo (system prompt e tarefa) vai para `logs/sessions/<id>.prompt.md`, depois de passar pelo redact (`platform/redact`); uma sessão que roda de novo o sobrescreve com o seu.
+`sizes` são os bytes de cada segmento enviado (`rules` é 0 quando o projeto não tem regras) e `references` é o número de leituras recomendadas listadas na tarefa. Numa retomada, `sizes.task` é o tamanho da tarefa reduzida efetivamente enviada e `references` é 0, pois a tarefa reduzida não as lista. Os hashes de `segments` não mudam com isso.
+
+O texto completo (system prompt e tarefa) vai para `logs/sessions/<id>.<n>.prompt.md`, depois de passar pelo redact (`platform/redact`): um arquivo por execução do harness, com `n` a partir de 1, e uma execução nunca sobrescreve a outra. A retenção `retention.logs` ([config.md](config.md)) vale para esse nome como para o resto de `logs/sessions/`.
 
 ## Testes
 

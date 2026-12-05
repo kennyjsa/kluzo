@@ -52,8 +52,9 @@ type Prompt struct {
 	Task     string // segment 3: user message
 	Nonce    string // appears only in Task
 
-	limits config.PromptLimits
-	files  projectHashes
+	limits     config.PromptLimits
+	files      projectHashes
+	references int // recommended readings listed in Task
 }
 
 // System joins the segments of the system prompt, in order: protocol, role and
@@ -94,6 +95,9 @@ func Build(in Input, nonce func() (string, error)) (Prompt, error) {
 		Rules:  projectRules(in.Rules, in.Skills),
 		limits: limits,
 		files:  hashFiles(in.Rules, in.Skills),
+	}
+	if !in.Task.Reduced {
+		p.references = len(in.Task.Focus.References)
 	}
 	for range maxNonceTries {
 		n, err := nonce()
