@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -227,6 +228,25 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		return nil
 	}
 	root.AddCommand(statusCmd)
+
+	reportCmd := &cobra.Command{
+		Use: "report <milestone>", Short: "retrospective of the milestone: timeline, time per state and the cause of each return", Args: args(1),
+	}
+	reportJSON := reportCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	reportCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		out, err := app.Report{Host: host()}.Execute(cmd.Context(), app.ReportInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		if *reportJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
+		printReport(stdout, out)
+		return nil
+	}
+	root.AddCommand(reportCmd)
 
 	for _, m := range []struct {
 		use, short string
@@ -496,6 +516,51 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 	}
 	for _, f := range s.Failed {
 		printf(w, "%s  %-18s %s\n", f.ID, f.Kind, f.LastError)
+	}
+}
+
+// printReport prints the report for a person.
+func printReport(w io.Writer, r app.ReportOutput) {
+	printf(w, "milestone %s (%s): %s\n", r.Milestone, r.Workspace, r.State)
+	printf(w, "from %s to %s (%s)\n", r.StartedAt, r.EndedAt, time.Duration(r.DurationSeconds)*time.Second)
+	printf(w, "cost US$ %.2f", r.CostUSD)
+	if r.BudgetUSD > 0 {
+		printf(w, " of US$ %.2f", r.BudgetUSD)
+	}
+	printf(w, "\nnodes:")
+	for _, c := range r.NodesByState {
+		printf(w, " %s %d", c.State, c.Nodes)
+	}
+	printf(w, "\n")
+	for _, n := range r.Nodes {
+		printf(w, "\n#%s %s: %s, %d attempt(s), %d review round(s)\n", n.Issue, n.Title, n.State, n.Attempts, n.Rounds)
+		for _, t := range n.Time {
+			state := t.State
+			if t.Reason != "" {
+				state += " (" + t.Reason + ")"
+			}
+			printf(w, "  %-22s %s\n", state, time.Duration(t.Seconds)*time.Second)
+		}
+		for _, v := range n.Returns {
+			printf(w, "  %s %s -> %s: %s", v.At, v.From, v.To, v.Kind)
+			for _, x := range [][]string{v.Findings, v.Gates} {
+				if len(x) > 0 {
+					printf(w, " %s", strings.Join(x, ","))
+				}
+			}
+			for _, x := range []string{v.Cause, v.Reason, v.Detail} {
+				if x != "" {
+					printf(w, " | %s", x)
+				}
+			}
+			printf(w, "\n")
+		}
+	}
+	if len(r.Gates) > 0 {
+		printf(w, "\ngates:\n")
+	}
+	for _, g := range r.Gates {
+		printf(w, "  %-20s %d run(s), %d failure(s), %.1fs on average\n", g.Gate, g.Runs, g.Failures, g.AvgSeconds)
 	}
 }
 
