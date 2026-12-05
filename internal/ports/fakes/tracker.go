@@ -68,6 +68,19 @@ func (t *Tracker) AddMilestone(title, description string) string {
 	return ref
 }
 
+// CloseMilestone implements ports.Tracker.
+func (t *Tracker) CloseMilestone(_ context.Context, ref string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	m, ok := t.milestones[ref]
+	if !ok {
+		return fmt.Errorf("milestone %s: %w", ref, ports.ErrNotFound)
+	}
+	m.State = "closed"
+	t.milestones[ref] = m
+	return nil
+}
+
 // Whoami implements ports.Tracker.
 func (t *Tracker) Whoami(context.Context) (string, error) { return Actor, nil }
 

@@ -1,6 +1,10 @@
 package core
 
-import "github.com/kennyjsa/kluzo/internal/ports"
+import (
+	"slices"
+
+	"github.com/kennyjsa/kluzo/internal/ports"
+)
 
 // WorkspaceState is the state of a workspace, i.e. of a milestone being
 // delivered (docs/contracts/state-machine.md#workspace).
@@ -119,6 +123,12 @@ const (
 	EffectCommitPlan       EffectKind = "git.plan"
 	EffectOpenPR           EffectKind = "scm.open_pr"
 	EffectCleanupWorkspace EffectKind = "cleanup.workspace"
+	// EffectCloseMilestone closes the milestone of the tracker once the merge
+	// on main delivered every node.
+	EffectCloseMilestone EffectKind = "tracker.close_milestone"
+	// EffectSetDependencies writes to the tracker the edges that only the plan
+	// had, with the approval; owned by the node the edges point to.
+	EffectSetDependencies EffectKind = "tracker.set_dependencies"
 )
 
 // MilestoneState is the state of the last git.milestone effect of the
@@ -159,13 +169,16 @@ type WorkspaceMove struct {
 	From, To  WorkspaceState
 	Trigger   WorkspaceTrigger
 	Milestone MilestoneState
+	Nodes     []NodeState // the nodes of the workspace when it moves
 }
 
 // WorkspaceEffects are the effects of a workspace transition: the creation
 // creates or adopts the milestone branch, a resume after it failed queues it
 // again, its failure tells a person, the closing opens the PR
 // milestone → main (v0.1: no E2E and no report), and a workspace merged or
-// cancelled is cleaned up (ADR 0025).
+// cancelled is cleaned up (ADR 0025). A merged workspace whose nodes are all
+// integrated also closes the milestone in the tracker; with a cancelled node
+// the milestone keeps an open issue and stays open.
 func WorkspaceEffects(m WorkspaceMove) []Effect {
 	switch {
 	case m.From == WorkspaceNone:
@@ -177,6 +190,8 @@ func WorkspaceEffects(m WorkspaceMove) []Effect {
 			Body: "The local and the remote milestone branch diverged. Reconcile them, then resume: the branch is checked again before any node is dispatched."}}
 	case m.To == WorkspaceClosing:
 		return []Effect{{Kind: EffectOpenPR, Key: "pr"}}
+	case m.To == WorkspaceMerged && !slices.Contains(m.Nodes, NodeCancelled) && AllIntegrated(m.Nodes):
+		return []Effect{{Kind: EffectCloseMilestone, Key: "close_milestone"}, {Kind: EffectCleanupWorkspace, Key: "cleanup"}}
 	case m.To == WorkspaceMerged, m.To == WorkspaceCancelled:
 		return []Effect{{Kind: EffectCleanupWorkspace, Key: "cleanup"}}
 	}

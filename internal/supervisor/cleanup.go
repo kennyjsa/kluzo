@@ -50,7 +50,7 @@ func (s *Supervisor) cleanupNode(ctx context.Context, p effectPayload) error {
 		return err
 	}
 	if n.State == core.NodeIntegrated {
-		if err := s.deleteRemoteBranches(ctx, n); err != nil {
+		if err := s.deleteRemoteBranches(ctx, s.branch(n)); err != nil {
 			return err
 		}
 	}
@@ -69,7 +69,8 @@ func (s *Supervisor) cleanupNode(ctx context.Context, p effectPayload) error {
 // gates, the synthetic HOMEs and the build caches of the workspace, its
 // compose projects and images, the dangling images and the Docker build cache
 // above retention.docker_build_cache. A merged workspace deletes the node
-// branches left on the remote; a cancelled one keeps them and lists them in a
+// branches left on the remote and the milestone branch, which the merge on
+// main made redundant (the local one stays); a cancelled one keeps them all and lists them in a
 // notify effect, queued in the transaction that completes f, so a crash never
 // sends it twice. state.db, the logs and the download caches of the project
 // stay.
@@ -97,7 +98,7 @@ func (s *Supervisor) cleanupWorkspace(ctx context.Context, f store.Effect) error
 	var kept []string
 	switch snap.Workspace.State {
 	case core.WorkspaceMerged:
-		err = s.deleteRemoteBranches(ctx, snap.Nodes...)
+		err = s.deleteRemoteBranches(ctx, append(s.branches(snap.Nodes), s.cfg.Branch)...)
 	case core.WorkspaceCancelled:
 		kept, err = s.keptBranches(ctx, snap.Nodes)
 	}
@@ -141,14 +142,14 @@ func (s *Supervisor) branches(nodes []store.NodeRow) []string {
 	return out
 }
 
-// deleteRemoteBranches deletes the branches of the nodes on the remote, with
-// the credentials of the bot; a branch already absent counts as deleted.
-func (s *Supervisor) deleteRemoteBranches(ctx context.Context, nodes ...store.NodeRow) error {
+// deleteRemoteBranches deletes the branches on the remote, with the
+// credentials of the bot; a branch already absent counts as deleted.
+func (s *Supervisor) deleteRemoteBranches(ctx context.Context, branches ...string) error {
 	r, err := s.remote(ctx)
 	if err != nil {
 		return err
 	}
-	return s.d.Git.DeleteRemoteBranches(ctx, s.cfg.Repo, r, s.branches(nodes)...)
+	return s.d.Git.DeleteRemoteBranches(ctx, s.cfg.Repo, r, branches...)
 }
 
 // dockerWorkspace removes the Docker resources of the workspace: its compose

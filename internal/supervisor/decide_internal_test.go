@@ -76,7 +76,7 @@ func TestPersonDecisionsRespectTheSlotAndTheQueue(t *testing.T) {
 		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x"},
 		Nodes: []NewNode{{ID: a, Added: contracts.NodeAdded{IssueRef: "1", Title: "A", Areas: []string{"a"}}},
 			{ID: b, Added: contracts.NodeAdded{IssueRef: "2", Title: "B", Areas: []string{"b"}}}},
-		Edges: []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks}},
+		Edges: []core.Edge{{From: "1", To: "2", Kind: contracts.EdgeBlocks, Source: core.EdgeSourcePlan}},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -100,6 +100,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		writeJSON(w, http.StatusOK, map[string]string{"login": f.actor})
 	})
 	mux.HandleFunc("GET "+base+"/milestones/{n}", f.getMilestone)
+	mux.HandleFunc("PATCH "+base+"/milestones/{n}", f.editMilestone)
 	mux.HandleFunc("POST /graphql", f.graphql)
 	mux.HandleFunc("POST "+base+"/issues", f.createIssue)
 	mux.HandleFunc("GET "+base+"/issues/events", f.listEvents)
@@ -284,6 +285,21 @@ func (f *fakeGitHub) getMilestone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"number": m.Number, "title": m.Title, "state": m.State, "description": "about " + m.Title, "html_url": fmt.Sprintf("https://example.test/milestone/%d", n)})
+}
+
+func (f *fakeGitHub) editMilestone(w http.ResponseWriter, r *http.Request) {
+	n, _ := strconv.Atoi(r.PathValue("n"))
+	m := f.milestones[n]
+	if m == nil {
+		notFound(w)
+		return
+	}
+	var in struct{ State string }
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	if in.State != "" {
+		m.State = in.State
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"number": m.Number, "title": m.Title, "state": m.State})
 }
 
 // graphql answers the three queries of the adapter: the issues of a

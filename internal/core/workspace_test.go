@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -131,6 +132,30 @@ func TestAllIntegrated(t *testing.T) {
 	} {
 		if got := AllIntegrated(tt.nodes); got != tt.want {
 			t.Errorf("AllIntegrated(%v) = %v", tt.nodes, got)
+		}
+	}
+}
+
+// The merge on main closes the tracker milestone only when every node was
+// integrated: a cancelled node leaves an open issue in it.
+func TestWorkspaceEffectsCloseMilestone(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		to    WorkspaceState
+		nodes []NodeState
+		want  []EffectKind
+	}{
+		{"all integrated", WorkspaceMerged, []NodeState{NodeIntegrated, NodeIntegrated}, []EffectKind{EffectCloseMilestone, EffectCleanupWorkspace}},
+		{"one cancelled", WorkspaceMerged, []NodeState{NodeIntegrated, NodeCancelled}, []EffectKind{EffectCleanupWorkspace}},
+		{"no nodes", WorkspaceMerged, nil, []EffectKind{EffectCleanupWorkspace}},
+		{"cancelled workspace", WorkspaceCancelled, []NodeState{NodeIntegrated}, []EffectKind{EffectCleanupWorkspace}},
+	} {
+		var got []EffectKind
+		for _, e := range WorkspaceEffects(WorkspaceMove{From: WorkspaceReadyToMerge, To: tt.to, Trigger: TriggerMergedToMain, Milestone: MilestoneDone, Nodes: tt.nodes}) {
+			got = append(got, e.Kind)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: effects = %v, want %v", tt.name, got, tt.want)
 		}
 	}
 }

@@ -44,7 +44,7 @@ type PlanWorkspaceOutput struct {
 	Milestone string // the title, which names the workspace
 	Dir       string
 	Nodes     int
-	Warnings  []string // divergences between the plan and the area labels
+	Warnings  []string // area label divergences and plan-only edges
 }
 
 // Execute checks the plan and creates the workspace. Problems of the plan
@@ -262,6 +262,6 @@ func (u ApprovePlan) Execute(ctx context.Context, in ApprovePlanInput) error {
 	}
 	return supervisor.ApprovePlan(ctx, o.db, h.IDs, h.Clock, supervisor.PlanApproval{
 		Approved: contracts.PlanApproved{PlanVersion: g.Plan.PlanVersion, CreatedIssues: []int{}, By: by},
-		Path:     filepath.ToSlash(rel), Content: content,
+		Path:     filepath.ToSlash(rel), Content: content, SyncDependencies: g.PlanOnly,
 	})
 }

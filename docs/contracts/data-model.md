@@ -88,12 +88,14 @@ Catálogo de efeitos (`kind`). Um tipo novo entra aqui no mesmo PR que o cria:
 | `git.milestone` | workspace | cria ou adota `milestone/<nome>`; falha permanente (branches divergentes) pausa o workspace (state-machine.md) |
 | `git.rebase` / `git.merge` | nó | fila de merge (ADR 0009) |
 | `scm.open_pr` | workspace | PR `milestone → main`; grava `pr.opened` |
+| `tracker.set_dependencies` | nó | gravado pelo `approve`, um por issue com aresta de entrada só no plano; chama `SetDependencies` com todas as arestas de entrada da issue (plano e tracker), sem remover nada que o tracker já tinha, então repetir não muda nada; não bloqueia o despacho (as arestas já estão no journal) |
+| `tracker.close_milestone` | workspace | fecha a milestone do tracker (`workspace.created.milestone_ref`, guardada em `workspace.milestone_ref`) quando o workspace vira `merged` com todos os nós `integrated`; milestone já fechada é sucesso, então repetir depois de uma queda não muda nada; segue a política do outbox e não bloqueia `cleanup.workspace`; workspace sem `milestone_ref` (criado antes dela) falha permanente |
 | `cleanup.node` / `cleanup.workspace` | nó / workspace | limpeza por ciclo de vida (ADR 0025), regras abaixo |
 
 Regras da limpeza (ADR 0025):
 - O Kluzo não constrói imagens nem põe labels em imagens na v0.1: quem constrói é o projeto, pelos gates. A prova de autoria de uma imagem é o label que o próprio compose grava, `com.docker.compose.project`, com o nome de projeto que o Kluzo dá ao nó (`kluzo-<workspace>-<issue>`, minúsculo). `cleanup.node` remove as imagens do projeto do nó; `cleanup.workspace`, as de todo projeto `kluzo-<workspace>-*`. Imagem construída fora do compose (um `docker build` solto no Makefile) não tem prova de autoria: não é removida por nome, só some quando fica dangling. Os labels `kluzo.workspace` e `kluzo.node` ficam reservados para containers que o próprio Kluzo iniciar (v0.3).
 - Docker indisponível é o CLI ausente **ou** o daemon inalcançável (`docker version` sem a parte do servidor). Nos dois casos a limpeza de Docker é pulada com aviso no log e o efeito conclui; o que ficou para trás é achado depois pelo `kluzo clean`, pelos mesmos labels e nomes de projeto. Qualquer outra falha do Docker segue a política do outbox.
-- A branch do nó no remoto é apagada por `cleanup.node` quando o nó termina `integrated` (o conteúdo já está na milestone), com a credencial do bot; branch já ausente conta como sucesso. Nó `cancelled` mantém a branch remota, que é a única cópia do trabalho. `cleanup.workspace` apaga as branches remotas de nós que restarem quando o workspace termina `merged`; em `cancelled`, mantém e as lista numa notificação. Essa notificação é um efeito `notify` gravado no outbox na mesma transação que conclui o `cleanup.workspace`, nunca enviada direto, para não sair duas vezes depois de uma queda.
+- A branch do nó no remoto é apagada por `cleanup.node` quando o nó termina `integrated` (o conteúdo já está na milestone), com a credencial do bot; branch já ausente conta como sucesso. Nó `cancelled` mantém a branch remota, que é a única cópia do trabalho. `cleanup.workspace` apaga as branches remotas de nós que restarem e a branch da milestone no remoto quando o workspace termina `merged` (o merge na `main` a tornou redundante), com a credencial do bot; branch já ausente conta como sucesso e repetir o efeito não muda nada. A branch local da milestone nunca é apagada. Em `cancelled`, mantém todas as branches remotas, a da milestone inclusive, e lista as dos nós numa notificação. Essa notificação é um efeito `notify` gravado no outbox na mesma transação que conclui o `cleanup.workspace`, nunca enviada direto, para não sair duas vezes depois de uma queda.
 
 `gate_runs` após queda do processo: ao projetar um `gate.started`, uma linha `running` anterior do mesmo `(node_id, gate)` vira `interrupted`, com `finished_at` igual ao `ts` do novo evento. Nenhuma linha fica `running` para sempre.
 
@@ -104,6 +106,7 @@ CREATE TABLE workspace (                   -- uma única linha
   profile       TEXT,
   branch        TEXT NOT NULL,             -- milestone/<nome>
   base_sha      TEXT NOT NULL,             -- ponta da main na criação
+  milestone_ref TEXT,                      -- milestone no tracker (workspace.created.milestone_ref)
   head_sha      TEXT,                      -- ponta atual da branch da milestone
   plan_version  INTEGER,                   -- versão do plano aprovado
   flow_cursor   TEXT,                      -- JSON: posição nos flows upstream/closing
@@ -139,7 +142,7 @@ CREATE TABLE edges (
   from_node     TEXT NOT NULL REFERENCES nodes(id),
   to_node       TEXT NOT NULL REFERENCES nodes(id),
   kind          TEXT NOT NULL,             -- 'blocks' | 'contract' | 'conflict'
-  source        TEXT NOT NULL,             -- 'tracker' | 'plan' | 'area' | 'diff'
+  source        TEXT NOT NULL,             -- 'tracker' | 'plan' | 'area' | 'diff'; todo edge.added de blocks/contract grava 'plan' ou 'tracker'
   PRIMARY KEY (from_node, to_node, kind)
 );
 

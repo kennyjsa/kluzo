@@ -27,6 +27,17 @@ func (a *Adapter) Milestone(ctx context.Context, ref string) (ports.Milestone, e
 	return ports.Milestone{Ref: ref, Title: m.GetTitle(), Description: m.GetDescription(), State: m.GetState(), URL: m.GetHTMLURL()}, nil
 }
 
+// CloseMilestone implements ports.Tracker: setting "closed" on a closed
+// milestone changes nothing.
+func (a *Adapter) CloseMilestone(ctx context.Context, ref string) error {
+	n, err := number("milestone", ref)
+	if err != nil {
+		return err
+	}
+	_, _, err = a.gh.Issues.UpdateMilestone(ctx, a.owner, a.repo, n, gh.UpdateMilestoneRequest{State: new("closed")})
+	return a.fail("close milestone "+ref, err)
+}
+
 // MilestoneIssues implements ports.Tracker: every issue of the milestone, open
 // or closed, oldest first. Pull requests are not nodes and are skipped.
 func (a *Adapter) MilestoneIssues(ctx context.Context, ref string) ([]ports.Issue, error) {

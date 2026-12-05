@@ -41,7 +41,15 @@ func (s *Supervisor) transitionWorkspace(t *store.Tx, trigger core.WorkspaceTrig
 	if err != nil {
 		return err
 	}
-	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m}))
+	slots, err := t.NodeSlots()
+	if err != nil {
+		return err
+	}
+	nodes := make([]core.NodeState, len(slots))
+	for i, n := range slots {
+		nodes[i] = n.State
+	}
+	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m, Nodes: nodes}))
 	if err != nil {
 		return err
 	}
@@ -83,6 +91,20 @@ func (s *Supervisor) ensureMilestone(ctx context.Context) error {
 		return err
 	}
 	return s.push(ctx, branchRef(b)+":"+branchRef(b))
+}
+
+// closeMilestone runs tracker.close_milestone: the milestone of the tracker
+// the workspace delivered is closed, which is a success when it already is.
+func (s *Supervisor) closeMilestone(ctx context.Context) error {
+	snap, err := s.d.DB.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	ref := snap.Workspace.MilestoneRef
+	if ref == "" {
+		return fmt.Errorf("workspace has no tracker milestone ref: %w", ports.ErrPermanent)
+	}
+	return s.d.Tracker.CloseMilestone(ctx, ref)
 }
 
 // openPR runs the closing of v0.1: the PR milestone → main with a simple body
@@ -133,8 +155,9 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 }
 
 // prBody is the description of the PR milestone → main in v0.1: the nodes
-// integrated, the nodes not delivered (cancelled) with why, and that the
-// merge is human.
+// integrated, each with the closing word the tracker acts on at the human
+// merge, the nodes not delivered (cancelled) with why and without it, and that
+// the merge is human.
 func prBody(milestone string, nodes []store.NodeRow) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Milestone %s, delivered by Kluzo.\n\n", milestone)
@@ -142,7 +165,7 @@ func prBody(milestone string, nodes []store.NodeRow) string {
 	for _, n := range nodes {
 		switch n.State {
 		case core.NodeIntegrated:
-			fmt.Fprintf(&b, "- #%s %s (merge %s)\n", n.IssueRef, n.Title, short(n.MergedSHA))
+			fmt.Fprintf(&b, "- Closes #%s %s (merge %s)\n", n.IssueRef, n.Title, short(n.MergedSHA))
 		case core.NodeCancelled:
 			cancelled = append(cancelled, n)
 		}
