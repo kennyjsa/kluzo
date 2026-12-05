@@ -46,6 +46,8 @@ type ReportOutput struct {
 	NodesByState    []ReportCount `json:"nodes_by_state"`
 	Nodes           []ReportNode  `json:"nodes"`
 	Gates           []ReportGate  `json:"gates"`
+	// Cost is the cost and context per role and model, and the dearest sessions.
+	Cost ReportCost `json:"cost"`
 }
 
 // ReportCount is the number of nodes in a state.
@@ -64,6 +66,10 @@ type ReportNode struct {
 	Rounds  int            `json:"rounds"`
 	Time    []ReportTime   `json:"time_in_state"`
 	Returns []ReportReturn `json:"returns"`
+	// Cost is what the sessions of the node spent; ReworkCostUSD is the part
+	// spent after the first attempt and the first round.
+	Cost          ReportUsage `json:"cost"`
+	ReworkCostUSD float64     `json:"rework_cost_usd"`
 }
 
 // ReportTime is the time a node spent in a state; Reason is the reason of the
@@ -162,8 +168,10 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	}
 	sort.SliceStable(out.Nodes, func(i, j int) bool { return issueLess(out.Nodes[i].Issue, out.Nodes[j].Issue) })
 	var err error
-	out.Gates, err = gateReport(snap.GateRuns)
-	return out, err
+	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
+		return out, err
+	}
+	return out, addCost(&out, snap, events)
 }
 
 func formatReportTS(t time.Time) string {

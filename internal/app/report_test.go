@@ -65,6 +65,14 @@ func reportJournal() []store.Event {
 	tr(61, "n2", "running", "blocked", "block", 1, 0, "paused", "implementer session: auth")
 	tr(90, "n2", "blocked", "running", "unblock", 1, 0, "", "")
 	tr(100, "n2", "running", "blocked", "block", 1, 0, "paused", "paused by a person")
+	manifest := func(size int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"sizes":{"protocol":%d,"role":%d,"rules":0,"task":%d}}`, size, size/2, size/4))
+	}
+	add(31, contracts.EventSessionStarted, "n1", "ss_a", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1, Manifest: manifest(4000)})
+	add(161, contracts.EventSessionStarted, "n1", "ss_a", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1, Round: 1, Manifest: manifest(2000)})
+	add(131, contracts.EventSessionStarted, "n1", "ss_b", contracts.SessionStarted{Role: "reviewer", Model: "m2", Attempt: 1, Manifest: manifest(1000)})
+	// A session from before the manifest and the tokens existed.
+	add(51, contracts.EventSessionStarted, "n2", "ss_old", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1})
 	// The journal is in time order; the ids stay unique.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS.Before(out[j].TS) })
 	return out
@@ -78,6 +86,12 @@ func reportSnapshot() store.Snapshot {
 			{ID: "n1", IssueRef: "1", Title: "Node n1", State: "gating", Attempt: 1, Round: 2},
 			{ID: "n2", IssueRef: "2", Title: "Node n2", State: "blocked", Attempt: 1},
 			{ID: "n3", IssueRef: "3", Title: "Node n3", State: "planned"},
+		},
+		Sessions: []store.SessionRow{
+			{ID: "ss_a", NodeID: "n1", Role: "implementer", Model: "m1", Attempt: 1, Round: 0, CostUSDMicros: 1_000_000, Tokens: contracts.Tokens{Input: 100, Output: 50, CacheRead: 800, CacheCreation: 100}, Turns: 10},
+			{ID: "ss_c", NodeID: "n1", Role: "implementer", Model: "m1", Attempt: 1, Round: 1, CostUSDMicros: 500_000, Tokens: contracts.Tokens{Input: 200, Output: 20, CacheRead: 0, CacheCreation: 200}, Turns: 4},
+			{ID: "ss_b", NodeID: "n1", Role: "reviewer", Model: "m2", Attempt: 1, CostUSDMicros: 250_000, Tokens: contracts.Tokens{Input: 10, Output: 5, CacheRead: 30}, Turns: 3},
+			{ID: "ss_old", NodeID: "n2", Role: "implementer", Model: "m1", Attempt: 1, CostUSDMicros: 100_000},
 		},
 		GateRuns: []store.GateRunRow{
 			{ID: "g1", NodeID: "n1", Gate: "test", State: "failed", StartedAt: "2026-11-08T12:04:41.000Z", FinishedAt: "2026-11-08T12:04:51.000Z"},
@@ -159,5 +173,56 @@ func TestReportReadsTheJournalOfTheWorkspace(t *testing.T) {
 	}
 	if _, err := (Report{Host: e.host}).Execute(ctx, ReportInput{ConfigDir: e.dir, Milestone: "none"}); err == nil {
 		t.Error("report of a milestone without workspace succeeded")
+	}
+}
+
+// AC4: sessions without tokens and manifests (a v0.2-b journal) show null, not an error.
+func TestReportWithoutTheNewFields(t *testing.T) {
+	snap := reportSnapshot()
+	snap.Sessions = []store.SessionRow{{ID: "ss_old", NodeID: "n2", Role: "implementer", Model: "m1", Attempt: 2, CostUSDMicros: 100_000}}
+	var events []store.Event
+	for _, e := range reportJournal() {
+		if e.Kind != contracts.EventSessionStarted {
+			events = append(events, e)
+		}
+	}
+	out, err := buildReport("v1", snap, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := out.Cost.ByRole[0]
+	if r.Tokens != nil || r.CacheRate != nil || r.Prompt != nil {
+		t.Errorf("role usage = %+v, want null tokens, cache rate and prompt", r)
+	}
+	if s := out.Cost.TopSessions[0]; s.Tokens != nil || s.Turns != nil || s.CacheRate != nil {
+		t.Errorf("session = %+v", s)
+	}
+	// AC3: the second attempt is rework.
+	for _, n := range out.Nodes {
+		if n.Issue == "2" && n.ReworkCostUSD != 0.1 {
+			t.Errorf("rework = %v", n.ReworkCostUSD)
+		}
+	}
+}
+
+// AC1, AC2, AC3: cost per node, role and model, the dearest sessions and the prompt sizes.
+func TestReportCost(t *testing.T) {
+	out, err := buildReport("v1", reportSnapshot(), reportJournal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n1 := out.Nodes[0]
+	if n1.Cost.CostUSD != 1.75 || n1.ReworkCostUSD != 0.5 || n1.Cost.Tokens.Input != 310 {
+		t.Errorf("node 1 cost = %+v rework %v", n1.Cost, n1.ReworkCostUSD)
+	}
+	impl := out.Cost.ByRole[0]
+	if impl.Key != "implementer" || impl.Prompt == nil || impl.Prompt.Max != 7000 || impl.Prompt.Avg != 5250 {
+		t.Errorf("implementer usage = %+v prompt %+v", impl, impl.Prompt)
+	}
+	if got := *impl.CacheRate; got != 800.0/1400 {
+		t.Errorf("cache rate = %v", got)
+	}
+	if len(out.Cost.ByModel) != 2 || len(out.Cost.TopSessions) != 4 || out.Cost.TopSessions[0].ID != "ss_a" {
+		t.Errorf("cost = %+v", out.Cost)
 	}
 }
