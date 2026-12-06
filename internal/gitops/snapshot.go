@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // ErrTampered means a session changed the refs, the git configuration or the
@@ -31,6 +32,42 @@ type Snapshot struct {
 	// of the main checkout, the config files (nil when absent) and every
 	// entry under hooks/.
 	Files map[string]*File
+
+	// Session identifies the session that holds it, for Check (0 for none). It
+	// is bookkeeping of one process, not part of the state of the repository.
+	Session uint64
+}
+
+// flight is the sessions between Snapshot and Check (ADR 0028, D3). The
+// state of reference is taken with none in flight and shared by the ones that
+// overlap, so a session that starts while another runs does not photograph
+// the repository again, with what the other did in it.
+type flight struct {
+	mu     sync.Mutex
+	next   uint64
+	active map[uint64]error // each session in flight; the tampering another one's Check found
+	shared Snapshot
+}
+
+// enter registers a session and returns its id.
+func (f *flight) enter() uint64 {
+	f.next++
+	if f.active == nil {
+		f.active = map[uint64]error{}
+	}
+	f.active[f.next] = nil
+	return f.next
+}
+
+// leave ends a session and returns the tampering another session's Check
+// found while it ran.
+func (f *flight) leave(id uint64) error {
+	err := f.active[id]
+	delete(f.active, id)
+	if len(f.active) == 0 {
+		f.shared = Snapshot{}
+	}
+	return err
 }
 
 // File is a file of the common git dir as it was.
@@ -46,7 +83,34 @@ func (f *File) equal(o *File) bool {
 // Snapshot captures the refs, HEAD, the config files and the hooks of the
 // repository before a session. repo must be the main checkout: a linked
 // worktree is refused, because its .git file is under the agent's control.
+// While another session is in flight it returns the state that session
+// started from, which Check will still restore. Every session ends in Check
+// or Release.
 func (g *Git) Snapshot(ctx context.Context, repo string) (Snapshot, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.flight.mu.Lock()
+	defer g.flight.mu.Unlock()
+	if len(g.flight.active) == 0 {
+		snap, err := g.capture(ctx, repo)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		g.flight.shared = snap
+	}
+	snap := g.flight.shared
+	snap.Session = g.flight.enter()
+	return snap, nil
+}
+
+// Release ends a session that will not reach Check.
+func (g *Git) Release(snap Snapshot) {
+	g.flight.mu.Lock()
+	defer g.flight.mu.Unlock()
+	_ = g.flight.leave(snap.Session) // nobody is waiting for its result
+}
+
+func (g *Git) capture(ctx context.Context, repo string) (Snapshot, error) {
 	common, err := g.commonDir(ctx, repo)
 	if err != nil {
 		return Snapshot{}, err
@@ -71,16 +135,40 @@ func (g *Git) Snapshot(ctx context.Context, repo string) (Snapshot, error) {
 
 // Check compares the repository of before with before, after a session.
 // Every difference is restored and reported in an error wrapping ErrTampered;
-// a failure to restore is joined to it. The files go first and without git,
+// a failure to restore is joined to it. Tampering it finds fails every session
+// in flight at that moment: their own Check, which finds the repository
+// already restored, reports it too (ADR 0028, D3). The files go first and without git,
 // so a configuration the agent broke or made hostile is gone before git reads
-// it; then the refs. Changes to allowedRefs (full names, such as the node
-// branch) are expected and left alone.
+// it; then the refs. Changes to allowedRefs (full names) and to refs/kluzo/*
+// are expected and left alone: they are what Kluzo writes while sessions run,
+// the branch of any node of the workspace and the one of the milestone, which
+// the caller lists as they are when Check runs. That weakens the check: a
+// session that moves the branch of another node is not caught here, but the
+// merge and the gates use the commits recorded in the run.
 //
-// Kluzo's own writes to the repository while the session ran must be among
-// allowedRefs, or not happen; and no git command of Kluzo may run in the
+// No git command of Kluzo may run in the
 // repository between the end of a session and Check, since until then its
 // configuration is the agent's (Q46).
 func (g *Git) Check(ctx context.Context, before Snapshot, allowedRefs ...string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	err := g.check(ctx, before, allowedRefs)
+	g.flight.mu.Lock()
+	defer g.flight.mu.Unlock()
+	if errors.Is(err, ErrTampered) {
+		for id := range g.flight.active {
+			if id != before.Session && g.flight.active[id] == nil {
+				g.flight.active[id] = err
+			}
+		}
+	}
+	if other := g.flight.leave(before.Session); other != nil && !errors.Is(err, ErrTampered) {
+		err = errors.Join(other, err)
+	}
+	return err
+}
+
+func (g *Git) check(ctx context.Context, before Snapshot, allowedRefs []string) error {
 	common := before.CommonDir
 	if common == "" {
 		return errors.New("check: the snapshot has no git dir")
@@ -131,7 +219,7 @@ func (g *Git) Check(ctx context.Context, before Snapshot, allowedRefs ...string)
 	for _, name := range union(before.Refs, refs) {
 		was, wasOK := before.Refs[name]
 		is, isOK := refs[name]
-		if err != nil || was == is && wasOK == isOK || slices.Contains(allowedRefs, name) {
+		if err != nil || was == is && wasOK == isOK || slices.Contains(allowedRefs, name) || strings.HasPrefix(name, "refs/kluzo/") {
 			continue
 		}
 		switch {

@@ -101,7 +101,7 @@ func (g Graph) Conflicts() []Edge {
 	var out []Edge
 	for i, a := range ids {
 		for _, b := range ids[i+1:] {
-			if shareArea(g.Nodes[a].Areas, g.Nodes[b].Areas) {
+			if ShareArea(g.Nodes[a].Areas, g.Nodes[b].Areas) {
 				out = append(out, Edge{From: a, To: b, Kind: contracts.EdgeConflict})
 			}
 		}
@@ -194,28 +194,34 @@ func (g Graph) CriticalWeights() map[string]float64 {
 	return memo
 }
 
-// active reports whether a node holds a scheduler slot and its areas.
-func active(s NodeState) bool {
+// HoldsSlot reports whether a node in state s occupies a scheduler slot. A
+// blocked node does not: it waits for a person (ADR 0028, D5).
+func HoldsSlot(s NodeState) bool {
 	switch s {
 	case NodeRunning, NodeInReview, NodeGating, NodeQueued, NodeIntegrating:
 		return true
-	case NodeBlocked:
-		return true // a blocked node keeps its worktree and areas
 	}
 	return false
 }
 
+// TakesArea reports whether a node in state s holds its areas. A blocked node
+// keeps its worktree and areas, though it holds no slot.
+func TakesArea(s NodeState) bool { return HoldsSlot(s) || s == NodeBlocked }
+
 // NextToDispatch picks the nodes to start now among the ready ones (in state
 // ready, or planned with their dependencies satisfied). It fills the free slots
-// (maxParallel minus active nodes), never picks two nodes that share an area
+// (maxParallel minus the nodes that hold a slot; a blocked node holds none), never picks two nodes that share an area
 // or a node that shares an area with an active one, and prefers the heaviest
 // critical weight, then the smallest ID. The result is deterministic.
 func (g Graph) NextToDispatch(maxParallel int) []string {
 	taken := []string{}
 	slots := maxParallel
 	for _, id := range g.ids() {
-		if n := g.Nodes[id]; active(n.State) {
+		n := g.Nodes[id]
+		if HoldsSlot(n.State) {
 			slots--
+		}
+		if TakesArea(n.State) {
 			taken = append(taken, n.Areas...)
 		}
 	}
@@ -243,7 +249,7 @@ func (g Graph) NextToDispatch(maxParallel int) []string {
 			break
 		}
 		areas := g.Nodes[id].Areas
-		if shareArea(areas, taken) {
+		if ShareArea(areas, taken) {
 			continue
 		}
 		picked = append(picked, id)
@@ -322,7 +328,8 @@ func (g Graph) findCycle() []string {
 	return nil
 }
 
-func shareArea(a, b []string) bool {
+// ShareArea reports whether two area lists share an area; the shared area never counts.
+func ShareArea(a, b []string) bool {
 	for _, x := range a {
 		if x == SharedArea {
 			continue
@@ -344,12 +351,12 @@ func (g Graph) NextToIntegrate() (string, bool) {
 		switch n := g.Nodes[id]; {
 		case n.State == NodeIntegrating:
 			return "", false
-		case active(n.State) && n.State != NodeQueued:
+		case TakesArea(n.State) && n.State != NodeQueued:
 			busy = append(busy, n.Areas...)
 		}
 	}
 	for _, id := range g.ids() {
-		if n := g.Nodes[id]; n.State == NodeQueued && !shareArea(n.Areas, busy) {
+		if n := g.Nodes[id]; n.State == NodeQueued && !ShareArea(n.Areas, busy) {
 			return id, true
 		}
 	}

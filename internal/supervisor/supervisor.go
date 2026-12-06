@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/config"
@@ -95,13 +97,24 @@ type Config struct {
 	Version string
 }
 
-// Supervisor runs one workspace. Its methods are called from one goroutine.
+// Supervisor runs one workspace. The loop (Step, Run) is one goroutine; the
+// sessions and the gates it starts run in goroutines of their own, up to
+// scheduler.max_parallel at a time (ADR 0028, D2).
 type Supervisor struct {
 	d    Deps
 	cfg  Config
 	flow core.Flow
 	// polled is when the merge on main was last observed.
 	polled time.Time
+
+	mu sync.Mutex
+	// flying are the effects running in a goroutine; its size is the
+	// semaphore of the sessions and gates. failed is the first error of one.
+	flying map[string]struct{}
+	failed error
+	wg     sync.WaitGroup
+	// wake tells the loop that a goroutine ended.
+	wake chan struct{}
 }
 
 // New checks the node flow and returns the supervisor.
@@ -122,7 +135,7 @@ func New(d Deps, cfg Config) (*Supervisor, error) {
 	if cfg.Idle == 0 {
 		cfg.Idle = 5 * time.Second
 	}
-	return &Supervisor{d: d, cfg: cfg, flow: flow}, nil
+	return &Supervisor{d: d, cfg: cfg, flow: flow, flying: map[string]struct{}{}, wake: make(chan struct{}, 1)}, nil
 }
 
 // nodeFlow converts flows/node.yaml to the flow of the core.
@@ -165,11 +178,14 @@ func nodeFlow(p *config.Project) (core.Flow, error) {
 }
 
 // Run repeats Step until ctx ends, waiting Idle when there is nothing to do.
-func (s *Supervisor) Run(ctx context.Context) error {
+// It returns only after every session and gate it started has ended.
+func (s *Supervisor) Run(parent context.Context) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer func() { cancel(); s.wg.Wait() }()
 	s.cleanLogs()
 	for {
 		busy, err := s.Step(ctx)
-		if ctx.Err() != nil {
+		if parent.Err() != nil {
 			return nil // stopping: what was in flight stays pending for the restart
 		}
 		if err != nil {
@@ -204,13 +220,19 @@ func (s *Supervisor) over(ctx context.Context) (bool, error) {
 // milestone branch is ready (or pauses it when the branch failed for good),
 // marks ready the planned nodes whose dependencies are integrated, gives the
 // merge queue to the next queued node, closes the workspace when every node
-// is integrated, dispatches a ready node when no node is active
-// (max_parallel is 1 in v0.1), observes the merge on main of a workspace
-// ready to merge, and runs the next pending effect. A workspace that is not
+// is integrated, dispatches a ready node while fewer than max_parallel nodes
+// are in work, observes the merge on main of a workspace ready to merge, and
+// runs the next pending effect: a session or the gates start in a goroutine
+// (at most max_parallel at once) and Step goes on; the other effects run in
+// the loop. With nothing else to do, Step waits for a goroutine to end. A
+// workspace that is not
 // running, or whose milestone branch is not ready, starts no session, no gate
 // and no integration, but its labels, comments, notifications and cleanups
 // still go out. It reports whether it did anything.
 func (s *Supervisor) Step(ctx context.Context) (bool, error) {
+	if err := s.takeFailure(); err != nil {
+		return false, err
+	}
 	snap, err := s.d.DB.Snapshot(ctx)
 	if err != nil || snap.Workspace == nil {
 		return false, err
@@ -236,19 +258,97 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 	if busy || err != nil {
 		return busy, err
 	}
-	f, ok, err := s.next(ctx, running, w.Milestone == core.MilestoneDone)
-	if err != nil || !ok {
+	// Read before the outbox: an effect that ends in between is settled
+	// there already, so it is skipped either way.
+	flying := s.inFlight()
+	f, ok, err := s.next(ctx, running, w.Milestone == core.MilestoneDone, flying)
+	if err != nil {
 		return false, err
 	}
+	switch {
+	case !ok:
+		return s.await(ctx, len(flying) > 0)
+	case longEffect(core.EffectKind(f.Kind)):
+		s.launch(ctx, f)
+		return true, nil
+	}
 	return true, s.execute(ctx, f)
+}
+
+// longEffect reports whether an effect runs in a goroutine: a session or
+// gates, which take minutes (ADR 0028, D2).
+func longEffect(k core.EffectKind) bool { return k == core.EffectSession || k == core.EffectGates }
+
+// maxParallel is how many nodes work at once, and how many sessions and
+// gates run at once: scheduler.max_parallel, at least 1.
+func (s *Supervisor) maxParallel() int { return max(1, s.cfg.Project.Config.Scheduler.MaxParallel) }
+
+// launch runs the session or gates effect in a goroutine. The effect stays
+// pending in the outbox, as for any effect, until the goroutine settles it.
+func (s *Supervisor) launch(ctx context.Context, f store.Effect) {
+	s.mu.Lock()
+	s.flying[f.ID] = struct{}{}
+	s.mu.Unlock()
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		err := s.execute(ctx, f)
+		s.mu.Lock()
+		delete(s.flying, f.ID)
+		if err != nil && ctx.Err() == nil && s.failed == nil {
+			s.failed = err
+		}
+		s.mu.Unlock()
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}()
+}
+
+// takeFailure returns the error a goroutine ended with, once.
+func (s *Supervisor) takeFailure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.failed
+	s.failed = nil
+	return err
+}
+
+// inFlight is the effects running in a goroutine now.
+func (s *Supervisor) inFlight() map[string]struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.flying)
+}
+
+// await is the end of a Step with nothing to start. If a goroutine was
+// running when the Step looked at the outbox, it reports busy, since what the
+// goroutine ended may have queued work; while one still runs it first waits
+// for one to end, or for Idle.
+func (s *Supervisor) await(ctx context.Context, hadFlying bool) (bool, error) {
+	if !hadFlying {
+		return false, nil
+	}
+	if len(s.inFlight()) == 0 {
+		return true, nil
+	}
+	select {
+	case <-ctx.Done():
+	case <-s.wake:
+	case <-time.After(s.cfg.Idle):
+	}
+	return true, nil
 }
 
 // next picks the effect to run: the oldest that is due, except that the
 // labels and comments of an issue go out in order (an older one waiting for
 // its backoff holds the newer ones, so a stale label never wins), a
-// workspace that is not running starts no session and no gate, and the plan
-// is committed only once the milestone branch is ready.
-func (s *Supervisor) next(ctx context.Context, running, milestone bool) (store.Effect, bool, error) {
+// workspace that is not running starts no session and no gate, a session or
+// gate waits while max_parallel of them run, an effect running in a goroutine
+// is skipped (flying), and the plan is committed only once the milestone
+// branch is ready.
+func (s *Supervisor) next(ctx context.Context, running, milestone bool, flying map[string]struct{}) (store.Effect, bool, error) {
 	now := s.d.Clock.Now()
 	pending, err := s.d.DB.PendingEffects(ctx, farFuture, pendingBatch)
 	if err != nil {
@@ -260,7 +360,10 @@ func (s *Supervisor) next(ctx context.Context, running, milestone bool) (store.E
 		tracker := k == core.EffectLabel || k == core.EffectComment
 		var p effectPayload
 		_ = json.Unmarshal(f.Payload, &p) // a bad payload fails in execute
+		_, going := flying[f.ID]
 		switch {
+		case going, longEffect(k) && len(flying) >= s.maxParallel():
+			continue
 		case tracker && held[p.Issue]:
 			continue
 		case f.NextAt.After(now), !running && workEffect(k), !milestone && k == core.EffectCommitPlan:
@@ -310,8 +413,8 @@ const pendingBatch = 200
 
 // schedule applies Ready to the planned nodes the graph says are ready,
 // QueueTurn to the queued node whose turn it is, closes the workspace when
-// every node is integrated, and applies Dispatch to the next ready node when
-// no node is active.
+// every node is integrated, and applies Dispatch to the next ready node: one
+// node per turn, while fewer than max_parallel nodes hold a slot.
 func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, error) {
 	g, err := snapshotGraph(snap)
 	if err != nil {
@@ -331,12 +434,8 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, e
 	if core.AllIntegrated(nodeStates(snap.Nodes, func(n store.NodeRow) core.NodeState { return n.State })) {
 		return true, s.moveWorkspace(ctx, core.TriggerAllIntegrated)
 	}
-	for _, n := range snap.Nodes {
-		if n.State == core.NodeRunning || n.State == core.NodeInReview || n.State == core.NodeGating {
-			return false, nil
-		}
-	}
-	if next := g.NextToDispatch(1); len(next) > 0 {
+	// NextToDispatch frees the slot of a blocked node but keeps its areas.
+	if next := g.NextToDispatch(s.maxParallel()); len(next) > 0 {
 		return true, s.decide(ctx, byRef(next[0]), core.Dispatch{}, nil)
 	}
 	return false, nil
@@ -395,9 +494,9 @@ func completed(f store.Effect) settleFn {
 	return func(t *store.Tx, at time.Time) error { return t.CompleteEffect(f.ID, at) }
 }
 
-// retried schedules the next run of the effect after the backoff of run n.
-func retried(f store.Effect, n int, why string) settleFn {
-	return func(t *store.Tx, at time.Time) error { return t.RetryEffect(f.ID, why, at.Add(backoff(n))) }
+// retried schedules the next run of the effect after the wait.
+func retried(f store.Effect, wait time.Duration, why string) settleFn {
+	return func(t *store.Tx, at time.Time) error { return t.RetryEffect(f.ID, why, at.Add(wait)) }
 }
 
 // decide applies an input to a node and stores the decision in one
@@ -410,12 +509,14 @@ func retried(f store.Effect, n int, why string) settleFn {
 // the loop of kluzo run), the transaction is refused and the decision is
 // taken again on the node as it is now.
 func (s *Supervisor) decide(ctx context.Context, n store.NodeRow, in core.Input, settle settleFn, extra ...store.Event) error {
-	return s.decideRetrying(ctx, n, in, settle, false, extra...)
+	_, dispatch := in.(core.Dispatch)
+	return s.decideRetrying(ctx, n, in, settle, dispatch, extra...)
 }
 
 // decideRetrying is decide; with slot, the transaction also refuses to leave
-// the node in work while another node holds the work slot or the merge queue
-// (the decisions of a person, which the scheduler did not plan).
+// the node in work while another node holds the work slot or the merge queue,
+// or takes an area of the node (the dispatch of the loop and the retry of a
+// person).
 func (s *Supervisor) decideRetrying(ctx context.Context, n store.NodeRow, in core.Input, settle settleFn, slot bool, extra ...store.Event) error {
 	for tries := 1; ; tries++ {
 		err := s.decideOnce(ctx, n, in, settle, slot, extra...)
@@ -470,7 +571,7 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 			if err != nil {
 				return err
 			}
-			if err := slotFree(nodes, n.ID, d.Next.Node.State); err != nil {
+			if err := slotFree(nodes, n.ID, d.Next.Node.State, s.maxParallel()); err != nil {
 				return err
 			}
 		}
@@ -579,6 +680,16 @@ func backoff(n int) time.Duration {
 	return min(d, 5*time.Minute)
 }
 
+// sessionBackoff is the wait after the n-th failed run of a session: the
+// quota of the model is shared by the sessions, so a rate limit waits minutes
+// (60 s doubling, at most 10 min), the other causes as any effect (ADR 0028).
+func sessionBackoff(c ports.Cause, n int) time.Duration {
+	if c != ports.CauseRateLimit {
+		return backoff(n)
+	}
+	return min(time.Minute<<min(n-1, 9), 10*time.Minute)
+}
+
 // execute runs one effect of the outbox.
 func (s *Supervisor) execute(ctx context.Context, f store.Effect) error {
 	n, err := s.d.DB.BeginEffect(ctx, f.ID)
@@ -665,7 +776,7 @@ func (s *Supervisor) settle(ctx context.Context, f store.Effect, n int, err erro
 	case ctx.Err() != nil:
 		return ctx.Err() // stopping: the effect stays pending
 	case !ports.IsPermanent(err) && n < effectRuns:
-		return s.d.DB.Tx(ctx, func(t *store.Tx) error { return retried(f, n, err.Error())(t, now) })
+		return s.d.DB.Tx(ctx, func(t *store.Tx) error { return retried(f, backoff(n), err.Error())(t, now) })
 	}
 	var p effectPayload
 	_ = json.Unmarshal(f.Payload, &p) // best effort: the node of the event

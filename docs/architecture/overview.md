@@ -40,8 +40,8 @@ Cada workspace tem um supervisor, numa goroutine, que repete este ciclo:
 ```
 
 - Se o processo morrer entre o passo 3 e o passo 5, a retomada reexecuta os efeitos pendentes. A chave de idempotência evita duplicidade: nada de label aplicada duas vezes, comentário repetido ou merge em dobro (ADR 0013).
-- As sessões de agente e os gates rodam em goroutines próprias e devolvem o resultado como uma nova entrada.
-- Uma única goroutine por workspace aplica as entradas, em fila. Por isso o núcleo não usa locks.
+- As sessões de agente e os gates (o freshness incluído) rodam em goroutines próprias, até `scheduler.max_parallel` ao mesmo tempo, com um semáforo compartilhado ([ADR 0028](../../.agents/adr/0028-concorrencia-do-supervisor.md)). Cada goroutine grava os próprios eventos e a própria decisão em transações curtas, conferindo o nó dentro da transação; o laço não espera por ela e acorda quando ela termina. Os demais efeitos (labels, comentários, rebase, merge, limpeza) rodam no laço.
+- O núcleo não usa locks: ele não guarda estado, e `core.Apply` roda sobre o nó lido na transação (uma conexão só serializa as escritas).
 
 ## Estado
 

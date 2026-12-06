@@ -83,7 +83,7 @@ milestone_gates:
     timeout: 40m
 
 scheduler:
-  max_parallel: 3              # v0.1 ignora e roda 1
+  max_parallel: 3              # nós em trabalho e sessões e gates ao mesmo tempo; padrão embutido 1 (ADR 0028)
 
 code_map:                      # v0.3, opcional (ADR 0021)
   adapter: none                # none | cartog | lsp
