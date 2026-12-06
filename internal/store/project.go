@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
@@ -257,11 +256,7 @@ func (t *Tx) projectAreaDeviation(e Event) error {
 	if err := json.Unmarshal([]byte(raw), &areas); err != nil {
 		return fmt.Errorf("node %s: bad areas: %w", e.NodeID, err)
 	}
-	for _, a := range p.Touched {
-		if a != contracts.SharedArea && !slices.Contains(areas, a) {
-			areas = append(areas, a)
-		}
-	}
+	areas = append(areas, core.AreaDeviation(areas, p.Touched)...)
 	_, err = t.tx.ExecContext(t.ctx, `UPDATE nodes SET areas = ?, updated_at = ? WHERE id = ?`, string(jsonOf(areas)), formatTS(e.TS), e.NodeID)
 	return err
 }

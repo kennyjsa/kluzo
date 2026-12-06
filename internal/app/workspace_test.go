@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -583,5 +584,95 @@ func TestApprovalSyncsPlanOnlyEdges(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []string{"deps-3"}) {
 		t.Errorf("set_dependencies effects = %v, want one for #3", got)
+	}
+}
+
+// AC1, AC2, AC4: the status lists the areas that entered a node by
+// area.deviation apart from the declared ones (an empty list for the others),
+// reads the journal read-only, and --follow prints again when it is written.
+func TestStatusShowsTheAreaDeviation(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	in := StatusInput{ConfigDir: e.dir, Milestone: "v0.1"}
+	before, err := Status{Host: e.host}.Execute(ctx, in)
+	if err != nil || len(before.Nodes) == 0 {
+		t.Fatalf("status: %v, %+v", err, before)
+	}
+	for _, n := range before.Nodes {
+		if n.AreaDeviation == nil || len(n.AreaDeviation) != 0 {
+			t.Errorf("#%s: area_deviation = %#v, want an empty list", n.Issue, n.AreaDeviation)
+		}
+	}
+	p, err := project(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := place(e.host.fill().Env, p, e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, pl.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := db.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := snap.Nodes[0]
+	evs, err := db.Events(ctx, 0, 1)
+	if err != nil || len(evs) == 0 {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	var got []StatusOutput
+	appended := false
+	wait := func(ctx context.Context) error {
+		if appended {
+			return context.Canceled
+		}
+		appended = true
+		db, err := store.Open(ctx, pl.DB())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		hd := evs[0].Header
+		hd.ID += "-dev"
+		body := `{"declared":["a"],"touched":["zdev","a","` + contracts.SharedArea + `","bdev"],"files":["x"]}`
+		return db.Tx(ctx, func(x *store.Tx) error {
+			_, err := x.Append(store.Event{Header: hd, NodeID: node.ID, Kind: contracts.EventAreaDeviation, Payload: []byte(body)})
+			return err
+		})
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err = FollowStatus{Host: e.host, Wait: func(c context.Context) error {
+		if err := wait(c); err != nil && !errors.Is(err, context.Canceled) {
+			return err
+		}
+		if appended && len(got) == 2 {
+			cancel()
+		}
+		return nil
+	}}.Execute(cctx, in, func(s StatusOutput) error { got = append(got, s); return nil })
+	if err != nil || len(got) != 2 {
+		t.Fatalf("follow: err = %v, prints = %d, want 2", err, len(got))
+	}
+	for _, n := range got[1].Nodes {
+		want := []string{}
+		if n.Issue == node.IssueRef {
+			want = []string{"bdev", "zdev"}
+		}
+		if !reflect.DeepEqual(n.AreaDeviation, want) {
+			t.Errorf("#%s: area_deviation = %v, want %v", n.Issue, n.AreaDeviation, want)
+		}
+		if n.Issue == node.IssueRef && slices.Contains(n.Areas, "zdev") {
+			t.Errorf("declared areas %v hold the deviation", n.Areas)
+		}
 	}
 }
