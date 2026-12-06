@@ -113,7 +113,7 @@ references:                      # F33 parte 1: leitura recomendada, listada no 
   - { path: "docs/architecture/packages.md" }
 
 retention:
-  logs: 90d                      # logs de sessão e de gate
+  logs: 90d                      # logs de sessão e de gate: compactados (.gz) após metade do prazo, removidos após o prazo; vazio é 90d, 0d desliga
   disk_warn: 20GB                # aviso do doctor
   docker_build_cache: 10GB       # limite do cache de build no fechamento; off desliga
 
