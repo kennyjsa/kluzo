@@ -70,7 +70,7 @@ func TestTestMovedBetweenFiles(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []string
-			for _, v := range policy.CheckChanges(tt.changes) {
+			for _, v := range policy.CheckChanges(tt.changes).Violations {
 				got = append(got, v.Path+": "+v.Reason)
 			}
 			if len(got) != len(tt.want) {
@@ -97,9 +97,63 @@ func TestPairMovesOrderIndependent(t *testing.T) {
 
 func violationPaths(cs []Change) []string {
 	var out []string
-	for _, v := range policy.CheckChanges(cs) {
+	for _, v := range policy.CheckChanges(cs).Violations {
 		out = append(out, v.Path)
 	}
 	slices.Sort(out)
 	return out
+}
+
+// A test replaced in a kept file (ADR 0027, case 2), by table: with as many
+// added as removed or more the file is listed; with fewer, every removed one is
+// a violation.
+func TestTestReplaced(t *testing.T) {
+	type repl struct {
+		form    string
+		removed []string
+		added   []string
+	}
+	for _, tt := range []struct {
+		name       string
+		changes    []Change
+		want       []repl
+		violations int
+	}{
+		{"renamed", []Change{file("a_test.go", []string{"func TestOld(t *testing.T) {"}, []string{"func TestNew(t *testing.T) {"})}, []repl{{"go-test", []string{"func TestOld(t *testing.T) {"}, []string{"func TestNew(t *testing.T) {"}}}, 0},
+		{"rewritten with more tests", []Change{file("a_test.go", []string{"func TestOld(t *testing.T) {"}, []string{"func TestA(t *testing.T) {", "func TestB(t *testing.T) {"})}, []repl{{"go-test", []string{"func TestOld(t *testing.T) {"}, []string{"func TestA(t *testing.T) {", "func TestB(t *testing.T) {"}}}, 0},
+		{"two removed, one added", []Change{file("a_test.go", []string{"func TestA(t *testing.T) {", "func TestB(t *testing.T) {"}, []string{"func TestC(t *testing.T) {"})}, nil, 2},
+		{"@Test swapped in the file", []Change{file("ATest.java", []string{"@Test", "  void old() {"}, []string{"@Test", "  void fresh() {"})}, nil, 0},
+		{"@Test marker removed and added with other text", []Change{file("ATest.java", []string{"  @Test"}, []string{"@Test(timeout = 1)"})}, []repl{{"junit", []string{"@Test"}, []string{"@Test(timeout = 1)"}}}, 0},
+		{"another form does not make up", []Change{file("a_test.go", []string{"func TestOld(t *testing.T) {"}, []string{"func BenchmarkNew(b *testing.B) {"})}, nil, 1},
+		{"a moved test does not count as added", []Change{file("a_test.go", []string{"func TestX(t *testing.T) {"}, nil), file("b_test.go", []string{"func TestOld(t *testing.T) {"}, []string{"func TestX(t *testing.T) {"})}, nil, 1},
+		{"only additions", []Change{file("a_test.go", nil, []string{"func TestNew(t *testing.T) {"})}, nil, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res := policy.CheckChanges(tt.changes)
+			var got []repl
+			for _, r := range res.Replaced {
+				got = append(got, repl{r.Form, r.Removed, r.Added})
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("replaced = %+v, want %+v", got, tt.want)
+			}
+			for i := range got {
+				if got[i].form != tt.want[i].form || !slices.Equal(got[i].removed, tt.want[i].removed) || !slices.Equal(got[i].added, tt.want[i].added) {
+					t.Errorf("replaced %d = %+v, want %+v", i, got[i], tt.want[i])
+				}
+			}
+			if len(res.Violations) != tt.violations {
+				t.Errorf("violations = %+v, want %d", res.Violations, tt.violations)
+			}
+		})
+	}
+}
+
+// The moves are reported for the journal.
+func TestMovedListed(t *testing.T) {
+	fn := "func TestX(t *testing.T) {"
+	res := policy.CheckChanges([]Change{file("a_test.go", []string{fn}, nil), file("b_test.go", nil, []string{fn})})
+	if len(res.Moved) != 1 || res.Moved[0] != (Move{From: "a_test.go", To: "b_test.go", Decl: fn}) {
+		t.Errorf("moved = %+v", res.Moved)
+	}
 }

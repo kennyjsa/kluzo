@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -120,6 +121,10 @@ type Run struct {
 	// set until the reviewer judges them, through fast gate retries.
 	Rejected bool
 	Ready    bool // the node reached the merge queue
+	// Replaced are the tests the attempt replaced, as of the last
+	// implementer round (ADR 0027); a later round that undoes the swap
+	// leaves it empty.
+	Replaced []contracts.ReplacedFile `json:",omitempty"`
 	// Tip is the milestone tip the node branch was rebased on, while the
 	// node integrates.
 	Tip string `json:",omitempty"`
@@ -173,6 +178,9 @@ type SessionDone struct {
 	// raises itself (a new lint suppression), without ids.
 	Proposal []ProposalChange
 	Auto     []Finding
+	// Replaced are the tests the attempt renamed or rewrote in test files it
+	// kept (ADR 0027): they do not block the node.
+	Replaced []contracts.ReplacedFile
 }
 
 // SessionRetry is a session that failed with a retryable cause and will run
@@ -504,6 +512,7 @@ func (d *decider) implemented(in SessionDone) error {
 		r.Base = in.Base
 	}
 	r.Fresh, r.GateFailures, r.Integration = false, nil, nil
+	r.Replaced = in.Replaced
 	n := d.node()
 	r.Findings = r.Findings.SyncAuto(n.Attempt, n.Round+1, in.Auto)
 	if len(in.Proposal) > 0 {

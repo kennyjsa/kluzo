@@ -51,7 +51,7 @@ func TestEventsMatchContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := regexp.MustCompile("(?m)^\\| `([a-z.]+)` \\| `\\{([^}]*)\\}`")
+	row := regexp.MustCompile("(?m)^\\| `([a-z_.]+)` \\| `\\{([^}]*)\\}`")
 	documented := map[string][]string{}
 	for _, m := range row.FindAllStringSubmatch(string(doc), -1) {
 		var fields []string
@@ -76,6 +76,7 @@ func TestEventsMatchContract(t *testing.T) {
 		EventMergeRebased:        MergeRebased{},
 		EventMergeFreshness:      MergeFreshness{},
 		EventAreaDeviation:       AreaDeviation{},
+		EventTestReplaced:        TestReplaced{},
 		EventNodeFlow:            NodeFlow{},
 		EventEffectFailed:        EffectFailed{},
 		EventEffectRetried:       EffectRetried{},

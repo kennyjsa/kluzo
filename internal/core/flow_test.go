@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -400,6 +401,34 @@ func TestFlowGuaranteesAfterTheRound(t *testing.T) {
 					t.Errorf("open %+v, node %+v (max_rounds 2: the rounds are over)", open, s.Node)
 				}
 			}},
+		{"a replaced test is kept with a proposal", []Input{Dispatch{}, func() SessionDone {
+			d := implDone(0)
+			d.Replaced = []contracts.ReplacedFile{{Path: "a_test.go", Form: "go-test", Removed: []string{"func TestA("}, Added: []string{"func TestB("}}}
+			d.Proposal = []ProposalChange{{Path: "b_test.go", Reason: "a test was removed"}}
+			return d
+		}()}, func(t *testing.T, s NodeFlow, _ []Decision) {
+			if s.Node.BlockedReason != BlockedProposal || len(s.Run.Replaced) != 1 || s.Run.Replaced[0].Path != "a_test.go" {
+				t.Errorf("node %+v, replaced %+v", s.Node, s.Run.Replaced)
+			}
+		}},
+		{"a later round that undoes the swap clears the list", []Input{Dispatch{}, func() SessionDone {
+			d := implDone(0)
+			d.Replaced = []contracts.ReplacedFile{{Path: "a_test.go", Form: "go-test"}}
+			return d
+		}(), gates(1, ports.GatePassed), review(2, true, blockingFinding), implDone(0)}, func(t *testing.T, s NodeFlow, _ []Decision) {
+			if s.Node.State != NodeRunning || len(s.Run.Replaced) != 0 {
+				t.Errorf("node %+v, replaced %+v", s.Node, s.Run.Replaced)
+			}
+		}},
+		{"a replaced test does not block the node", []Input{Dispatch{}, func() SessionDone {
+			d := implDone(0)
+			d.Replaced = []contracts.ReplacedFile{{Path: "a_test.go", Form: "go-test"}}
+			return d
+		}()}, func(t *testing.T, s NodeFlow, _ []Decision) {
+			if s.Node.State != NodeRunning || len(s.Run.Replaced) != 1 {
+				t.Errorf("node %+v, replaced %+v", s.Node, s.Run.Replaced)
+			}
+		}},
 		{"fixed in the next round", []Input{Dispatch{}, withAuto(0, suppression), gates(1, ports.GatePassed), review(2, true),
 			withAuto(0), gates(1, ports.GatePassed), reviewPrev(2, "F1"), gates(3, ports.GatePassed)},
 			func(t *testing.T, s NodeFlow, _ []Decision) {

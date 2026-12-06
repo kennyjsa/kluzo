@@ -146,7 +146,7 @@ func TestCheckChanges(t *testing.T) {
 		{Path: "docs/x.md"},
 	})
 	var paths []string
-	for _, v := range got {
+	for _, v := range got.Violations {
 		if v.Rule != RuleProtectedPath || v.Reason == "" {
 			t.Errorf("violation = %+v", v)
 		}

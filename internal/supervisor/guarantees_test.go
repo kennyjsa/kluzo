@@ -217,6 +217,88 @@ func TestGuaranteesAfterTheRound(t *testing.T) {
 	}
 }
 
+// A test renamed or rewritten in a kept file does not stop the node: the
+// round is journaled as guard.test_replaced (ADR 0027), with the lines redacted
+// and cut, and the node keeps the list until a round undoes the swap.
+func TestTestReplacedIsJournaled(t *testing.T) {
+	old := "package agenda\n\nimport \"testing\"\n\nfunc TestList(t *testing.T) {}\n\nfunc TestOther(t *testing.T) {}\n"
+	prepare := func(repo string) {
+		onMilestone(t, repo, map[string]string{"agenda_test.go": old, "other_test.go": "package agenda\n\nfunc TestMoved(t *testing.T) {}\n"})
+	}
+	renamed := strings.Replace(old, "TestList", "TestListAll", 1)
+	secret := "ghp_" + strings.Repeat("a", 30)
+	long := "func TestRewritten" + strings.Repeat("x", 400) + "(t *testing.T) { _ = \"" + secret + "\" }"
+	impl := func(files map[string]string, remove ...string) step {
+		return step{role: core.RoleImplementer, files: files, remove: remove, results: []any{implemented()}}
+	}
+	t.Run("renamed, moved and rewritten", func(t *testing.T) {
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			impl(map[string]string{"agenda.go": "package agenda\n", "agenda_test.go": strings.Replace(renamed, "func TestOther(t *testing.T) {}", long, 1),
+				"other_test.go": "package agenda\n", "moved_test.go": "package agenda\n\nfunc TestMoved(t *testing.T) {}\n"}),
+			rev(reviewed(true, nil)))
+		e.drain()
+		n, r := e.nodeRow()
+		if n.State != core.NodeIntegrated {
+			t.Fatalf("node %s/%s, moves %v", n.State, n.BlockedReason, e.moves())
+		}
+		evs := e.events(contracts.EventTestReplaced)
+		if len(evs) != 1 {
+			t.Fatalf("guard.test_replaced events = %d", len(evs))
+		}
+		var got contracts.TestReplaced
+		if err := json.Unmarshal(evs[0].Payload, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Attempt != n.Attempt || got.Round != 1 || len(got.Files) != 1 || got.Files[0].Path != "agenda_test.go" || got.Files[0].Form != "go-test" {
+			t.Fatalf("payload = %+v", got)
+		}
+		f := got.Files[0]
+		if len(f.Removed) != 2 || len(f.Added) != 2 || f.Added[0] != "func TestListAll(t *testing.T) {}" {
+			t.Errorf("lines = %q -> %q", f.Removed, f.Added)
+		}
+		if l := f.Added[1]; len([]rune(l)) != 300 || strings.Contains(l, secret) {
+			t.Errorf("long line not cut to 300 runes: %d", len([]rune(l)))
+		}
+		if len(got.Moved) != 1 || got.Moved[0] != (contracts.MovedTest{From: "other_test.go", To: "moved_test.go", Decl: "func TestMoved(t *testing.T) {}"}) {
+			t.Errorf("moved = %+v", got.Moved)
+		}
+		if len(r.Replaced) != 1 || r.Replaced[0].Path != "agenda_test.go" {
+			t.Errorf("run.Replaced = %+v", r.Replaced)
+		}
+	})
+	t.Run("a secret in a line is masked", func(t *testing.T) {
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			impl(map[string]string{"agenda.go": "package agenda\n", "agenda_test.go": strings.Replace(old, "func TestList(t *testing.T) {}", "func TestList2(t *testing.T) { _ = \""+secret+"\" }", 1)}),
+			rev(reviewed(true, nil)))
+		e.drain()
+		evs := e.events(contracts.EventTestReplaced)
+		if len(evs) != 1 || strings.Contains(string(evs[0].Payload), secret) || !strings.Contains(string(evs[0].Payload), "[REDACTED]") {
+			t.Errorf("events = %d, payload %s", len(evs), evs[0].Payload)
+		}
+	})
+	t.Run("a replacement with a removal is a proposal and is journaled", func(t *testing.T) {
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			impl(map[string]string{"agenda.go": "package agenda\n", "agenda_test.go": renamed}, "other_test.go"))
+		e.drain()
+		proposal("other_test.go is a test file and was deleted")(t, e)
+		if len(e.events(contracts.EventTestReplaced)) != 1 {
+			t.Errorf("guard.test_replaced events = %d", len(e.events(contracts.EventTestReplaced)))
+		}
+	})
+	t.Run("a later round that undoes the swap leaves the list empty", func(t *testing.T) {
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			impl(map[string]string{"agenda.go": "package agenda\n", "agenda_test.go": renamed}),
+			rev(reviewed(true, nil, bug)),
+			step{role: core.RoleImplementer, files: map[string]string{"agenda_test.go": old}, results: []any{implemented(response("F1", "fixed"))}},
+			rev(reviewed(true, []map[string]any{previous("F1", "resolved")})))
+		e.drain()
+		n, r := e.nodeRow()
+		if n.State != core.NodeIntegrated || len(r.Replaced) != 0 || len(e.events(contracts.EventTestReplaced)) != 1 {
+			t.Errorf("node %s, replaced %+v, events %d, moves %v", n.State, r.Replaced, len(e.events(contracts.EventTestReplaced)), e.moves())
+		}
+	})
+}
+
 // proposal checks a node blocked for a proposal, with proposal.created and the
 // reason in the comment.
 func proposal(reason string) func(t *testing.T, e *env) {
