@@ -449,8 +449,12 @@ func validateEnvAllow(r report, path string, names, secrets []string) {
 
 // validateReferences checks the shape of a references list: a path or glob
 // relative to the repository, never absolute and never leaving it with "..".
+// A note written as a one-line block scalar (note: |) ends in a line break,
+// which is trimmed in place; a break inside the note is an error.
 func validateReferences(r report, key string, refs []Reference) {
-	for i, ref := range refs {
+	for i := range refs {
+		ref := &refs[i]
+		ref.Note = strings.TrimRight(ref.Note, "\r\n")
 		if strings.ContainsAny(ref.Note, "\r\n") {
 			r.add(join(idx(key, i), "note"), "must be a single line")
 		}
