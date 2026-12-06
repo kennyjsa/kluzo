@@ -30,12 +30,12 @@ Regras:
 | 0017 | [Critérios para aceitar dependências](0017-criterios-de-dependencias.md) | aceito |
 | 0018 | [Modelo de segurança dos agentes](0018-modelo-de-seguranca.md) | aceito |
 | 0019 | [Montagem do prompt em três segmentos, com fronteira de confiança única](0019-montagem-do-prompt.md) | aceito |
-| 0020 | [Garantias aplicadas em código, não pedidas no prompt](0020-garantias-fora-do-prompt.md) | aceito (item 2 alterado pelo 0027 e pelo 0030) |
+| 0020 | [Garantias aplicadas em código, não pedidas no prompt](0020-garantias-fora-do-prompt.md) | aceito (item 2 alterado pelo 0027) |
 | 0021 | [MCP do Kluzo como camada de contexto, com o mapa de código atrás de um port](0021-mcp-como-camada-de-contexto.md) | aceito |
 | 0022 | [Memória do projeto: só o Kluzo grava, e só o que o humano aprovou](0022-memoria-do-projeto.md) | aceito |
 | 0023 | [Papéis padrão do implementer e do reviewer, com veredito derivado pelo Kluzo](0023-papeis-padrao.md) | aceito |
 | 0024 | [Adaptador do Claude Code: modo restrito, ambiente sintético e regras do projeto injetadas pelo Kluzo](0024-adaptador-claude-code.md) | aceito |
 | 0025 | [Recursos do workspace: caches compartilhados por projeto e limpeza determinística](0025-recursos-e-limpeza.md) | aceito |
 | 0026 | [Uma versão do Go fixada para build, teste e dist](0026-versao-unica-do-go.md) | aceito |
-| 0027 | [O que conta como remoção de teste](0027-o-que-conta-como-remocao-de-teste.md) | aceito (seção 3 alterada pelo 0030) |
-| 0030 | [Teste removido ou desativado é julgado no review, não por proposta humana](0030-teste-removido-julgado-no-review.md) | proposto |
+| 0027 | [O que conta como remoção de teste](0027-o-que-conta-como-remocao-de-teste.md) | aceito |
+| 0030 | [Teste removido ou desativado é julgado no review, não por proposta humana](0030-teste-removido-julgado-no-review.md) | proposto (adiado) |

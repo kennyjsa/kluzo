@@ -1,6 +1,6 @@
 # 0027. O que conta como remoção de teste
 
-- Status: aceito (seção 3 alterada pelo 0030)
+- Status: aceito
 - Data: 2026-12-05
 - Origem: paradas do run da v0.2-b (issues #14 e #19). **Altera** o segundo subitem do item 2 do [ADR 0020](0020-garantias-fora-do-prompt.md), que passa a `aceito (item 2 alterado pelo 0027)`.
 
