@@ -441,6 +441,26 @@ func TestFollowStatus(t *testing.T) {
 		}
 	})
 
+	t.Run("an error reading the journal that is not Ctrl-C is returned", func(t *testing.T) {
+		// An append moves the journal pages into the WAL; garbage over the WAL
+		// frames makes the next LastSeq read a malformed database.
+		wait := func(context.Context) error {
+			appendEv("note.b", "{}")
+			raw, err := os.ReadFile(dbPath + "-wal")
+			if err != nil {
+				return err
+			}
+			for i := 32; i < len(raw); i++ {
+				raw[i] = 0xFF
+			}
+			return os.WriteFile(dbPath+"-wal", raw, 0o600)
+		}
+		err := FollowStatus{Host: e.host, Wait: wait}.Execute(ctx, in, func(StatusOutput) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "read last seq") {
+			t.Errorf("err = %v, want the LastSeq error", err)
+		}
+	})
+
 	t.Run("returns nil after the first print at a final state", func(t *testing.T) {
 		for _, to := range []core.WorkspaceState{core.WorkspaceCancelled, core.WorkspaceFailed, core.WorkspaceMerged, core.WorkspaceArchived} {
 			st, err := Status{Host: e.host}.Execute(ctx, in)

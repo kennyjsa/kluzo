@@ -353,3 +353,37 @@ func TestCheckReferencesAgainstTheBaseCommit(t *testing.T) {
 		t.Errorf("no line in %v", errs[0])
 	}
 }
+
+// A one-line `note: |` ends in a line break that is trimmed, in kluzo.yaml and
+// in the role frontmatter alike.
+func TestReferenceNoteBlockScalar(t *testing.T) {
+	dir := fixture(t, "")
+	cfgFile := filepath.Join(dir, "kluzo.yaml")
+	data, err := os.ReadFile(cfgFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := "\nreferences:\n  - path: docs/contracts/\n    note: |\n      contracts rule\n"
+	if err := os.WriteFile(cfgFile, append(data, extra...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	roleFile := filepath.Join(dir, "roles", "implementer.md")
+	role, err := os.ReadFile(roleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := "\nreferences:\n  - path: docs/development.md\n    note: |\n      Definition of Done\nmcp:"
+	if err := os.WriteFile(roleFile, []byte(strings.Replace(string(role), "\nmcp:", block, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Config.References[len(p.Config.References)-1].Note; got != "contracts rule" {
+		t.Errorf("kluzo.yaml note = %q", got)
+	}
+	if got := p.Roles["implementer"].References[0].Note; got != "Definition of Done" {
+		t.Errorf("role note = %q", got)
+	}
+}
