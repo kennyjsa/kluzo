@@ -20,6 +20,8 @@ var identity = []string{"-c", "user.name=Kluzo", "-c", "user.email=kluzo@localho
 // repository registered it, never through the .git file of the worktree,
 // which the agent controls.
 func (g *Git) Commit(ctx context.Context, repo, worktree, message string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	dir, err := g.worktreeGitDir(ctx, repo, worktree)
 	if err != nil {
 		return "", err

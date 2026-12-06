@@ -23,6 +23,8 @@ type WorktreeSpec struct {
 // at Path on Branch is accepted, and an existing Branch without a worktree is
 // checked out as it is. A missing Base wraps ports.ErrNotFound.
 func (g *Git) AddWorktree(ctx context.Context, s WorktreeSpec) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	base := "refs/heads/" + s.Base
 	tip, ok, err := g.resolve(ctx, s.Repo, base+"^{commit}")
 	if err != nil {
@@ -71,6 +73,8 @@ func (g *Git) AddWorktree(ctx context.Context, s WorktreeSpec) (string, error) {
 // Either may already be gone. A locked worktree is removed too: the lock may
 // have been set by the agent.
 func (g *Git) RemoveWorktree(ctx context.Context, repo, path, branch string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if err := g.RemoveCheckout(ctx, repo, path); err != nil {
 		return err
 	}
