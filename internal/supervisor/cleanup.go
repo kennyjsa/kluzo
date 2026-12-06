@@ -1,11 +1,17 @@
 package supervisor
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/docker"
@@ -19,6 +25,107 @@ import (
 
 // defaultBuildCache is retention.docker_build_cache when it is not set.
 const defaultBuildCache = "10GB"
+
+// defaultLogDays is retention.logs when it is not set.
+const defaultLogDays = 90
+
+// cleanLogs applies retention.logs to the logs of sessions and of gates, and
+// logs a failure: a log that cannot be cleaned never fails the run.
+func (s *Supervisor) cleanLogs() {
+	l := s.layout()
+	err := pruneLogs(s.cfg.Project.Config.Retention.Logs, s.d.Clock.Now(), l.SessionLogs(), l.GateLogs())
+	if err != nil {
+		s.d.Log.Warn("the cleanup of the logs failed", "workspace", s.cfg.Workspace, "err", err)
+	}
+}
+
+// pruneLogs applies retention.logs (days, like 90d; empty is 90d, 0d turns it
+// off) to the files of dirs: one older than half the term is compressed to
+// .gz, one older than the term, compressed or not, is removed. It looks at
+// the modification time only, and never leaves its dirs.
+func pruneLogs(retention string, now time.Time, dirs ...string) error {
+	days := defaultLogDays
+	if retention != "" {
+		n, err := strconv.Atoi(strings.TrimSuffix(retention, "d"))
+		if err != nil {
+			return fmt.Errorf("retention.logs %q is not a duration in days", retention)
+		}
+		days = n
+	}
+	if days == 0 {
+		return nil
+	}
+	term := time.Duration(days) * 24 * time.Hour
+	var errs []error
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		for _, e := range entries {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			if err := pruneLog(filepath.Join(dir, e.Name()), now, term); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// pruneLog removes or compresses one log by its age.
+func pruneLog(path string, now time.Time, term time.Duration) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	age := now.Sub(info.ModTime())
+	switch {
+	case age > term:
+		return os.Remove(path)
+	case age > term/2 && filepath.Ext(path) != ".gz":
+		return compressLog(path, info.ModTime())
+	}
+	return nil
+}
+
+// compressLog replaces a file with its .gz, which keeps the modification time
+// so the file still ages toward the removal.
+func compressLog(path string, mod time.Time) (err error) {
+	in, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	tmp := path + ".gz.tmp"
+	out, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	zw := gzip.NewWriter(out)
+	_, err = io.Copy(zw, in)
+	if cerr := zw.Close(); err == nil {
+		err = cerr
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chtimes(tmp, mod, mod)
+	}
+	if err == nil {
+		err = os.Rename(tmp, path+".gz")
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Remove(path)
+}
 
 // gatesCheckout is the clean checkout the gates of a node run in.
 func (s *Supervisor) gatesCheckout(n store.NodeRow) string {
@@ -72,7 +179,7 @@ func (s *Supervisor) cleanupNode(ctx context.Context, p effectPayload) error {
 // branches left on the remote and the milestone branch, which the merge on
 // main made redundant (the local one stays); a cancelled one keeps them all and lists them in a
 // notify effect, queued in the transaction that completes f, so a crash never
-// sends it twice. state.db, the logs and the download caches of the project
+// sends it twice. It also applies retention.logs to the logs of sessions and gates. state.db and the download caches of the project
 // stay.
 func (s *Supervisor) cleanupWorkspace(ctx context.Context, f store.Effect) error {
 	snap, err := s.d.DB.Snapshot(ctx)
@@ -86,6 +193,7 @@ func (s *Supervisor) cleanupWorkspace(ctx context.Context, f store.Effect) error
 		}
 		names = append(names, sessionenv.ComposeProject(s.cfg.Workspace, n.IssueRef))
 	}
+	s.cleanLogs()
 	l := s.layout()
 	for _, d := range append([]string{l.Worktrees(), l.Gates()}, l.Leftovers()...) {
 		if err := os.RemoveAll(d); err != nil {

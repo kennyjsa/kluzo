@@ -166,6 +166,7 @@ func nodeFlow(p *config.Project) (core.Flow, error) {
 
 // Run repeats Step until ctx ends, waiting Idle when there is nothing to do.
 func (s *Supervisor) Run(ctx context.Context) error {
+	s.cleanLogs()
 	for {
 		busy, err := s.Step(ctx)
 		if ctx.Err() != nil {
