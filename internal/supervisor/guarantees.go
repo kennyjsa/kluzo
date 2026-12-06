@@ -13,7 +13,10 @@ import (
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/guard"
+	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/platform/text"
 	"github.com/kennyjsa/kluzo/internal/ports"
+	"github.com/kennyjsa/kluzo/internal/store"
 )
 
 // configFile is the configuration the gates are frozen from.
@@ -41,19 +44,22 @@ func (s *Supervisor) frozen(ctx context.Context, base string) (*config.Config, e
 // attempt (base..head), with the rules of guard: the violations that need a
 // human become the changes of a proposal, the suppressions automatic
 // findings. A change a person already approved for the node, on the same path
-// with the same content, is an exception and passes (v0.1 item 10b).
-func (s *Supervisor) checkWork(ctx context.Context, node, base, head string) ([]core.ProposalChange, []core.Finding, error) {
+// with the same content, is an exception and passes (v0.1 item 10b). The
+// tests the attempt replaced go to done.Replaced and, with the moved ones, to
+// the guard.test_replaced event it returns, kept even when the round is a
+// proposal (ADR 0027).
+func (s *Supervisor) checkWork(ctx context.Context, n store.NodeRow, base, head string, done *core.SessionDone) ([]store.Event, error) {
 	frozen, err := s.frozen(ctx, base)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	approved, err := s.exceptions(ctx, node)
+	approved, err := s.exceptions(ctx, n.ID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	files, err := s.d.Git.Diff(ctx, s.cfg.Repo, base, head)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	changes := make([]guard.Change, len(files))
 	for i, f := range files {
@@ -66,22 +72,53 @@ func (s *Supervisor) checkWork(ctx context.Context, node, base, head string) ([]
 		}
 	}
 	policy := guard.Policy{ProtectedPaths: frozen.ProtectedPaths}
-	var proposal []core.ProposalChange
-	var auto []core.Finding
-	for _, v := range policy.CheckChanges(changes) {
+	res := policy.CheckChanges(changes)
+	for _, v := range res.Violations {
 		if v.Proposal() {
 			hash, err := s.contentHash(ctx, head, v.Path)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if !approved[exception{v.Path, hash}] {
-				proposal = append(proposal, core.ProposalChange{Path: v.Path, Reason: v.Reason, Hash: hash})
+				done.Proposal = append(done.Proposal, core.ProposalChange{Path: v.Path, Reason: v.Reason, Hash: hash})
 			}
 			continue
 		}
-		auto = append(auto, core.Finding{Category: "style", File: v.Path, Line: v.Line, Message: v.Reason, Check: lintCheck(frozen)})
+		done.Auto = append(done.Auto, core.Finding{Category: "style", File: v.Path, Line: v.Line, Message: v.Reason, Check: lintCheck(frozen)})
 	}
-	return proposal, auto, nil
+	if len(res.Replaced) == 0 {
+		return nil, nil
+	}
+	return []store.Event{testReplaced(n, res, done)}, nil
+}
+
+// lineMax is the longest line of a replaced test the journal keeps.
+const lineMax = 300
+
+// testReplaced is the guard.test_replaced of a round. Its lines are test
+// code written by the agent: they are redacted, then cut. The round is the
+// one the core counts the findings by. It leaves the files in done.Replaced.
+func testReplaced(n store.NodeRow, res guard.Result, done *core.SessionDone) store.Event {
+	redactor := redact.New()
+	lines := func(in []string) []string {
+		out := make([]string, len(in))
+		for i, l := range in {
+			out[i] = text.Clip(redactor.String(l), lineMax, text.Ellipsis)
+		}
+		return out
+	}
+	one := func(l string) string { return lines([]string{l})[0] }
+	body := contracts.TestReplaced{Attempt: n.Attempt, Round: n.Round + 1, Files: []contracts.ReplacedFile{}, Moved: []contracts.MovedTest{}}
+	for _, r := range res.Replaced {
+		f := contracts.ReplacedFile{Path: r.Path, Form: r.Form, Removed: lines(r.Removed), Added: lines(r.Added)}
+		body.Files = append(body.Files, f)
+	}
+	done.Replaced = body.Files
+	for _, m := range res.Moved {
+		body.Moved = append(body.Moved, contracts.MovedTest{From: m.From, To: m.To, Decl: one(m.Decl)})
+	}
+	payload, _ := json.Marshal(body) // plain data
+	return store.Event{Kind: contracts.EventTestReplaced, Payload: payload}
 }
 
 // exception is a change a person approved: a path with a content.

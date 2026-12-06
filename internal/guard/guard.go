@@ -119,17 +119,20 @@ func (p Policy) Check(c Call) Decision {
 	return Decision{Allowed: true}
 }
 
-// CheckChanges judges the files the attempt changed; a test moved from one
-// test file to another is not a removal (ADR 0027).
-func (p Policy) CheckChanges(changes []Change) []Violation {
-	var out []Violation
-	rules := changeRules(pairMoves(changes))
+// CheckChanges judges the files the attempt changed. A test moved from one
+// test file to another is not a removal, and neither is a test replaced in the
+// same file by as many or more of the same form; both are reported apart from
+// the violations (ADR 0027).
+func (p Policy) CheckChanges(changes []Change) Result {
+	m := pairMoves(changes)
+	res := Result{Replaced: replacements(changes, m), Moved: m.list}
+	rules := changeRules(m)
 	for _, ch := range changes {
 		for _, r := range rules {
-			out = append(out, r(p, ch)...)
+			res.Violations = append(res.Violations, r(p, ch)...)
 		}
 	}
-	return out
+	return res
 }
 
 func deny(rule, format string, args ...any) *Decision {

@@ -84,9 +84,28 @@ func declOf(text string) (form string, named bool) {
 	return "", false
 }
 
-// moved is the set of removed lines, by path and index in Change.Removed, that
-// a declaration added in another test file makes up for.
-type moved map[string]map[int]bool
+// Move is a named test declaration that moved from one test file to another
+// (ADR 0027, case 1); it is kept for the journal only.
+type Move struct {
+	From, To, Decl string
+}
+
+// moved is what pairMoves found: the removed lines, by path and index in
+// Change.Removed, and the added lines, by path and index in Change.Added, that
+// make up for each other, and the moves in the order they were found.
+type moved struct {
+	removed, added map[string]map[int]bool
+	list           []Move
+}
+
+func (m moved) isRemoved(path string, i int) bool { return m.removed[path][i] }
+
+func mark(set map[string]map[int]bool, path string, i int) {
+	if set[path] == nil {
+		set[path] = map[int]bool{}
+	}
+	set[path][i] = true
+}
 
 // pairMoves pairs each named declaration removed from a test file with one
 // added, with the same trimmed line and form, in another test file of the same
@@ -97,6 +116,7 @@ func pairMoves(changes []Change) moved {
 	type key struct{ form, text string }
 	type dest struct {
 		path string
+		idx  int
 		used bool
 	}
 	pool := map[key][]*dest{}
@@ -104,14 +124,14 @@ func pairMoves(changes []Change) moved {
 		if ch.Deleted || !IsTest(ch.Path) || (ch.Created && disabledFile(ch)) {
 			continue
 		}
-		for _, l := range ch.Added {
+		for i, l := range ch.Added {
 			if form, named := declOf(l.Text); named {
 				k := key{form, strings.TrimSpace(l.Text)}
-				pool[k] = append(pool[k], &dest{path: ch.Path})
+				pool[k] = append(pool[k], &dest{path: ch.Path, idx: i})
 			}
 		}
 	}
-	out := moved{}
+	out := moved{removed: map[string]map[int]bool{}, added: map[string]map[int]bool{}}
 	for _, ch := range sorted {
 		if !IsTest(ch.Path) {
 			continue
@@ -131,13 +151,79 @@ func pairMoves(changes []Change) moved {
 					continue
 				}
 				d.used = true
-				if out[ch.Path] == nil {
-					out[ch.Path] = map[int]bool{}
-				}
-				out[ch.Path][i] = true
+				mark(out.removed, ch.Path, i)
+				mark(out.added, d.path, d.idx)
+				out.list = append(out.list, Move{From: ch.Path, To: d.path, Decl: text})
 				break
 			}
 		}
+	}
+	return out
+}
+
+// Replacement is a test file the attempt kept in which, for one form, as many
+// declarations were added as were removed or more (ADR 0027, case 2): a test
+// renamed or rewritten. The node is not blocked; the journal records it.
+type Replacement struct {
+	Path    string
+	Form    string
+	Removed []string // the removed declaration lines, trimmed
+	Added   []string // the added declaration lines, trimmed
+}
+
+// Result is the verdict of the check of the changes of an attempt.
+type Result struct {
+	Violations []Violation
+	Replaced   []Replacement
+	Moved      []Move
+}
+
+// tally is the declarations of one form a kept test file lost and gained.
+type tally struct {
+	form    string
+	removed []int // indexes in Change.Removed
+	added   []string
+	text    []string // the removed lines, trimmed, parallel to removed
+}
+
+// tallies counts, per form, the declarations a kept test file removed and
+// added, without those the same file brought back and those that moved.
+func tallies(ch Change, m moved) []tally {
+	back := map[string]bool{}
+	for _, l := range ch.Added {
+		back[strings.TrimSpace(l.Text)] = true
+	}
+	gone := map[string]bool{}
+	for _, l := range ch.Removed {
+		gone[strings.TrimSpace(l.Text)] = true
+	}
+	by := map[string]*tally{}
+	var order []string
+	get := func(form string) *tally {
+		if by[form] == nil {
+			by[form] = &tally{form: form}
+			order = append(order, form)
+		}
+		return by[form]
+	}
+	for i, l := range ch.Removed {
+		text := strings.TrimSpace(l.Text)
+		if form, _ := declOf(l.Text); form != "" && !back[text] && !m.isRemoved(ch.Path, i) {
+			t := get(form)
+			t.removed, t.text = append(t.removed, i), append(t.text, text)
+		}
+	}
+	for i, l := range ch.Added {
+		text := strings.TrimSpace(l.Text)
+		if form, _ := declOf(l.Text); form != "" && !gone[text] && !m.added[ch.Path][i] {
+			t := get(form)
+			t.added = append(t.added, text)
+		}
+	}
+	slices.Sort(order)
+	out := make([]tally, len(order))
+	for i, f := range order {
+		out[i] = *by[f]
 	}
 	return out
 }
@@ -168,7 +254,7 @@ func ruleTestRemoved(m moved) changeRule {
 				continue
 			}
 			recognized = true
-			if !m[ch.Path][i] {
+			if !m.isRemoved(ch.Path, i) {
 				out = append(out, Violation{Rule: RuleTestRemoved, Path: ch.Path, Reason: fmt.Sprintf("%s is a test file and was deleted with a test that moved nowhere: %s", ch.Path, strings.TrimSpace(l.Text))})
 			}
 		}
@@ -179,27 +265,50 @@ func ruleTestRemoved(m moved) changeRule {
 	}
 }
 
-// ruleTestDeclRemoved flags a test declaration removed from a test file the
-// round kept, unless the same line was added back in the file or the
-// declaration moved to another test file (a move): a test deleted or renamed
-// out of the runner (TestX → testX).
+// ruleTestDeclRemoved flags the test declarations removed from a test file the
+// round kept that nothing makes up for: the same line added back in the file,
+// the declaration moved to another test file, or as many declarations of the
+// same form added as removed (a replacement, ADR 0027). A test deleted or
+// renamed out of the runner (TestX → testX) is flagged.
 func ruleTestDeclRemoved(m moved) changeRule {
 	return func(_ Policy, ch Change) []Violation {
 		if ch.Deleted || !IsTest(ch.Path) {
 			return nil
 		}
-		added := map[string]bool{}
-		for _, l := range ch.Added {
-			added[strings.TrimSpace(l.Text)] = true
+		flagged := map[int]bool{}
+		for _, t := range tallies(ch, m) {
+			if len(t.added) < len(t.removed) {
+				for _, i := range t.removed {
+					flagged[i] = true
+				}
+			}
 		}
 		var out []Violation
 		for i, l := range ch.Removed {
-			if form, _ := declOf(l.Text); form != "" && !added[strings.TrimSpace(l.Text)] && !m[ch.Path][i] {
+			if flagged[i] {
 				out = append(out, Violation{Rule: RuleTestRemoved, Path: ch.Path, Reason: fmt.Sprintf("a test was removed from %s: %s", ch.Path, strings.TrimSpace(l.Text))})
 			}
 		}
 		return out
 	}
+}
+
+// replacements lists the kept test files that replaced tests, per form, in
+// path order.
+func replacements(changes []Change, m moved) []Replacement {
+	var out []Replacement
+	for _, ch := range changes {
+		if ch.Deleted || !IsTest(ch.Path) {
+			continue
+		}
+		for _, t := range tallies(ch, m) {
+			if len(t.removed) > 0 && len(t.added) >= len(t.removed) {
+				out = append(out, Replacement{Path: ch.Path, Form: t.form, Removed: t.text, Added: t.added})
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Replacement) int { return strings.Compare(a.Path, b.Path) })
+	return out
 }
 
 // ruleTestDisabled flags a skip marker added to a test file; the markers of

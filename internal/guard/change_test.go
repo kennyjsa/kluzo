@@ -58,7 +58,7 @@ func TestChangeRules(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var got []want
-			for _, v := range policy.CheckChanges([]Change{tt.change}) {
+			for _, v := range policy.CheckChanges([]Change{tt.change}).Violations {
 				if v.Path != tt.change.Path || v.Reason == "" {
 					t.Errorf("violation = %+v", v)
 				}

@@ -161,15 +161,17 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 		return err
 	}
 	done.Session = hs
+	var journal []store.Event
 	if res.State == ports.StateFinished && len(res.Raw) > 0 && !done.Tampered {
-		if err := s.afterSession(ctx, n, st, cmp.Or(done.Base, r.Base), round, &done); err != nil {
+		var err error
+		if journal, err = s.afterSession(ctx, n, st, cmp.Or(done.Base, r.Base), round, &done); err != nil {
 			res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "after the session: " + err.Error(), CostUSD: res.CostUSD, Cumulative: res.Cumulative}
 		}
 	}
 	if res.State == ports.StateFailed && res.Cause.Retryable() && !done.Tampered && runNo < sessionRuns {
 		return s.decide(ctx, n, core.SessionRetry{Step: r.Step}, retried(f, runNo, string(res.Cause)+": "+res.Detail))
 	}
-	return s.decideSession(ctx, f, n, done, res)
+	return s.decideSession(ctx, f, n, done, res, journal...)
 }
 
 // setupSummary describes a failed worktree.setup without its output.
@@ -193,13 +195,13 @@ func (s *Supervisor) failedRun(ctx context.Context, f store.Effect, runNo int, n
 }
 
 // decideSession stores the outcome of a session as SessionDone.
-func (s *Supervisor) decideSession(ctx context.Context, f store.Effect, n store.NodeRow, done core.SessionDone, res ports.Result) error {
+func (s *Supervisor) decideSession(ctx context.Context, f store.Effect, n store.NodeRow, done core.SessionDone, res ports.Result, journal ...store.Event) error {
 	done.State, done.Cause = res.State, res.Cause
 	done.Detail = text.Clip(res.Detail, contracts.SummaryMax, text.Ellipsis)
 	if res.State == ports.StateFinished {
 		done.Raw = res.Raw
 	}
-	return s.decide(ctx, n, done, completed(f))
+	return s.decide(ctx, n, done, completed(f), journal...)
 }
 
 // budget is what the node may spend, in micro-dollars.
@@ -213,18 +215,17 @@ func (s *Supervisor) budget(n store.NodeRow) int64 {
 // afterSession records what an accepted session produced: the implementer's
 // work as a commit, checked against the guarantees of ADR 0020 from the base
 // of the attempt, and for a review from round 2 the lines the round changed.
-func (s *Supervisor) afterSession(ctx context.Context, n store.NodeRow, st core.FlowStep, base string, round []gitops.DiffFile, done *core.SessionDone) error {
+func (s *Supervisor) afterSession(ctx context.Context, n store.NodeRow, st core.FlowStep, base string, round []gitops.DiffFile, done *core.SessionDone) ([]store.Event, error) {
 	if st.Role == core.RoleImplementer {
 		head, err := s.d.Git.Commit(ctx, s.cfg.Repo, s.worktree(n), fmt.Sprintf("kluzo: #%s attempt %d round %d", n.IssueRef, n.Attempt, n.Round))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		done.Head = head
-		done.Proposal, done.Auto, err = s.checkWork(ctx, n.ID, base, head)
-		return err
+		return s.checkWork(ctx, n, base, head, done)
 	}
 	if round == nil {
-		return nil
+		return nil, nil
 	}
 	done.Changed = map[string][]core.LineRange{}
 	for _, f := range round {
@@ -232,7 +233,7 @@ func (s *Supervisor) afterSession(ctx context.Context, n store.NodeRow, st core.
 			done.Changed[f.Path] = append(done.Changed[f.Path], core.LineRange{From: l[0], To: l[1]})
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // play assembles the prompt, opens the MCP session and runs the harness
