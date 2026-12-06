@@ -11,6 +11,8 @@ import (
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/platform/text"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
@@ -125,7 +127,11 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 	if err := s.push(ctx, branchRef(b)+":"+branchRef(b)); err != nil {
 		return err
 	}
-	pr, err := s.d.SCM.OpenPR(ctx, ports.NewPR{Title: "Milestone " + s.cfg.Milestone, Body: prBody(s.cfg.Milestone, snap.Nodes), Head: b, Base: s.mainBranch()}, f.IdemKey)
+	body, err := prBody(s.cfg.Milestone, snap.Nodes)
+	if err != nil {
+		return err
+	}
+	pr, err := s.d.SCM.OpenPR(ctx, ports.NewPR{Title: "Milestone " + s.cfg.Milestone, Body: body, Head: b, Base: s.mainBranch()}, f.IdemKey)
 	if err != nil {
 		return err
 	}
@@ -157,8 +163,9 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 // prBody is the description of the PR milestone → main in v0.1: the nodes
 // integrated, each with the closing word the tracker acts on at the human
 // merge, the nodes not delivered (cancelled) with why and without it, and that
-// the merge is human.
-func prBody(milestone string, nodes []store.NodeRow) string {
+// the merge is human. A node whose integrated attempt replaced tests (ADR 0027)
+// adds the section Tests replaced.
+func prBody(milestone string, nodes []store.NodeRow) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Milestone %s, delivered by Kluzo.\n\n", milestone)
 	var cancelled []store.NodeRow
@@ -176,8 +183,46 @@ func prBody(milestone string, nodes []store.NodeRow) string {
 	for _, n := range cancelled {
 		fmt.Fprintf(&b, "- #%s %s: %s\n", n.IssueRef, n.Title, cmp.Or(n.BlockedDetail, "cancelled"))
 	}
+	replaced, err := testsReplaced(nodes)
+	if err != nil {
+		return "", err
+	}
+	if replaced != "" {
+		b.WriteString("\n### Tests replaced\n\nThese tests were replaced without a human (ADR 0027); check that the new ones cover what the old ones covered.\n\n```\n" + replaced + "```\n")
+	}
 	b.WriteString("\nThe merge into the main branch is yours. A merge commit keeps each node revertible (ADR 0009).\n")
-	return b.String()
+	return b.String(), nil
+}
+
+// prReplacedLines is how many files the section Tests replaced lists.
+const prReplacedLines = 50
+
+// testsReplaced lists, one line per file, the tests replaced by the integrated
+// attempt of each integrated node: `#<issue> <file>: -<removed> +<added>`. The
+// lines are redacted and cut. The result is empty when nothing was replaced.
+func testsReplaced(nodes []store.NodeRow) (string, error) {
+	redactor := redact.New()
+	var lines []string
+	for _, n := range nodes {
+		if n.State != core.NodeIntegrated {
+			continue
+		}
+		r, err := run(n)
+		if err != nil {
+			return "", err
+		}
+		for _, f := range r.Replaced {
+			l := fmt.Sprintf("#%s %s: -%d +%d", n.IssueRef, f.Path, len(f.Removed), len(f.Added))
+			lines = append(lines, text.Clip(redactor.String(l), lineMax, text.Ellipsis))
+		}
+	}
+	if len(lines) > prReplacedLines {
+		lines = append(lines[:prReplacedLines], fmt.Sprintf("+%d files omitted", len(lines)-prReplacedLines))
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return strings.Join(lines, "\n") + "\n", nil
 }
 
 func short(sha string) string { return sha[:min(len(sha), 12)] }

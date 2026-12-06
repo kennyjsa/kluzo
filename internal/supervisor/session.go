@@ -677,6 +677,7 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 	}
 	if st.Role == core.RoleReviewer {
 		t.ImplementerReport = string(r.Report)
+		t.Replaced = r.Replaced
 		if n.Round > 0 {
 			t.PreviousFindings = r.Findings.Open()
 			t.Diff = &prompt.Diff{}

@@ -1,9 +1,11 @@
 package supervisor
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
@@ -11,12 +13,15 @@ import (
 // The PR milestone → main lists the nodes not delivered, each with why: who
 // cancelled it and the failure or block it had before.
 func TestPRBodyListsTheNodesNotDelivered(t *testing.T) {
-	body := prBody("v0.1", []store.NodeRow{
+	body, err := prBody("v0.1", []store.NodeRow{
 		{IssueRef: "1", Title: "A", State: core.NodeIntegrated, MergedSHA: "0123456789abcdef"},
 		{IssueRef: "2", Title: "B", State: core.NodeCancelled, BlockedDetail: "cancelled by kenny; it was failed: the session changed the repository outside its branch"},
 		{IssueRef: "3", Title: "C", State: core.NodeCancelled, BlockedDetail: "cancelled by kenny"},
 		{IssueRef: "4", Title: "D", State: core.NodeCancelled},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{
 		"- Closes #1 A (merge 0123456789ab)\n",
 		"### Not delivered\n\n" +
@@ -31,7 +36,32 @@ func TestPRBodyListsTheNodesNotDelivered(t *testing.T) {
 	if strings.Contains(body, "Closes #2") || strings.Contains(body, "Closes #3") || strings.Contains(body, "Closes #4") {
 		t.Errorf("a cancelled node must not be closed by the merge:\n%s", body)
 	}
-	if body := prBody("v0.1", []store.NodeRow{{IssueRef: "1", Title: "A", State: core.NodeIntegrated}}); strings.Contains(body, "Not delivered") {
-		t.Errorf("a milestone delivered whole has no section of the nodes not delivered:\n%s", body)
+	if body, _ := prBody("v0.1", []store.NodeRow{{IssueRef: "1", Title: "A", State: core.NodeIntegrated}}); strings.Contains(body, "Not delivered") || strings.Contains(body, "Tests replaced") {
+		t.Errorf("a milestone delivered whole has no section of the nodes not delivered nor of replaced tests:\n%s", body)
+	}
+}
+
+// The PR lists, in a code block, one line per file the integrated attempt
+// replaced, cut and redacted; a cancelled node does not count.
+func TestPRBodyListsTheTestsReplaced(t *testing.T) {
+	flow := func(files ...contracts.ReplacedFile) json.RawMessage {
+		data, _ := json.Marshal(core.Run{Replaced: files})
+		return data
+	}
+	secret := "ghp_" + strings.Repeat("a", 36)
+	body, err := prBody("v0.1", []store.NodeRow{
+		{IssueRef: "1", Title: "A", State: core.NodeIntegrated, Flow: flow(
+			contracts.ReplacedFile{Path: "a/x_test.go", Form: "go-test", Removed: []string{"r1", "r2"}, Added: []string{"a1", "a2", "a3"}},
+			contracts.ReplacedFile{Path: "b/" + secret + strings.Repeat("y", 400) + "_test.go", Removed: []string{"r"}, Added: []string{"a"}})},
+		{IssueRef: "2", Title: "B", State: core.NodeCancelled, Flow: flow(contracts.ReplacedFile{Path: "c_test.go", Removed: []string{"r"}, Added: []string{"a"}})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "### Tests replaced\n") || !strings.Contains(body, "```\n#1 a/x_test.go: -2 +3\n#1 b/") {
+		t.Errorf("body:\n%s", body)
+	}
+	if strings.Contains(body, secret) || strings.Contains(body, "c_test.go") || strings.Contains(body, strings.Repeat("y", 400)) {
+		t.Errorf("the section must redact, cut and skip the cancelled node:\n%s", body)
 	}
 }
