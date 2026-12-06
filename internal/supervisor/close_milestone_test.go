@@ -2,14 +2,12 @@ package supervisor_test
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
-	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -43,8 +41,7 @@ func mergedEnv(t *testing.T, fail func(int) (error, bool)) (*env, *closeCalls) {
 	t.Helper()
 	e := newEnv(t, impl(implemented()), rev(reviewed(true, nil)))
 	wrap := &closeCalls{Tracker: e.tracker, fail: fail}
-	e.sup = build(t, e.dir, deps{db: e.db, clock: e.clock, ids: ids.NewGenerator(rand.Reader), tracker: wrap, runtime: e.runtime,
-		gates: e.gates, notifier: e.notifier, scm: e.scm, docker: e.docker}, e.issue)
+	e.sup = rebuild(t, e, wrap)
 	e.pushNodeBranch()
 	e.drain()
 	snap, err := e.db.Snapshot(context.Background())

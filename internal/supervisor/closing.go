@@ -47,10 +47,7 @@ func (s *Supervisor) transitionWorkspace(t *store.Tx, trigger core.WorkspaceTrig
 	if err != nil {
 		return err
 	}
-	nodes := make([]core.NodeState, len(slots))
-	for i, n := range slots {
-		nodes[i] = n.State
-	}
+	nodes := nodeStates(slots, func(n store.NodeSlot) core.NodeState { return n.State })
 	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m, Nodes: nodes}))
 	if err != nil {
 		return err
