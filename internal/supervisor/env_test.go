@@ -230,9 +230,10 @@ func assemble(t *testing.T, dir string, d deps, issue, model string) (supervisor
 		Nonce: func() (string, error) { return "0123abcd", nil }, HostCredentials: d.host,
 		SCM: d.scm, Docker: docker.New(d.docker.bin, nil),
 	}
+	criteria := []core.Criterion{{ID: "AC1", Text: "The agenda lists appointments"}}
 	cfg := supervisor.Config{
 		Project: project, Workspace: "ws_1", Milestone: "v1", Repo: repo, Remote: filepath.Join(dir, "origin.git"), Branch: "milestone/v1", Dir: filepath.Join(dir, "ws"),
-		Downloads: filepath.Join(dir, "downloads"), Criteria: map[string][]core.Criterion{issue: {{ID: "AC1", Text: "The agenda lists appointments"}}},
+		Downloads: filepath.Join(dir, "downloads"), Criteria: map[string][]core.Criterion{issue: criteria, "2": criteria, "3": criteria}, // 2 and 3: the nodes a test adds
 		Idle: 10 * time.Millisecond, Version: "test", ParentEnv: os.Environ(),
 	}
 	return wired, cfg

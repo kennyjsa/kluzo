@@ -336,6 +336,7 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, e
 			return false, nil
 		}
 	}
+	// NextToDispatch frees the slot of a blocked node but keeps its areas.
 	if next := g.NextToDispatch(1); len(next) > 0 {
 		return true, s.decide(ctx, byRef(next[0]), core.Dispatch{}, nil)
 	}
@@ -410,12 +411,14 @@ func retried(f store.Effect, n int, why string) settleFn {
 // the loop of kluzo run), the transaction is refused and the decision is
 // taken again on the node as it is now.
 func (s *Supervisor) decide(ctx context.Context, n store.NodeRow, in core.Input, settle settleFn, extra ...store.Event) error {
-	return s.decideRetrying(ctx, n, in, settle, false, extra...)
+	_, dispatch := in.(core.Dispatch)
+	return s.decideRetrying(ctx, n, in, settle, dispatch, extra...)
 }
 
 // decideRetrying is decide; with slot, the transaction also refuses to leave
-// the node in work while another node holds the work slot or the merge queue
-// (the decisions of a person, which the scheduler did not plan).
+// the node in work while another node holds the work slot or the merge queue,
+// or takes an area of the node (the dispatch of the loop and the retry of a
+// person).
 func (s *Supervisor) decideRetrying(ctx context.Context, n store.NodeRow, in core.Input, settle settleFn, slot bool, extra ...store.Event) error {
 	for tries := 1; ; tries++ {
 		err := s.decideOnce(ctx, n, in, settle, slot, extra...)

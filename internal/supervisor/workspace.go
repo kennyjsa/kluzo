@@ -306,7 +306,8 @@ func DecideNode(ctx context.Context, db *store.DB, gen *ids.Generator, clk clock
 		c.Before = n.BlockedDetail // why it had stopped, kept with the cancel
 		in = c
 	}
-	return s.decideRetrying(ctx, n, in, nil, true, extra...)
+	_, retry := in.(core.Retry)
+	return s.decideRetrying(ctx, n, in, nil, retry, extra...)
 }
 
 // rejectPending are the proposal.decided that reject the pending proposals of
@@ -333,9 +334,12 @@ func decided(p store.ProposalRow, state, by string) store.Event {
 
 // slotFree refuses to leave the node in state to while another node holds
 // what it needs: the work slot (max_parallel is 1 in v0.1) to run, review or
-// gate, or the merge queue to integrate. The scheduler would never have given
-// it; the person tries again when the other node leaves. It runs in the
-// transaction of the decision, so a dispatch of the loop cannot slip in.
+// gate, or the merge queue to integrate; and, to take the slot, no area in
+// conflict with a node that takes areas, a blocked one included (ADR 0028,
+// D5). It checks the dispatch of the loop and the retry of a person. A node
+// that comes back from blocked by a human decision (unblock, proposal) holds
+// its areas already and is not checked. It runs in the transaction of the
+// decision, so a dispatch of the loop cannot slip in.
 func slotFree(nodes []store.NodeSlot, node string, to core.NodeState) error {
 	work := []core.NodeState{core.NodeRunning, core.NodeInReview, core.NodeGating}
 	var holds []core.NodeState
@@ -347,9 +351,19 @@ func slotFree(nodes []store.NodeSlot, node string, to core.NodeState) error {
 	default:
 		return nil
 	}
+	var areas []string
 	for _, o := range nodes {
-		if o.ID != node && slices.Contains(holds, o.State) {
+		if o.ID == node {
+			areas = o.Areas
+		}
+	}
+	for _, o := range nodes {
+		switch {
+		case o.ID == node:
+		case slices.Contains(holds, o.State):
 			return fmt.Errorf("%w: #%s is %s; try again when it leaves", core.ErrInvalidTransition, o.Issue, o.State)
+		case core.TakesArea(o.State) && core.ShareArea(areas, o.Areas):
+			return fmt.Errorf("%w: #%s is %s and shares an area; try again when it leaves", core.ErrInvalidTransition, o.Issue, o.State)
 		}
 	}
 	return nil
@@ -412,5 +426,5 @@ func DecideProposal(ctx context.Context, db *store.DB, gen *ids.Generator, clk c
 	if approved {
 		state = contracts.ProposalApproved
 	}
-	return s.decideRetrying(ctx, n, core.ProposalDecided{Approved: approved, By: by, Changes: body.Changes}, nil, true, decided(p, state, by))
+	return s.decideRetrying(ctx, n, core.ProposalDecided{Approved: approved, By: by, Changes: body.Changes}, nil, false, decided(p, state, by))
 }

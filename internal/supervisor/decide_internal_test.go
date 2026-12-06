@@ -63,8 +63,8 @@ func TestDecisionOnANodeThatMovedMeanwhile(t *testing.T) {
 	}
 }
 
-// A person cannot put a blocked node back into work while another node holds
-// the work slot, nor into the merge queue while another integrates; a
+// A person cannot retry a blocked node while another node holds the work slot,
+// nor into the merge queue while another integrates; unblocking needs no slot; a
 // dependent that is final does not stop a cancel; a proposal of a workspace
 // that is over is not decided.
 func TestPersonDecisionsRespectTheSlotAndTheQueue(t *testing.T) {
@@ -97,11 +97,14 @@ func TestPersonDecisionsRespectTheSlotAndTheQueue(t *testing.T) {
 	ready, dispatch := core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, core.NodeEvent{Trigger: core.TriggerDispatched}
 	move(a, ready, dispatch, core.NodeEvent{Trigger: core.TriggerBlock, Reason: core.BlockedTriage})
 	move(b, ready, dispatch) // dispatched while #1 was blocked
-	for _, in := range []core.Input{core.Unblock{}, core.Retry{}} {
-		if err := DecideNode(ctx, db, gen, clk, project, "1", in); !errors.Is(err, core.ErrInvalidTransition) || !strings.Contains(err.Error(), "#2 is running") {
-			t.Errorf("%T while #2 runs: %v", in, err)
-		}
+	if err := DecideNode(ctx, db, gen, clk, project, "1", core.Retry{}); !errors.Is(err, core.ErrInvalidTransition) || !strings.Contains(err.Error(), "#2 is running") {
+		t.Errorf("retry while #2 runs: %v", err)
 	}
+	// A blocked node holds no slot: the human decision to unblock it does not need one.
+	if err := DecideNode(ctx, db, gen, clk, project, "1", core.Unblock{}); err != nil {
+		t.Errorf("unblock while #2 runs: %v", err)
+	}
+	move(a, core.NodeEvent{Trigger: core.TriggerBlock, Reason: core.BlockedTriage})
 	move(b, core.NodeEvent{Trigger: core.TriggerFail})
 	if err := DecideNode(ctx, db, gen, clk, project, "1", core.Cancel{By: "kenny"}); err != nil {
 		t.Errorf("cancel with a failed dependent: %v", err)
@@ -144,4 +147,34 @@ func testJournal(t *testing.T) (*config.Project, *store.DB, *ids.Generator, *clo
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return project, db, ids.NewGenerator(rand.Reader), clock.NewManual(time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC))
+}
+
+// slotFree: the dispatch and the retry need the slot and no area in conflict;
+// a blocked node holds areas, not the slot (ADR 0028, D5).
+func TestSlotFree(t *testing.T) {
+	nodes := func(others ...store.NodeSlot) []store.NodeSlot {
+		return append([]store.NodeSlot{{ID: "me", Issue: "1", State: core.NodeBlocked, Areas: []string{"a"}}}, others...)
+	}
+	tests := []struct {
+		name  string
+		nodes []store.NodeSlot
+		to    core.NodeState
+		ok    bool
+	}{
+		{"blocked node alone", nodes(), core.NodeRunning, true},
+		{"other blocked in another area", nodes(store.NodeSlot{ID: "o", Issue: "2", State: core.NodeBlocked, Areas: []string{"b"}}), core.NodeRunning, true},
+		{"other blocked in the same area", nodes(store.NodeSlot{ID: "o", Issue: "2", State: core.NodeBlocked, Areas: []string{"a"}}), core.NodeRunning, false},
+		{"other running", nodes(store.NodeSlot{ID: "o", Issue: "2", State: core.NodeRunning, Areas: []string{"b"}}), core.NodeRunning, false},
+		{"other queued in the same area", nodes(store.NodeSlot{ID: "o", Issue: "2", State: core.NodeQueued, Areas: []string{"a"}}), core.NodeRunning, false},
+		{"other integrating", nodes(store.NodeSlot{ID: "o", Issue: "2", State: core.NodeIntegrating, Areas: []string{"b"}}), core.NodeIntegrating, false},
+		{"cancel needs nothing", nodes(store.NodeSlot{ID: "o", Issue: "2", State: core.NodeRunning, Areas: []string{"a"}}), core.NodeCancelled, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := slotFree(tt.nodes, "me", tt.to)
+			if (err == nil) != tt.ok || err != nil && !errors.Is(err, core.ErrInvalidTransition) {
+				t.Errorf("slotFree = %v, want ok %v", err, tt.ok)
+			}
+		})
+	}
 }
