@@ -238,7 +238,7 @@ func (s *Supervisor) keptBranches(ctx context.Context, nodes []store.NodeRow) ([
 	if err != nil {
 		return nil, err
 	}
-	return s.d.Git.RemoteBranches(ctx, s.cfg.Repo, r, s.branches(nodes)...)
+	return s.d.Git.RemoteBranches(ctx, r, s.branches(nodes)...)
 }
 
 // branches are the branch names of the nodes.

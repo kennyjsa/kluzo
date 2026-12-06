@@ -326,13 +326,13 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 		spec.Prompt, spec.PriorUsage, sent = pr.Task, ports.Usage{}, pr
 		sess, err = s.d.Runtime.Start(ctx, spec)
 	}
-	branch := "refs/heads/" + s.branch(n)
 	if err != nil {
 		if ports.IsPermanent(err) {
+			s.d.Git.Release(snap)
 			return ports.Result{}, nil, err
 		}
 		res := ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: err.Error()}
-		return s.checked(ctx, snap, branch, res, done), nil, nil
+		return s.checked(ctx, snap, n, res, done), nil, nil
 	}
 	if err := s.writePrompt(sessionID, runNo, sent); err != nil {
 		s.d.Log.Warn("prompt log failed", "session", sessionID, "err", err)
@@ -347,7 +347,7 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 	if err != nil {
 		res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "wait: " + err.Error()}
 	}
-	res = s.checked(ctx, snap, branch, res, done)
+	res = s.checked(ctx, snap, n, res, done)
 	if by != "" && !done.Tampered {
 		return ports.Result{}, nil, &stopped{state: by} // tampering still fails the node
 	}
@@ -433,10 +433,11 @@ func (s *Supervisor) stoppedSession(ctx context.Context, f store.Effect, by core
 }
 
 // checked runs the post-session check on the result of a session: a change
-// outside the node branch sets done.Tampered (the node fails), and a check
-// that could not run makes the session a runtime failure, which is retried.
-func (s *Supervisor) checked(ctx context.Context, snap gitops.Snapshot, branch string, res ports.Result, done *core.SessionDone) ports.Result {
-	err := s.d.Git.Check(ctx, snap, branch)
+// outside the refs Kluzo writes sets done.Tampered (the node fails), and a
+// check that could not run makes the session a runtime failure, which is
+// retried.
+func (s *Supervisor) checked(ctx context.Context, snap gitops.Snapshot, n store.NodeRow, res ports.Result, done *core.SessionDone) ports.Result {
+	err := s.d.Git.Check(ctx, snap, s.writtenRefs(ctx, n)...)
 	switch {
 	case errors.Is(err, gitops.ErrTampered):
 		done.Tampered, res.Detail = true, err.Error()
@@ -444,6 +445,23 @@ func (s *Supervisor) checked(ctx context.Context, snap gitops.Snapshot, branch s
 		res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "post-session check: " + err.Error(), CostUSD: res.CostUSD, Cumulative: res.Cumulative}
 	}
 	return res
+}
+
+// writtenRefs lists the refs Kluzo writes in the workspace while sessions run
+// (ADR 0028, D3): the branch of every node and the one of the milestone, as
+// they are now. If the nodes cannot be read, only those of n and the
+// milestone: the check then reports too much, never too little.
+func (s *Supervisor) writtenRefs(ctx context.Context, n store.NodeRow) []string {
+	refs := []string{"refs/heads/" + s.cfg.Branch, "refs/heads/" + s.branch(n)}
+	snap, err := s.d.DB.Snapshot(ctx)
+	if err != nil {
+		s.d.Log.Warn("list the nodes for the post-session check failed", "err", err)
+		return refs
+	}
+	for _, o := range snap.Nodes {
+		refs = append(refs, "refs/heads/"+s.branch(o))
+	}
+	return refs
 }
 
 // check is the validation the core adds to the schema of the role's output

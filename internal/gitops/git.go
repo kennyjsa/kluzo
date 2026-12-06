@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/kennyjsa/kluzo/internal/platform/exec"
@@ -29,15 +30,22 @@ type Config struct {
 // every session, before any other git command of Kluzo, and Kluzo never runs
 // git with a node worktree as the working directory while a session may
 // still write there (its .git file is the agent's).
+//
+// The operations of Kluzo that write refs take one mutex, and Check takes it
+// too (ADR 0028, D6): a write never lands halfway through a check.
 type Git struct {
 	bin string
 	env []string
+
+	mu     sync.Mutex // held by every operation that writes refs, and by Check
+	flight flight     // the sessions between Snapshot and Check
 }
 
 // hardening goes before every subcommand. These keys win over the
 // configuration of the repository: a hook or an fsmonitor command written
-// there never runs.
-var hardening = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}
+// there never runs, and no command repacks or prunes the objects another
+// session reads (ADR 0028, D6).
+var hardening = []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0"}
 
 // New returns the runner.
 func New(cfg Config) *Git {
@@ -85,6 +93,14 @@ func (g *Git) run(ctx context.Context, dir string, args ...string) (string, erro
 		return o.Stdout, &Error{Args: args, Code: o.Status.Code, Stderr: o.Stderr, Err: err}
 	}
 	return o.Stdout, nil
+}
+
+// runRefs runs git in dir like run, under the mutex of the operations that
+// write refs.
+func (g *Git) runRefs(ctx context.Context, dir string, args ...string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.run(ctx, dir, args...)
 }
 
 // resolve returns the object id rev names, or ok false when it names nothing.
