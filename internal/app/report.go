@@ -3,7 +3,10 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"time"
@@ -48,6 +51,11 @@ type ReportOutput struct {
 	Gates           []ReportGate  `json:"gates"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
+	// MigratedFrom and MigratedTo are the schema versions of the journal and of
+	// the binary when the report was read from a migrated copy of an older
+	// journal; absent otherwise.
+	MigratedFrom int `json:"migrated_from,omitempty"`
+	MigratedTo   int `json:"migrated_to,omitempty"`
 }
 
 // ReportCount is the number of nodes in a state.
@@ -110,9 +118,34 @@ type ReportGate struct {
 	totalDurationMS int64
 }
 
-// Execute reads the journal of the workspace, only for reading.
+// Execute reads the journal of the workspace, only for reading. A journal of
+// an older schema is read from a migrated copy in a temporary directory: the
+// original is never changed.
 func (u Report) Execute(ctx context.Context, in ReportInput) (ReportOutput, error) {
-	o, err := openWith(ctx, u.Host.fill(), in.ConfigDir, in.Milestone, store.OpenReadOnly)
+	var from, to int
+	tmp := ""
+	defer func() {
+		if tmp != "" {
+			_ = os.RemoveAll(tmp)
+		}
+	}()
+	openDB := func(ctx context.Context, path string) (*store.DB, error) {
+		db, err := store.OpenReadOnly(ctx, path)
+		var se *store.SchemaError
+		if !errors.As(err, &se) || se.Future() {
+			return db, err
+		}
+		if tmp, err = os.MkdirTemp("", "kluzo-report-"); err != nil {
+			return nil, err
+		}
+		copied := filepath.Join(tmp, "state.db")
+		if err := store.CopyTo(ctx, path, copied); err != nil {
+			return nil, err
+		}
+		from, to = se.Current, se.Latest
+		return store.Open(ctx, copied)
+	}
+	o, err := openWith(ctx, u.Host.fill(), in.ConfigDir, in.Milestone, openDB)
 	if err != nil {
 		return ReportOutput{}, err
 	}
@@ -121,7 +154,9 @@ func (u Report) Execute(ctx context.Context, in ReportInput) (ReportOutput, erro
 	if err != nil {
 		return ReportOutput{}, err
 	}
-	return buildReport(in.Milestone, o.snap, events)
+	out, err := buildReport(in.Milestone, o.snap, events)
+	out.MigratedFrom, out.MigratedTo = from, to
+	return out, err
 }
 
 // findingID finds the ids in the detail of a review return ("F1 major at …").

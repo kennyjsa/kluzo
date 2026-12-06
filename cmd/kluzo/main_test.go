@@ -195,6 +195,21 @@ func TestPrintReport(t *testing.T) {
 	}
 }
 
+// AC3: a report read from a migrated copy says so in one line.
+func TestPrintReportMigrated(t *testing.T) {
+	var out bytes.Buffer
+	printReport(&out, app.ReportOutput{Milestone: "v1", MigratedFrom: 7, MigratedTo: 8})
+	line := "note: the journal was read from a copy migrated from schema version 7 to 8\n"
+	if !strings.HasPrefix(out.String(), line) {
+		t.Errorf("report = %q", out.String())
+	}
+	out.Reset()
+	printReport(&out, app.ReportOutput{Milestone: "v1"})
+	if strings.Contains(out.String(), "migrated") {
+		t.Errorf("report without copy mentions it: %q", out.String())
+	}
+}
+
 func TestReportUsage(t *testing.T) {
 	if code, _, errOut := runIn("report", "--nope", "v1"); code != 1 || !strings.Contains(errOut, "unknown flag") {
 		t.Errorf("code %d, stderr %q", code, errOut)

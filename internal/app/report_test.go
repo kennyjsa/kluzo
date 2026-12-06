@@ -2,17 +2,21 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/store"
+	"github.com/kennyjsa/kluzo/internal/store/storetest"
 )
 
 var updateGolden = flag.Bool("update-report-golden", false, "rewrite testdata/report.golden.json")
@@ -224,5 +228,101 @@ func TestReportCost(t *testing.T) {
 	}
 	if len(out.Cost.ByModel) != 2 || len(out.Cost.TopSessions) != 4 || out.Cost.TopSessions[0].ID != "ss_a" {
 		t.Errorf("cost = %+v", out.Cost)
+	}
+}
+
+// oldJournal puts a schema 7 journal (migrations 1 to 7 only) where the
+// workspace of milestone v1 keeps it; it returns the path and the hash of the file.
+func oldJournal(t *testing.T, e workspaceEnv, version int) (string, [32]byte) {
+	t.Helper()
+	p, err := project(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := place(e.host.Env, p, e.dir, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storetest.OldSchema(t, pl.DB(), version, reportJournal()[:5])
+	b, err := os.ReadFile(pl.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pl.DB(), sha256.Sum256(b)
+}
+
+// AC1, AC3, AC4, AC5: a journal of an older schema is read through a migrated
+// copy; the original keeps its bytes and its version, and the copy is deleted.
+func TestReportReadsAnOlderJournalThroughACopy(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	ctx := context.Background()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	path, before := oldJournal(t, e, 7)
+	out, err := Report{Host: e.host}.Execute(ctx, ReportInput{ConfigDir: e.dir, Milestone: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Workspace != "ws_1" || len(out.Nodes) != 3 || out.MigratedFrom != 7 || out.MigratedTo != 8 {
+		t.Errorf("report = %+v", out)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sha256.Sum256(b) != before {
+		t.Error("the original journal changed")
+	}
+	_, err = store.OpenReadOnly(ctx, path)
+	var se *store.SchemaError
+	if !errors.As(err, &se) || se.Current != 7 {
+		t.Errorf("original schema after the report: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
+		t.Errorf("temporary copy left: %v", left)
+	}
+	j, err := json.Marshal(out)
+	if err != nil || !json.Valid(j) {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(j, &m); err != nil || m["migrated_from"] != float64(7) {
+		t.Errorf("json migrated_from = %v", m["migrated_from"])
+	}
+}
+
+// AC3: a journal at the schema of the binary has no migrated_from.
+func TestReportWithoutCopyHasNoMigratedFrom(t *testing.T) {
+	out, err := json.Marshal(ReportOutput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m["migrated_from"]; ok {
+		t.Error("migrated_from present without a copy")
+	}
+}
+
+// AC2, AC4: a journal of a newer schema is refused as before, with no copy left.
+func TestReportRefusesANewerJournal(t *testing.T) {
+	e := newWorkspaceEnv(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	oldJournal(t, e, 8)
+	p, _ := project(e.dir)
+	pl, _ := place(e.host.Env, p, e.dir, "v1")
+	storetest.AddMigration(t, pl.DB(), 99)
+	_, err := Report{Host: e.host}.Execute(context.Background(), ReportInput{ConfigDir: e.dir, Milestone: "v1"})
+	if !errors.Is(err, store.ErrFutureSchema) || !errors.Is(err, store.ErrSchema) {
+		t.Fatalf("err = %v", err)
+	}
+	if want := "database schema differs from this binary: database schema is newer than this binary: database at version 99, binary at 8"; !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("message = %q", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
+		t.Errorf("temporary copy left: %v", left)
 	}
 }
