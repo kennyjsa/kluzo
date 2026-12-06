@@ -93,8 +93,8 @@ func callRules() []callRule {
 	return []callRule{ruleBash, ruleWrite, ruleSecretRead}
 }
 
-func changeRules() []changeRule {
-	return []changeRule{ruleProtectedChange, ruleTestRemoved, ruleTestDeclRemoved, ruleTestDisabled, ruleSuppression}
+func changeRules(m moved) []changeRule {
+	return []changeRule{ruleProtectedChange, ruleTestRemoved(m), ruleTestDeclRemoved(m), ruleTestDisabled, ruleSuppression}
 }
 
 // toolInput is the part of a tool input the rules read.
@@ -119,15 +119,20 @@ func (p Policy) Check(c Call) Decision {
 	return Decision{Allowed: true}
 }
 
-// CheckChanges judges the files a round changed.
-func (p Policy) CheckChanges(changes []Change) []Violation {
-	var out []Violation
+// CheckChanges judges the files the attempt changed. A test moved from one
+// test file to another is not a removal, and neither is a test replaced in the
+// same file by as many or more of the same form; both are reported apart from
+// the violations (ADR 0027).
+func (p Policy) CheckChanges(changes []Change) Result {
+	m := pairMoves(changes)
+	res := Result{Replaced: replacements(changes, m), Moved: m.list}
+	rules := changeRules(m)
 	for _, ch := range changes {
-		for _, r := range changeRules() {
-			out = append(out, r(p, ch)...)
+		for _, r := range rules {
+			res.Violations = append(res.Violations, r(p, ch)...)
 		}
 	}
-	return out
+	return res
 }
 
 func deny(rule, format string, args ...any) *Decision {

@@ -66,6 +66,7 @@ UNTRUSTED:{nonce}>>>
 ## Previous attempt (facts)            ← só em sessão nova a partir da tentativa 2; gerado do journal da tentativa anterior: arquivos alterados (`file.edited`), gates cujo último resultado falhou (`gate.finished`) e findings abertos (último `node.flow`)
 ## Previous findings                   ← só para o reviewer, da rodada 2 em diante: findings abertos com id
 ## Implementer report                  ← só para o reviewer: resultado do implementer, envelopado (fonte não confiável)
+## Tests replaced                      ← só para o reviewer, quando a tentativa substituiu testes (ADR 0027): a lista da última rodada do implementer, guardada no `Run`; as linhas (arquivo, forma, removidas `-`, adicionadas `+`) vão envelopadas (texto do agente), no máximo 20 arquivos e 4.000 caracteres; a instrução de conferir a cobertura fica em Instructions
 ## Round diff                          ← só para o reviewer, da rodada 2 em diante: diff da rodada; o diff completo vira lista de arquivos
 ## Instructions                        ← específicas da etapa e da causa
 ## Deliver                             ← schema esperado e lembrete do kluzo_result
@@ -93,6 +94,7 @@ A parte `leitura recomendada, sob demanda` lista os `references` de [config.md](
 | Mensagem por falha | 1.500 caracteres | Corte com marca `…(truncated)` |
 | Log de gate | primeiras 60 + últimas 120 linhas, até 12.000 caracteres | Marca do trecho omitido e caminho do log completo |
 | Arquivos alterados listados | 50 | "+N arquivos" |
+| Testes substituídos (reviewer) | 20 arquivos, 4.000 caracteres | "+N arquivos omitidos"; corte com marca `…(truncated)`; fixos, não são `prompt_limits` |
 | Diff para o reviewer | 1.500 linhas | Lista de arquivos com a contagem; o resto lido por ferramenta |
 
 Os limites são configuráveis por papel (`prompt_limits`) e ficam registrados no manifesto da sessão.

@@ -35,6 +35,9 @@ const (
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
 	EventPlanApproved    = "plan.approved"
+	// EventTestReplaced records the tests an attempt renamed or rewrote in a
+	// test file it kept, and those that moved to another (ADR 0027).
+	EventTestReplaced = "guard.test_replaced"
 )
 
 // PlanApproved is the payload of plan.approved.
@@ -204,6 +207,31 @@ type AreaDeviation struct {
 	Declared []string `json:"declared"`
 	Touched  []string `json:"touched"`
 	Files    []string `json:"files"`
+}
+
+// ReplacedFile is a test file in which as many declarations of one form were
+// added as removed, or more (ADR 0027, case 2); the lines are cut and redacted.
+type ReplacedFile struct {
+	Path    string   `json:"path"`
+	Form    string   `json:"form"`
+	Removed []string `json:"removed"`
+	Added   []string `json:"added"`
+}
+
+// MovedTest is a named test declaration that moved to another test file.
+type MovedTest struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Decl string `json:"decl"`
+}
+
+// TestReplaced is the payload of guard.test_replaced: the tests the round
+// replaced, computed over the diff of the attempt, and the ones that moved.
+type TestReplaced struct {
+	Attempt int            `json:"attempt"`
+	Round   int            `json:"round"`
+	Files   []ReplacedFile `json:"files"`
+	Moved   []MovedTest    `json:"moved"`
 }
 
 // PROpened is the payload of pr.opened.

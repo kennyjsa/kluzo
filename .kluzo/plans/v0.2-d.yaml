@@ -1,6 +1,8 @@
 version: 1
 plan_version: 1
 milestone: v0.2-d
+approved_by: "kennyjsa"
+approved_at: 2026-12-05T21:24:35.867Z
 
 # v0.2-c: US$ 3,40 em 6 nós (US$ 0,38 a 0,80 por nó). A guarda (d1–d3) é o bloco mais delicado.
 # 8 nós a US$ 3 = US$ 24.

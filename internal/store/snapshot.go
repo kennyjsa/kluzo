@@ -44,6 +44,9 @@ type NodeRow struct {
 	// person (the detail of the move); empty while it works.
 	BlockedDetail string
 	Areas         []string
+	// AreaDeviation are, sorted, the areas of Areas that came in by
+	// area.deviation (ADR 0011) and the node did not declare; empty if none.
+	AreaDeviation []string
 	Attempt       int
 	Round         int
 	Budget        contracts.NodeBudget
@@ -119,6 +122,9 @@ func (d *DB) Snapshot(ctx context.Context) (Snapshot, error) {
 	if s.Nodes, err = d.nodeRows(ctx); err != nil {
 		return s, err
 	}
+	if err = d.areaDeviations(ctx, s.Nodes); err != nil {
+		return s, err
+	}
 	if s.Edges, err = d.edgeRows(ctx); err != nil {
 		return s, err
 	}
@@ -151,6 +157,36 @@ func (d *DB) gateRunRows(ctx context.Context) ([]GateRunRow, error) {
 		return nil, fmt.Errorf("read gate runs: %w", err)
 	}
 	return out, nil
+}
+
+// areaDeviations fills AreaDeviation of the nodes from the area.deviation
+// events of the journal, which Rebuild keeps as they were.
+func (d *DB) areaDeviations(ctx context.Context, nodes []NodeRow) error {
+	byID := map[string]*NodeRow{}
+	for i := range nodes {
+		nodes[i].AreaDeviation = []string{}
+		byID[nodes[i].ID] = &nodes[i]
+	}
+	return each(ctx, d.sql, `SELECT node_id, payload FROM events WHERE kind = ? ORDER BY seq`, []any{contracts.EventAreaDeviation},
+		func(rows *sql.Rows) error {
+			var id, raw string
+			if err := rows.Scan(&id, &raw); err != nil {
+				return err
+			}
+			var p contracts.AreaDeviation
+			if err := json.Unmarshal([]byte(raw), &p); err != nil {
+				return fmt.Errorf("node %s: bad area.deviation: %w", id, err)
+			}
+			if n := byID[id]; n != nil {
+				for _, a := range core.AreaDeviation(p.Declared, p.Touched) {
+					if !slices.Contains(n.AreaDeviation, a) {
+						n.AreaDeviation = append(n.AreaDeviation, a)
+					}
+				}
+				slices.Sort(n.AreaDeviation)
+			}
+			return nil
+		})
 }
 
 func (d *DB) nodeRows(ctx context.Context) ([]NodeRow, error) {

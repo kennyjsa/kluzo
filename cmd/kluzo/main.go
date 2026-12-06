@@ -507,6 +507,9 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 			state += " (" + n.Blocked + ")"
 		}
 		printf(w, "#%-5s %-14s attempt %d round %d  US$ %.2f  %s\n", n.Issue, state, n.Attempt, n.Round, n.CostUSD, n.Title)
+		if len(n.AreaDeviation) > 0 {
+			printf(w, "       areas: %s; deviation: %s\n", strings.Join(n.Areas, ", "), strings.Join(n.AreaDeviation, ", "))
+		}
 		if n.Detail != "" {
 			printf(w, "       %s\n", n.Detail)
 		}
@@ -521,6 +524,9 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 
 // printReport prints the report for a person.
 func printReport(w io.Writer, r app.ReportOutput) {
+	if r.MigratedFrom != 0 {
+		printf(w, "note: the journal was read from a copy migrated from schema version %d to %d\n", r.MigratedFrom, r.MigratedTo)
+	}
 	printf(w, "milestone %s (%s): %s\n", r.Milestone, r.Workspace, r.State)
 	printf(w, "from %s to %s (%s)\n", r.StartedAt, r.EndedAt, time.Duration(r.DurationSeconds)*time.Second)
 	printf(w, "cost US$ %.2f", r.CostUSD)

@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/ports/fakes"
+	"github.com/kennyjsa/kluzo/internal/store"
 )
 
 // The approval queues one tracker.set_dependencies per issue with an edge only
@@ -61,6 +63,10 @@ func TestApprovalWritesThePlanOnlyEdges(t *testing.T) {
 	var sync []effectPayload
 	for _, f := range pending {
 		if f.Kind != string(core.EffectSetDependencies) {
+			// held back, so that Step below reaches the set_dependencies effect
+			if err := db.Tx(ctx, func(tx *store.Tx) error { return tx.RetryEffect(f.ID, "held", clk.Now().Add(time.Hour)) }); err != nil {
+				t.Fatal(err)
+			}
 			continue
 		}
 		var p effectPayload
@@ -73,10 +79,14 @@ func TestApprovalWritesThePlanOnlyEdges(t *testing.T) {
 		t.Fatalf("set_dependencies effects = %+v, want one for #%s", sync, b)
 	}
 
-	s := &Supervisor{d: Deps{DB: db, Tracker: tr}}
+	s := &Supervisor{d: Deps{DB: db, Tracker: tr, Clock: clk, Log: slog.New(slog.DiscardHandler)}}
 	var first []ports.Dependency
 	for i := range 2 { // the second run changes nothing
-		if err := s.setDependencies(ctx, sync[0]); err != nil {
+		if i == 0 { // the first goes through Step, to execute and its effect case
+			if busy, err := s.Step(ctx); err != nil || !busy {
+				t.Fatalf("Step = %v, %v", busy, err)
+			}
+		} else if err := s.setDependencies(ctx, sync[0]); err != nil {
 			t.Fatal(err)
 		}
 		got, _ := tr.Dependencies(ctx, b)

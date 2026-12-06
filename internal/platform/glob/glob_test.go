@@ -42,6 +42,9 @@ func TestValid(t *testing.T) {
 		{"[a/docs", false},
 		{"a/**/[b", false},
 		{"[a", false},
+		// "/" splits segments before a class is read, so "[/]" cannot span one:
+		// the segment "a[" is an unclosed class and the pattern is invalid.
+		{"a[/]b", false},
 	}
 	for _, tt := range tests {
 		if got := Valid(tt.pattern) == nil; got != tt.ok {

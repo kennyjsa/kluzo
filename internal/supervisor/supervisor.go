@@ -166,6 +166,7 @@ func nodeFlow(p *config.Project) (core.Flow, error) {
 
 // Run repeats Step until ctx ends, waiting Idle when there is nothing to do.
 func (s *Supervisor) Run(ctx context.Context) error {
+	s.cleanLogs()
 	for {
 		busy, err := s.Step(ctx)
 		if ctx.Err() != nil {
@@ -327,11 +328,7 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, e
 	if ref, ok := g.NextToIntegrate(); ok {
 		return true, s.decide(ctx, byRef(ref), core.QueueTurn{}, nil)
 	}
-	states := make([]core.NodeState, len(snap.Nodes))
-	for i, n := range snap.Nodes {
-		states[i] = n.State
-	}
-	if core.AllIntegrated(states) {
+	if core.AllIntegrated(nodeStates(snap.Nodes, func(n store.NodeRow) core.NodeState { return n.State })) {
 		return true, s.moveWorkspace(ctx, core.TriggerAllIntegrated)
 	}
 	for _, n := range snap.Nodes {
@@ -343,6 +340,15 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, e
 		return true, s.decide(ctx, byRef(next[0]), core.Dispatch{}, nil)
 	}
 	return false, nil
+}
+
+// nodeStates lists the state of each node, however the caller holds them.
+func nodeStates[N any](nodes []N, state func(N) core.NodeState) []core.NodeState {
+	states := make([]core.NodeState, len(nodes))
+	for i, n := range nodes {
+		states[i] = state(n)
+	}
+	return states
 }
 
 // effectPayload is what an effect of the node flow carries in the outbox.
