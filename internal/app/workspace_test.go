@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -674,5 +675,40 @@ func TestStatusShowsTheAreaDeviation(t *testing.T) {
 		if n.Issue == node.IssueRef && slices.Contains(n.Areas, "zdev") {
 			t.Errorf("declared areas %v hold the deviation", n.Areas)
 		}
+	}
+}
+
+// AC4: status only reads: a journal at an older schema is refused (ErrSchema)
+// and left as it was, not migrated as store.Open would.
+func TestStatusDoesNotMigrateTheJournal(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := project(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := place(e.host.fill().Env, p, e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(filepath.Join("testdata", "old-schema.db")) // schema_migrations at version 1 only
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{pl.DB() + "-wal", pl.DB() + "-shm"} {
+		_ = os.Remove(f)
+	}
+	if err := os.WriteFile(pl.DB(), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Status{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if !errors.Is(err, store.ErrSchema) {
+		t.Errorf("err = %v, want ErrSchema", err)
+	}
+	if after, err := os.ReadFile(pl.DB()); err != nil || !bytes.Equal(after, old) {
+		t.Errorf("the journal changed (%v)", err)
 	}
 }
