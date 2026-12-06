@@ -134,16 +134,17 @@ func TestMilestoneBudgetAlert(t *testing.T) {
 
 // pauseDuring steps the supervisor until it ran the scripted session, and
 // pauses the workspace from another process (kluzo pause opens the journal
-// on its own) once the session started. The step that ran the session
-// returns after the supervisor settled it.
+// on its own) once the session started. The steps go on until the supervisor
+// settled the session, which runs in a goroutine.
 func (e *env) pauseDuring() {
 	e.t.Helper()
 	started := make(chan struct{}, 1)
 	e.runtime.announce = func() { signal(started) }
 	done := make(chan error, 1)
 	go func() {
-		for len(e.runtime.Calls()) == 0 {
-			if _, err := e.sup.Step(context.Background()); err != nil {
+		for busy := true; busy || len(e.runtime.Calls()) == 0; {
+			var err error
+			if busy, err = e.sup.Step(context.Background()); err != nil {
 				done <- err
 				return
 			}

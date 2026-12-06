@@ -169,7 +169,7 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 		}
 	}
 	if res.State == ports.StateFailed && res.Cause.Retryable() && !done.Tampered && runNo < sessionRuns {
-		return s.decide(ctx, n, core.SessionRetry{Step: r.Step}, retried(f, runNo, string(res.Cause)+": "+res.Detail))
+		return s.decide(ctx, n, core.SessionRetry{Step: r.Step}, retried(f, sessionBackoff(res.Cause, runNo), string(res.Cause)+": "+res.Detail))
 	}
 	return s.decideSession(ctx, f, n, done, res, journal...)
 }
@@ -189,7 +189,7 @@ func setupSummary(e *gitops.SetupError) string {
 // failedRun ends a run that could not start a session.
 func (s *Supervisor) failedRun(ctx context.Context, f store.Effect, runNo int, n store.NodeRow, done core.SessionDone, cause ports.Cause, detail string) error {
 	if cause.Retryable() && runNo < sessionRuns {
-		return s.decide(ctx, n, core.SessionRetry{Step: done.Step}, retried(f, runNo, detail))
+		return s.decide(ctx, n, core.SessionRetry{Step: done.Step}, retried(f, sessionBackoff(cause, runNo), detail))
 	}
 	return s.decideSession(ctx, f, n, done, ports.Result{State: ports.StateFailed, Cause: cause, Detail: detail})
 }
