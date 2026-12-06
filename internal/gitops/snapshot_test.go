@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 )
 
 // tamperRepo is a repository with what a session could tamper with: two
@@ -226,7 +227,7 @@ func TestCheckRestores(t *testing.T) {
 				t.Fatal(err)
 			}
 			after.Refs["refs/heads/node/1"] = node // the allowed ref is left as the session made it
-			if diff := cmp.Diff(before, after); diff != "" {
+			if diff := cmp.Diff(before, after, cmpopts.IgnoreFields(Snapshot{}, "Session")); diff != "" {
 				t.Errorf("not restored (-before +after):\n%s", diff)
 			}
 			if got := git(t, r.g, r.repo, "rev-parse", "refs/heads/node/1"); got != nodeAfter {

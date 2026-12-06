@@ -29,3 +29,7 @@ O item 6 da v0.1 roda o Claude Code como subprocesso headless. O CLI carrega por
 - A credencial do modelo continua legível pelo agente (mesmo usuário do sistema). O isolamento completo depende de usuário dedicado, container ou VM (ADR 0018).
 - O aceite do item 6 inclui a lista de verificações empíricas da nota de pesquisa, rodada numa máquina autenticada.
 - O adaptador do OpenCode (v0.2) segue o mesmo desenho: hook HTTP para o mesmo endpoint, ambiente sintético e regras do projeto injetadas.
+
+## Nota (ADR 0028, D3)
+
+Com sessões simultâneas, o item 4 fica mais fraco: o estado de referência é compartilhado pelas sessões em voo, os refs que o Kluzo escreve no workspace (branch de qualquer nó, branch da milestone e `refs/kluzo/*`) não são conferidos, e a adulteração detectada falha todas as sessões em voo. Ver `docs/architecture/security.md`.

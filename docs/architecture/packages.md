@@ -57,7 +57,7 @@ kluzo/
 
 ### Sessões e gates no laço do supervisor
 
-O [overview](overview.md) prevê sessões e gates em goroutines próprias, devolvendo o resultado como entrada. Com `max_parallel: 1` na v0.1, o laço roda a sessão e os gates dentro do executor do outbox, sem goroutine: enquanto uma sessão roda, labels e comentários de outros nós esperam. Com o workspace fora de `running`, o laço não inicia sessão nem gate, mas labels, comentários e notificações continuam saindo. Quem ligar o paralelismo move a sessão e os gates para goroutines e mantém a decisão numa transação só.
+Sessões e gates (o freshness incluído) rodam em goroutines próprias, até `scheduler.max_parallel` (padrão embutido 1) ao mesmo tempo, com um semáforo compartilhado ([ADR 0028](../../.agents/adr/0028-concorrencia-do-supervisor.md)). O supervisor guarda em memória os efeitos em voo; `next()` os pula e pula sessão ou gate novo com o semáforo cheio, sem mudar a ordem de labels e comentários por issue, e o laço acorda quando uma goroutine termina. Cada goroutine grava os próprios eventos e a própria decisão em transações curtas, conferindo o nó dentro da transação (`decideOnce`). O erro de uma goroutine chega ao `Run` como o de qualquer efeito, e o `Run` só devolve depois que todas saíram. Os demais efeitos (labels, comentários, rebase, merge, limpeza) rodam no laço: enquanto uma sessão roda, labels e comentários de outros nós saem. O despacho usa `NextToDispatch(max_parallel)`, um nó por volta. Com o workspace fora de `running`, o laço não inicia sessão nem gate, mas labels, comentários e notificações continuam saindo. Um `rate_limit` espera minutos (60 s dobrando) e mantém as 3 execuções da sessão.
 
 ## Regras de dependência
 

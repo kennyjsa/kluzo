@@ -22,28 +22,102 @@ type Remote struct {
 	Token string // the bot's token for https; empty for none
 }
 
-// remoteRun runs git against the remote. The token goes in an HTTP header set
-// through the environment (GIT_CONFIG_*), never on the command line, and the
-// credential helpers of the repository are switched off.
-func (g *Git) remoteRun(ctx context.Context, dir string, r Remote, args ...string) (string, error) {
+// scratch is the git dir of Kluzo's own that a command with the token runs
+// in (ADR 0028, D4): the configuration of the shared repository is never read,
+// so a url.*.insteadOf or a credential key in its .git/config cannot divert
+// the push or leak the token. It lives outside every worktree and reads and
+// writes the objects of the repository through GIT_OBJECT_DIRECTORY. Without
+// a repository (gitDir empty) the command runs in an empty directory under no
+// repository at all.
+type scratch struct {
+	root, gitDir, objects string
+}
+
+// newScratch makes the scratch dir for repo ("" for none). The caller must
+// call close.
+func (g *Git) newScratch(ctx context.Context, repo string) (*scratch, error) {
+	root, err := os.MkdirTemp("", "kluzo-remote-")
+	if err != nil {
+		return nil, err
+	}
+	sc := &scratch{root: root}
+	if repo == "" {
+		return sc, nil
+	}
+	common, err := g.commonDir(ctx, repo)
+	if err == nil {
+		sc.gitDir, sc.objects = filepath.Join(root, "git"), filepath.Join(common, "objects")
+		_, err = g.run(ctx, root, "init", "--quiet", "--bare", sc.gitDir)
+	}
+	if err != nil {
+		sc.close()
+		return nil, err
+	}
+	return sc, nil
+}
+
+func (sc *scratch) close() { _ = os.RemoveAll(sc.root) }
+
+// remoteIn runs git against the remote in the scratch dir. The token goes in
+// an HTTP header set through the environment (GIT_CONFIG_*), never on the
+// command line, and the credential helpers are switched off.
+func (g *Git) remoteIn(ctx context.Context, sc *scratch, r Remote, args ...string) (string, error) {
 	env := append([]string(nil), g.env...)
 	if r.Token != "" {
 		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + r.Token))
 		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
 	}
+	if sc.gitDir != "" {
+		env = append(env, "GIT_DIR="+sc.gitDir, "GIT_OBJECT_DIRECTORY="+sc.objects)
+	} else {
+		env = append(env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(sc.root)) // no lookup up from the empty dir
+	}
 	full := append(append(append([]string(nil), hardening...), "-c", "credential.helper=", "-c", "protocol.allow=never",
 		"-c", "protocol.https.allow=always", "-c", "protocol.file.allow=always"), args...)
-	o, err := exec.Run(ctx, exec.Spec{Bin: g.bin, Args: full, Dir: dir, Env: env})
+	o, err := exec.Run(ctx, exec.Spec{Bin: g.bin, Args: full, Dir: sc.root, Env: env})
 	if err != nil || o.Status.Code != 0 {
 		return o.Stdout, &Error{Args: args, Code: o.Status.Code, Stderr: o.Stderr, Err: err}
 	}
 	return o.Stdout, nil
 }
 
+// remoteRun runs one command against the remote in a scratch dir of repo, or
+// outside any repository when repo is "".
+func (g *Git) remoteRun(ctx context.Context, repo string, r Remote, args ...string) (string, error) {
+	sc, err := g.newScratch(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	defer sc.close()
+	return g.remoteIn(ctx, sc, r, args...)
+}
+
 // Push sends the refspecs to the remote. A refspec with "+" forces (the node
 // branches, which Kluzo rewrites); the milestone branch is only fast-forwarded.
+// The scratch dir has no refs, so the source of each refspec is sent as the
+// commit it names in repo.
 func (g *Git) Push(ctx context.Context, repo string, r Remote, refspecs ...string) error {
-	_, err := g.remoteRun(ctx, repo, r, append([]string{"push", "--porcelain", "--no-verify", "--end-of-options", r.URL}, refspecs...)...)
+	sent := make([]string, len(refspecs))
+	for i, spec := range refspecs {
+		rest, plus := strings.CutPrefix(spec, "+")
+		src, dst, found := strings.Cut(rest, ":")
+		sent[i] = spec
+		if !found || src == "" {
+			continue // a deletion
+		}
+		sha, ok, err := g.resolve(ctx, repo, src+"^{commit}")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("push %s: %w", spec, ports.ErrNotFound)
+		}
+		sent[i] = sha + ":" + dst
+		if plus {
+			sent[i] = "+" + sent[i]
+		}
+	}
+	_, err := g.remoteRun(ctx, repo, r, append([]string{"push", "--porcelain", "--no-verify", "--end-of-options", r.URL}, sent...)...)
 	return err
 }
 
@@ -57,7 +131,7 @@ var ErrDiverged = errors.New("the local and the remote branch diverged")
 // it). A branch on neither side is ErrNotFound; diverged branches ErrDiverged.
 func (g *Git) SyncBranch(ctx context.Context, repo string, r Remote, branch string) (string, error) {
 	ref := "refs/heads/" + branch
-	ls, err := g.remoteRun(ctx, repo, r, "ls-remote", "--end-of-options", r.URL, ref)
+	ls, err := g.remoteRun(ctx, "", r, "ls-remote", "--end-of-options", r.URL, ref)
 	if err != nil {
 		return "", err
 	}
@@ -80,27 +154,42 @@ func (g *Git) SyncBranch(ctx context.Context, repo string, r Remote, branch stri
 	}
 	switch {
 	case !hasLocal:
-		_, err = g.run(ctx, repo, "update-ref", "--end-of-options", ref, remote, strings.Repeat("0", len(remote)))
+		_, err = g.runRefs(ctx, repo, "update-ref", "--end-of-options", ref, remote, strings.Repeat("0", len(remote)))
 		return remote, err
 	case g.ancestor(ctx, repo, remote, local):
 		return local, nil // ahead: the next push sends it
 	case g.ancestor(ctx, repo, local, remote):
-		_, err = g.run(ctx, repo, "update-ref", "--end-of-options", ref, remote, local)
+		_, err = g.runRefs(ctx, repo, "update-ref", "--end-of-options", ref, remote, local)
 		return remote, err
 	}
 	return "", fmt.Errorf("branch %s (local %s, remote %s): %w: %w", branch, local, remote, ErrDiverged, ports.ErrPermanent)
 }
 
-// fetchBranch fetches the remote branch into refs/kluzo/fetched/<branch>, which
-// moves no branch and touches no worktree.
+// fetchBranch fetches the remote branch in a scratch dir and copies it to
+// refs/kluzo/fetched/<branch> of the repository, which moves no branch and
+// touches no worktree. The objects land in the repository directly; the ref is
+// written under the mutex of the operations that write refs.
 func (g *Git) fetchBranch(ctx context.Context, repo string, r Remote, branch string) error {
-	_, err := g.remoteRun(ctx, repo, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+refs/heads/"+branch+":refs/kluzo/fetched/"+branch)
+	sc, err := g.newScratch(ctx, repo)
+	if err != nil {
+		return err
+	}
+	defer sc.close()
+	ref := "refs/kluzo/fetched/" + branch
+	if _, err := g.remoteIn(ctx, sc, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+refs/heads/"+branch+":"+ref); err != nil {
+		return err
+	}
+	sha, err := g.run(ctx, sc.root, gitDir(sc.gitDir, "rev-parse", "--verify", "--end-of-options", ref)...)
+	if err != nil {
+		return err
+	}
+	_, err = g.runRefs(ctx, repo, "update-ref", "--end-of-options", ref, strings.TrimSpace(sha))
 	return err
 }
 
 // RemoteBranches returns which of the branches exist on the remote, in the
 // order given.
-func (g *Git) RemoteBranches(ctx context.Context, repo string, r Remote, branches ...string) ([]string, error) {
+func (g *Git) RemoteBranches(ctx context.Context, r Remote, branches ...string) ([]string, error) {
 	if len(branches) == 0 {
 		return nil, nil
 	}
@@ -108,7 +197,7 @@ func (g *Git) RemoteBranches(ctx context.Context, repo string, r Remote, branche
 	for i, b := range branches {
 		refs[i] = "refs/heads/" + b
 	}
-	ls, err := g.remoteRun(ctx, repo, r, append([]string{"ls-remote", "--end-of-options", r.URL}, refs...)...)
+	ls, err := g.remoteRun(ctx, "", r, append([]string{"ls-remote", "--end-of-options", r.URL}, refs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +219,7 @@ func (g *Git) RemoteBranches(ctx context.Context, repo string, r Remote, branche
 // DeleteRemoteBranches deletes the branches from the remote; a branch already
 // absent counts as deleted.
 func (g *Git) DeleteRemoteBranches(ctx context.Context, repo string, r Remote, branches ...string) error {
-	there, err := g.RemoteBranches(ctx, repo, r, branches...)
+	there, err := g.RemoteBranches(ctx, r, branches...)
 	if err != nil || len(there) == 0 {
 		return err
 	}
@@ -172,6 +261,8 @@ type Conflict struct {
 // with an empty head. It runs with the git dir of the worktree as the main
 // repository registered it, like Commit, and only while no session runs.
 func (g *Git) Rebase(ctx context.Context, repo, worktree, onto string) (string, *Conflict, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	dir, err := g.worktreeGitDir(ctx, repo, worktree)
 	if err != nil {
 		return "", nil, err
@@ -221,6 +312,8 @@ type MergeSpec struct {
 // merge twice. It refuses a milestone branch checked out in a worktree, whose
 // files the move would leave behind.
 func (g *Git) Merge(ctx context.Context, s MergeSpec) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	ref := "refs/heads/" + s.Branch
 	cur, ok, err := g.resolve(ctx, s.Repo, ref+"^{commit}")
 	if err != nil {
@@ -280,6 +373,8 @@ func (g *Git) notCheckedOut(ctx context.Context, repo, branch string) error {
 // returns the new tip. A branch whose tip already has that content is left
 // as it is, so running it again commits nothing.
 func (g *Git) CommitFile(ctx context.Context, repo, branch, path string, content []byte, message string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	ref := "refs/heads/" + branch
 	tip, ok, err := g.resolve(ctx, repo, ref+"^{commit}")
 	if err != nil {
@@ -343,7 +438,7 @@ func (g *Git) Head(ctx context.Context, repo, branch string) (string, error) {
 // compare-and-swap: a merge the remote refused is undone, so the next sync
 // does not find the branches diverged.
 func (g *Git) ResetBranch(ctx context.Context, repo, branch, to, cur string) error {
-	_, err := g.run(ctx, repo, "update-ref", "-m", "kluzo: undo a merge the remote refused", "--end-of-options", "refs/heads/"+branch, to, cur)
+	_, err := g.runRefs(ctx, repo, "update-ref", "-m", "kluzo: undo a merge the remote refused", "--end-of-options", "refs/heads/"+branch, to, cur)
 	return err
 }
 

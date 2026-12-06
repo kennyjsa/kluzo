@@ -230,9 +230,10 @@ func assemble(t *testing.T, dir string, d deps, issue, model string) (supervisor
 		Nonce: func() (string, error) { return "0123abcd", nil }, HostCredentials: d.host,
 		SCM: d.scm, Docker: docker.New(d.docker.bin, nil),
 	}
+	criteria := []core.Criterion{{ID: "AC1", Text: "The agenda lists appointments"}}
 	cfg := supervisor.Config{
 		Project: project, Workspace: "ws_1", Milestone: "v1", Repo: repo, Remote: filepath.Join(dir, "origin.git"), Branch: "milestone/v1", Dir: filepath.Join(dir, "ws"),
-		Downloads: filepath.Join(dir, "downloads"), Criteria: map[string][]core.Criterion{issue: {{ID: "AC1", Text: "The agenda lists appointments"}}},
+		Downloads: filepath.Join(dir, "downloads"), Criteria: map[string][]core.Criterion{issue: criteria, "2": criteria, "3": criteria}, // 2 and 3: the nodes a test adds
 		Idle: 10 * time.Millisecond, Version: "test", ParentEnv: os.Environ(),
 	}
 	return wired, cfg
@@ -324,6 +325,47 @@ func (e *env) drain() {
 	e.t.Fatal("the supervisor did not settle")
 }
 
+// addNode adds a planned node to the workspace, with its own issue.
+func (e *env) addNode(title string, areas ...string) string {
+	e.t.Helper()
+	issue, err := e.tracker.CreateIssue(context.Background(), ports.NewIssue{Title: title, Body: title}, "seed-"+title)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return appendNode(e.t, e.db, issue.Ref, title, areas...)
+}
+
+// appendNode journals a planned node of the issue ref.
+func appendNode(t *testing.T, db *store.DB, ref, title string, areas ...string) string {
+	t.Helper()
+	gen := ids.NewGenerator(rand.Reader)
+	id, _ := gen.New(ids.Node, epoch)
+	if err := db.Tx(context.Background(), func(x *store.Tx) error {
+		evID, _ := gen.New(ids.Event, epoch)
+		_, err := x.Append(store.Event{Header: store.Header{ID: evID, TS: epoch}, Kind: contracts.EventNodeAdded, NodeID: id,
+			Payload: mustJSON(contracts.NodeAdded{IssueRef: ref, Title: title, Areas: areas,
+				Budget: contracts.NodeBudget{Attempts: 2, Minutes: 60, USDMicros: 6_000_000}})})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// nodeState is the state of a node.
+func (e *env) nodeState(id string) core.NodeState {
+	e.t.Helper()
+	snap, err := e.db.Snapshot(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	n, err := snap.Node(id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return n.State
+}
+
 // nodeRow returns the projection of the node.
 func (e *env) nodeRow() (store.NodeRow, core.Run) {
 	e.t.Helper()
@@ -397,6 +439,9 @@ type step struct {
 	tamper  bool              // the session creates a branch outside its own
 	lock    bool              // the session leaves the index of its worktree locked: the commit fails
 	hang    bool              // the session runs until it is cancelled
+	// hold, when set, makes the session wait until it is closed or the
+	// session is cancelled, before its result.
+	hold chan struct{}
 }
 
 // call is what the scripted runtime was asked.
@@ -425,6 +470,27 @@ type script struct {
 	waited func()
 	calls  []call
 	refs   map[string]bool
+	// active is how many sessions run now; peak, the most at once.
+	active, peak int
+}
+
+// running counts a session that runs, with s.mu held, and returns what
+// reports its end.
+func (s *script) running() func() {
+	s.active++
+	s.peak = max(s.peak, s.active)
+	return func() {
+		s.mu.Lock()
+		s.active--
+		s.mu.Unlock()
+	}
+}
+
+// Peak is the most sessions that ran at once, and Active how many run now.
+func (s *script) Peak() (peak, active int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.peak, s.active
 }
 
 func (*script) Name() string { return "script" }
@@ -466,7 +532,7 @@ func (s *script) begin(ctx context.Context, spec ports.SessionSpec, ref string, 
 		s.t.Errorf("session of %s, the script expected %s", spec.Role.Name, st.role)
 	}
 	s.refs[ref] = true
-	sess := &played{ref: ref, events: make(chan ports.Event, 4), done: make(chan struct{}), cancel: make(chan struct{}), waited: s.waited}
+	sess := &played{ref: ref, events: make(chan ports.Event, 4), done: make(chan struct{}), cancel: make(chan struct{}), waited: s.waited, ended: s.running()}
 	go sess.play(ctx, s.t, s.repo, spec, st)
 	return sess, nil
 }
@@ -485,11 +551,23 @@ type played struct {
 	once   sync.Once
 	result ports.Result
 	waited func()
+	ended  func() // the session is no longer running
 }
 
 func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports.SessionSpec, st step) {
 	defer close(p.done)
 	defer close(p.events)
+	defer p.ended()
+	cancelled := false
+	if st.hold != nil {
+		select {
+		case <-st.hold:
+		case <-p.cancel:
+			cancelled = true
+		case <-ctx.Done():
+			cancelled = true
+		}
+	}
 	started, _ := json.Marshal(contracts.SessionStarted{Role: spec.Role.Name, Harness: "script"})
 	p.events <- ports.Event{Kind: contracts.EventSessionStarted, Payload: started}
 	for _, name := range st.remove {
@@ -520,7 +598,7 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 	usage := ports.Usage{CostUSD: 10_000 + spec.PriorUsage.CostUSD}
 	p.result = ports.Result{State: ports.StateFinished, CostUSD: 10_000, Cumulative: usage}
 	switch {
-	case st.hang:
+	case st.hang, cancelled:
 		select {
 		case <-p.cancel:
 		case <-ctx.Done():

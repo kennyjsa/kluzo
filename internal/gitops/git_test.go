@@ -29,7 +29,7 @@ func TestRunnerArgsAndEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "status", "--short"}
+	wantArgs := []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "status", "--short"}
 	if diff := cmp.Diff(wantArgs, strings.Fields(string(args))); diff != "" {
 		t.Errorf("args (-want +got):\n%s", diff)
 	}
