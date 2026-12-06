@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/config"
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/text"
 	"github.com/kennyjsa/kluzo/internal/ports"
@@ -47,6 +48,9 @@ type Task struct {
 	PreviousFindings  []Finding // from round 2: the open findings
 	ImplementerReport string    // the implementer's result
 	Diff              *Diff     // from round 2: the diff of the round
+	// Replaced are the tests the attempt replaced (ADR 0027), as of the last
+	// implementer round.
+	Replaced []contracts.ReplacedFile
 
 	// Reduced is the message sent to a resumed session: only Why and Deliver.
 	Reduced bool
@@ -153,7 +157,7 @@ type DiffFile struct {
 var sectionOrder = []string{
 	"## Task", "## Issue", "## Acceptance criteria", "## Verify", "## Neighbors", "## Decisions so far",
 	"## Why you are here again", "## Previous attempt (facts)", "## Previous findings",
-	"## Implementer report", "## Round diff", "## Instructions", "## Deliver",
+	"## Implementer report", "## Tests replaced", "## Round diff", "## Instructions", "## Deliver",
 }
 
 // renderer builds segment 3 for one nonce.
@@ -177,7 +181,7 @@ func (r *renderer) renderTask() string {
 		"## Task": r.header, "## Issue": r.issue, "## Acceptance criteria": r.criteria,
 		"## Verify": r.verify, "## Neighbors": r.neighbors, "## Decisions so far": r.decisions,
 		"## Why you are here again": r.why, "## Previous attempt (facts)": r.previous,
-		"## Previous findings": r.previousFindings, "## Implementer report": r.report,
+		"## Previous findings": r.previousFindings, "## Implementer report": r.report, "## Tests replaced": r.replaced,
 		"## Round diff": r.roundDiff, "## Instructions": r.instructions, "## Deliver": r.deliver,
 	}
 	var parts []string
@@ -427,6 +431,40 @@ func (r *renderer) report() string {
 	return r.wrap("node-result", "implementer-report", "", rep)
 }
 
+// Limits of the Tests replaced section: files listed and characters of the
+// envelope. They are fixed, not per role.
+const (
+	replacedFiles = 20
+	replacedChars = 4000
+)
+
+// replaced lists the tests the attempt replaced. The lines are test code
+// written by the agent, so they go in an envelope; the instruction to check
+// them is in the Instructions section.
+func (r *renderer) replaced() string {
+	rs := r.in.Task.Replaced
+	if len(rs) == 0 {
+		return ""
+	}
+	listed := rs[:min(len(rs), replacedFiles)]
+	var lines []string
+	for _, f := range listed {
+		lines = append(lines, f.Path+" ("+f.Form+")")
+		for _, l := range f.Removed {
+			lines = append(lines, "- "+l)
+		}
+		for _, l := range f.Added {
+			lines = append(lines, "+ "+l)
+		}
+	}
+	body := text.Clip(strings.Join(lines, "\n"), replacedChars, truncatedMark)
+	out := "The attempt replaced these tests without a human: `-` is a removed declaration, `+` an added one.\n" + r.wrap("guard", "tests-replaced", "", body)
+	if n := len(rs) - len(listed); n > 0 {
+		out += fmt.Sprintf("\n+%d files omitted", n)
+	}
+	return out
+}
+
 func (r *renderer) roundDiff() string {
 	d := r.in.Task.Diff
 	if d == nil {
@@ -472,6 +510,9 @@ func (r *renderer) instructions() string {
 		if w.Triage != nil {
 			lines = append(lines, "Follow the instruction of the triage note.")
 		}
+	}
+	if len(t.Replaced) > 0 {
+		lines = append(lines, "Check that each new test covers what the test it replaced covered; open a `blocking` finding when it does not.")
 	}
 	if len(t.PreviousFindings) > 0 {
 		lines = append(lines, "Report `previous` for every finding listed above, then review only what changed in this round and what it affects.")

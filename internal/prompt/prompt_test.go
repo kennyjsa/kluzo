@@ -153,6 +153,13 @@ var cases = []goldenCase{
 		t.Diff = &Diff{Text: "--- a/internal/agenda/handler.go\n+++ b/internal/agenda/handler.go\n@@ -86,3 +86,4 @@\n+\tif err := CheckConflict(b); err != nil {\n+\t\treturn err\n+\t}", Files: []DiffFile{{"internal/agenda/handler.go", 3, 0}}}
 		return t
 	}},
+	{"reviewer-replaced", "reviewer", func() Task {
+		t := baseTask("review")
+		t.ImplementerReport = `{"status":"done"}`
+		t.Replaced = []contracts.ReplacedFile{{Path: "internal/agenda/conflict_test.go", Form: "go-test",
+			Removed: []string{"func TestOverlap(t *testing.T) {"}, Added: []string{"func TestBookingsOverlap(t *testing.T) {"}}}
+		return t
+	}},
 	{"reviewer-round2-bigdiff", "reviewer", func() Task {
 		t := baseTask("review")
 		t.Round = 2
@@ -211,6 +218,7 @@ func externalTask() Task {
 	f := Finding{ID: canary("fid"), Severity: "blocking", Category: canary("cat"), File: canary("file"), Line: 1, Message: canary("msg"), Check: canary("check")}
 	t.PreviousFindings = []Finding{f}
 	t.ImplementerReport = canary("report")
+	t.Replaced = []contracts.ReplacedFile{{Path: canary("rpath"), Form: canary("rform"), Removed: []string{canary("rold")}, Added: []string{canary("rnew")}}}
 	t.Diff = &Diff{Text: canary("diff")}
 	t.Why = &Why{
 		Review: &ReviewCause{Findings: []Finding{f}},
@@ -654,5 +662,33 @@ func TestManifestSizes(t *testing.T) {
 	}
 	if m := red.Manifest(Runtime{}); m.Sizes.Task != len(red.Task) || m.Sizes.Task >= want.Task || m.References != 0 {
 		t.Errorf("reduced: sizes = %+v, references = %d", m.Sizes, m.References)
+	}
+}
+
+// The Tests replaced section: the lines are in the envelope, the instruction
+// is outside it, the list is limited, and only the task segment changes.
+func TestTestsReplacedSection(t *testing.T) {
+	task := baseTask("review")
+	plain, _ := Build(input(t, "reviewer", task), fixedNonce)
+	if strings.Contains(plain.Task, "Tests replaced") {
+		t.Error("a task with no replaced tests has the section")
+	}
+	for i := 0; i < 30; i++ {
+		task.Replaced = append(task.Replaced, contracts.ReplacedFile{Path: fmt.Sprintf("f%d_test.go", i), Form: "go-test",
+			Removed: []string{strings.Repeat("x", 500)}, Added: []string{"new"}})
+	}
+	p, err := Build(input(t, "reviewer", task), fixedNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Task, "+10 files omitted") || !strings.Contains(p.Task, truncatedMark) {
+		t.Errorf("the list is not limited:\n%s", p.Task)
+	}
+	outside := envelopes(testNonce).ReplaceAllString(p.Task, "")
+	if strings.Contains(outside, "f0_test.go") || !strings.Contains(outside, "open a `blocking` finding") {
+		t.Errorf("lines must be inside the envelope and the instruction outside:\n%s", outside)
+	}
+	if p.Protocol != plain.Protocol || p.Role != plain.Role || hash(p.Task) == hash(plain.Task) {
+		t.Error("the list must change the task hash only")
 	}
 }
