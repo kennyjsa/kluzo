@@ -93,8 +93,8 @@ func callRules() []callRule {
 	return []callRule{ruleBash, ruleWrite, ruleSecretRead}
 }
 
-func changeRules() []changeRule {
-	return []changeRule{ruleProtectedChange, ruleTestRemoved, ruleTestDeclRemoved, ruleTestDisabled, ruleSuppression}
+func changeRules(m moved) []changeRule {
+	return []changeRule{ruleProtectedChange, ruleTestRemoved(m), ruleTestDeclRemoved(m), ruleTestDisabled, ruleSuppression}
 }
 
 // toolInput is the part of a tool input the rules read.
@@ -119,11 +119,13 @@ func (p Policy) Check(c Call) Decision {
 	return Decision{Allowed: true}
 }
 
-// CheckChanges judges the files a round changed.
+// CheckChanges judges the files the attempt changed; a test moved from one
+// test file to another is not a removal (ADR 0027).
 func (p Policy) CheckChanges(changes []Change) []Violation {
 	var out []Violation
+	rules := changeRules(pairMoves(changes))
 	for _, ch := range changes {
-		for _, r := range changeRules() {
+		for _, r := range rules {
 			out = append(out, r(p, ch)...)
 		}
 	}

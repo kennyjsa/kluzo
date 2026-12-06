@@ -31,7 +31,7 @@ O Kluzo executa agentes de código com permissão para editar arquivos e rodar c
 - **Gates:**
   - O resultado vem do comando ou do CI, nunca do agente.
   - A definição dos gates e os arquivos de configuração que eles usam são lidos da ponta da branch da milestone no despacho do nó, nunca do worktree (ADR 0020).
-- **Caminhos protegidos:** um diff que altera `protected_paths` (`.kluzo/**`, configuração de lint e de CI), apaga ou desativa testes vira proposta para o humano, e o nó não entra na fila. Uma supressão de lint nova vira finding `blocking` (ADR 0020).
+- **Caminhos protegidos:** um diff que altera `protected_paths` (`.kluzo/**`, configuração de lint e de CI), apaga ou desativa testes vira proposta para o humano, e o nó não entra na fila. Um teste **com nome** movido para outro arquivo de teste do mesmo diff, com a mesma linha e a mesma forma (`go-test`, `go-bench`, `js-case`…), não é remoção, e vale o mesmo para um arquivo de teste apagado cujas declarações reconhecidas têm todas par (ADR 0027, caso 1); `@Test` e `#[test]` só compensam no mesmo arquivo. **Limite conhecido:** o guard não sabe se o runner alcança o arquivo de destino (um arquivo sob `testdata/` ou um existente com restrição de build passa); o reviewer e o merge humano conferem esse resíduo. Uma supressão de lint nova vira finding `blocking` (ADR 0020).
 
 ### Isolamento do agente
 
