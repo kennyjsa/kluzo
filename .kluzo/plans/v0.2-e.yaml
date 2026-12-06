@@ -1,0 +1,42 @@
+version: 1
+plan_version: 1
+milestone: v0.2-e
+
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 3 nós = US$ 4,5, arredondado.
+# Teto de nó: US$ 2,5 (.kluzo/kluzo.yaml).
+budget:
+  usd: 5
+
+nodes:
+  - issue: 42
+    title: Let a blocked node free its slot and keep its areas
+    areas: [supervisor, core]
+    acceptance:
+      - '`active()` é separado em "ocupa slot" e "toma área": `blocked` toma área e não ocupa slot. `NextToDispatch` não desconta `blocked` dos slots; `NextToIntegrate` não muda. Teste por tabela em `internal/core`.'
+      - 'o nó que volta de `blocked` por decisão humana (proposta aprovada, `kluzo node unblock`) não precisa de slot livre (`slotFree`, `internal/supervisor/workspace.go:339`).'
+      - '`retry` de nó `failed` continua exigindo slot livre e nenhuma área em conflito; o despacho do laço passa pela mesma checagem dentro da transação.'
+      - 'teste em `internal/supervisor` com os fakes, reproduzindo a v0.2-d: com um nó em `blocked` (proposta) e N = 1, o scheduler despacha um nó sem área em comum; um nó com área em comum não sai; aprovar a proposta com o outro nó em `running` é aceito e os dois terminam.'
+      - '`docs/contracts/state-machine.md` e `docs/product/features/F29-cli.md` descrevem a regra.'
+  - issue: 43
+    title: Make the post-session check and the token git commands safe with concurrent sessions
+    areas: [supervisor, gitops]
+    blocks_on: [42]
+    acceptance:
+      - '- AC1 (D3): o estado de referência (refs, `HEAD`, config, hooks) é tirado com zero sessões em voo e compartilhado pelas sessões sobrepostas; sessão que começa com outra em voo não fotografa de novo.'
+      - '- AC2 (D3): no `Check`, são permitidos os refs que o Kluzo escreve no workspace (branch de qualquer nó do workspace, branch da milestone e `refs/kluzo/*`), com a lista calculada no `Check`. Outras branches, `main`, tags, remotos, `HEAD`, config e hooks continuam conferidos e restaurados. Adulteração detectada falha todas as sessões em voo naquele momento.'
+      - '- AC3 (D4): `push`, `fetch` e `ls-remote` com token não leem a configuração do repositório compartilhado: diretório git próprio do Kluzo, fora do worktree, com `GIT_OBJECT_DIRECTORY` do repositório; `ls-remote` fora de qualquer repositório. Os refs buscados são copiados para o repositório compartilhado com `update-ref`, sob o mutex do AC4.'
+      - '- AC4 (D6): um mutex do processo para as operações do Kluzo que escrevem refs (o `Check` também o toma); `gc.auto=0` no endurecimento do repositório.'
+      - 'com duas sessões falsas: commit de um nó, merge na milestone, despacho novo e limpeza de nó integrado durante a sessão de outro não acusam adulteração nem são desfeitos; `main` ou tag movida é restaurada e falha as duas; `.git/config` alterado antes de a segunda sessão começar termina restaurado ao original; `url.*.insteadOf` no `.git/config` não desvia push, fetch nem `ls-remote`; `refs/kluzo/fetched/*` fica atualizado no repositório compartilhado.'
+      - 'com N = 1, a suíte atual passa sem mudar o que verifica.'
+      - '`docs/architecture/security.md` descreve a regra e o enfraquecimento declarado do item 4 do ADR 0024.'
+  - issue: 44
+    title: Run up to max_parallel sessions and gates at once
+    areas: [supervisor, core]
+    blocks_on: [43]
+    acceptance:
+      - '- AC1 (D2): `EffectSession` e `EffectGates` (incluído o freshness) rodam em goroutine, com um semáforo de N compartilhado. O supervisor mantém em memória os efeitos em voo; `next()` os pula e pula sessão ou gate novo com o semáforo cheio, sem mudar a ordem de labels e comentários por issue. O laço acorda quando uma goroutine termina. Erro de goroutine chega ao `Run` como o de `execute` hoje; `Run` espera todas saírem antes de devolver. Os demais efeitos continuam síncronos.'
+      - '- AC2 (D1): cada goroutine grava os próprios eventos e a própria decisão em transações curtas, conferindo o nó dentro da transação (`decideOnce`).'
+      - '`schedule` despacha com `NextToDispatch(N)`, um nó por volta, sem a regra "nada ativo"; não despacha com N ou mais nós em trabalho.'
+      - '`rate_limit` com backoff em minutos (60 s dobrando), mantendo as 3 execuções.'
+      - 'com relógio e harness falsos: dois nós sem área comum ficam em `running` juntos e nunca três com N = 2; dois nós da mesma área nunca; sessão iniciada uma vez por efeito; label e comentário de outro nó saem durante uma sessão; `TestCrashResumesWithoutDuplicates` com duas sessões em voo; parada sem goroutine viva; `unblock` com N nós em trabalho é aceito e nunca rodam mais de N sessões e gates; `rate_limit` nas duas sessões não esgota as execuções em menos de um minuto; com N = 1 a suíte atual passa; `make test` com `-race` verde.'
+      - '`docs/architecture/packages.md`, `docs/architecture/overview.md`, `docs/contracts/config.md` e os comentários de `supervisor.go` e `workspace.go` que dizem "max_parallel is 1" ficam corretos.'

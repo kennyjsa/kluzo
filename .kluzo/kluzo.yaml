@@ -72,7 +72,7 @@ milestone_gates:
 secret_paths: [".env", ".env.*"]    # file tools may not read these (the shell can: a known limit)
 
 scheduler:
-  max_parallel: 1
+  max_parallel: 2                   # ADR 0028; binaries before #44 run 1
 
 caches: [go]                        # ADR 0025
 
@@ -80,7 +80,7 @@ security:
   allow_host_credentials: false
 
 budgets:
-  node: { attempts: 3, minutes: 60, usd: 6 }
+  node: { attempts: 3, minutes: 60, usd: 2.5 }   # 2x the costliest node of v0.2-a to d (US$ 1.27)
   milestone: { usd: 60, alert_at: 1.1 }
 
 runtimes:

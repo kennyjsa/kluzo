@@ -38,3 +38,4 @@ Regras:
 | 0025 | [Recursos do workspace: caches compartilhados por projeto e limpeza determinística](0025-recursos-e-limpeza.md) | aceito |
 | 0026 | [Uma versão do Go fixada para build, teste e dist](0026-versao-unica-do-go.md) | aceito |
 | 0027 | [O que conta como remoção de teste](0027-o-que-conta-como-remocao-de-teste.md) | aceito |
+| 0028 | [Concorrência do supervisor: até N efeitos longos ao mesmo tempo, sem tirar a decisão do laço](0028-concorrencia-do-supervisor.md) | aceito |
