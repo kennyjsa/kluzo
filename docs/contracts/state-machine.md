@@ -77,7 +77,7 @@ Qual etapa do flow corresponde a `running` ou a `in_review` é definido pelo cam
 | De | Para | Gatilho | Condição |
 |---|---|---|---|
 | `planned` | `ready` | uma dependência vira `integrated` | todas as arestas `blocks` de entrada `integrated`; todas as `contract` de entrada com o contrato publicado |
-| `ready` | `running` | scheduler despacha | vaga livre; nenhum nó em execução com área em comum |
+| `ready` | `running` | scheduler despacha | vaga livre; nenhum nó que toma área (inclusive `blocked`) com área em comum |
 | `running` | `in_review` | resultado do implementer com `status: done` | resultado válido pelo schema |
 | `in_review` | `running` | veredito derivado `request_changes` ([results.md](results.md#review-result-reviewer)) | `rounds < max_rounds` |
 | `in_review` | `blocked` (`triage`) | veredito derivado `request_changes` | `rounds == max_rounds`: as rodadas acabaram com finding `blocking` aberto. A Inbox mostra os findings abertos e as respostas do implementer |
@@ -88,8 +88,8 @@ Qual etapa do flow corresponde a `running` ou a `in_review` é definido pelo cam
 | `integrating` | `integrated` | merge feito | freshness gate verde |
 | `integrating` | `running` | conflito no rebase ou freshness gate vermelho | tentativas restantes; nova tentativa com o contexto do erro |
 | qualquer não final | `blocked` | ver motivos | — |
-| `blocked` | estado anterior | motivo resolvido | — |
-| `blocked` | `running` | humano pede nova tentativa (`kluzo node retry`) | o nó já foi despachado; tentativas restantes; a tentativa nova começa da primeira etapa, com worktree novo |
+| `blocked` | estado anterior | motivo resolvido | decisão humana (proposta aprovada, `kluzo node unblock`): não precisa de vaga livre, o nó já tem as áreas |
+| `blocked` | `running` | humano pede nova tentativa (`kluzo node retry`) | vaga livre e nenhuma área em conflito, como no despacho; o nó já foi despachado; tentativas restantes; a tentativa nova começa da primeira etapa, com worktree novo |
 | qualquer não final | `failed` | triagem decide desistir | — |
 | qualquer não final, ou `failed` | `cancelled` | humano remove o nó | nenhum dependente ativo, ou dependentes também cancelados |
 
@@ -113,6 +113,8 @@ Uma **tentativa** (`attempt`) começa a cada entrada em `running` vinda de `read
 | `paused` | workspace pausado | workspace retomado |
 
 Enquanto a triagem automática não existe (v0.2), toda etapa que falha vai direto para `blocked` (`triage`), com notificação e o motivo no comentário: `CauseGuard`, `CauseMaxTurns`, `CauseRefusal`, `CauseNoResult`, `status: failed` do implementer, as repetições esgotadas de `CauseRateLimit` e `CauseRuntime` e o `worktree.setup` que continua falhando. `CauseAuth` leva o nó a `blocked` (`paused`) e o workspace a `paused`; `CauseBudget`, e o orçamento do nó esgotado antes de uma sessão, levam a `blocked` (`budget`). A conferência pós-sessão que encontra adulteração leva a `failed`. A saída de `blocked` na v0.1 é humana, pela CLI ([v0.1, item 10b](../planning/milestones/v0.1.md)): `kluzo node unblock` volta ao estado anterior e a etapa atual roda de novo (um nó que estava integrando refaz o rebase; a contagem dos gates rápidos zera); `kluzo node retry` começa uma tentativa nova; `kluzo node cancel` cancela o nó, fora de `running`, `in_review`, `gating` e `integrating`. Um nó bloqueado por `proposal` sai pela decisão da proposta (`kluzo proposal approve|reject`): aprovar segue para a etapa seguinte; recusar o devolve ao implementer, na mesma tentativa, com um finding automático (`blocking`) por mudança pedindo a reversão.
+
+**Vaga e área (ADR 0028, D5).** Um nó `blocked` **toma área** e **não ocupa vaga**: ele guarda o worktree e as áreas, mas o scheduler não o desconta de `max_parallel`, então os nós `ready` sem área em comum seguem. Ocupam vaga `running`, `in_review`, `gating`, `queued` e `integrating`. O despacho do laço e o `retry` conferem vaga e área dentro da transação; a volta de `blocked` por decisão humana (`unblock`, proposta decidida) não confere vaga. A fila de merge não muda.
 
 ## Labels no tracker
 

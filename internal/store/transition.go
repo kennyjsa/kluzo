@@ -71,11 +71,12 @@ func (t *Tx) TransitionWorkspace(trigger core.WorkspaceTrigger, h Header, effect
 type NodeSlot struct {
 	ID, Issue string
 	State     core.NodeState
+	Areas     []string
 }
 
 // NodeSlots lists the nodes of the workspace, as this transaction sees them.
 func (t *Tx) NodeSlots() ([]NodeSlot, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT id, issue_ref, state FROM nodes ORDER BY id`)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT id, issue_ref, state, areas FROM nodes ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -83,9 +84,12 @@ func (t *Tx) NodeSlots() ([]NodeSlot, error) {
 	var out []NodeSlot
 	for rows.Next() {
 		var n NodeSlot
-		var state string
-		if err := rows.Scan(&n.ID, &n.Issue, &state); err != nil {
+		var state, areas string
+		if err := rows.Scan(&n.ID, &n.Issue, &state, &areas); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(areas), &n.Areas); err != nil {
+			return nil, fmt.Errorf("node %s: bad areas: %w", n.ID, err)
 		}
 		n.State = core.NodeState(state)
 		out = append(out, n)

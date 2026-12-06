@@ -213,3 +213,39 @@ func TestAreaDeviation(t *testing.T) {
 		t.Errorf("AreaDeviation within the declared areas = %v", got)
 	}
 }
+
+// A blocked node takes its areas but holds no slot (ADR 0028, D5).
+func TestBlockedHoldsAreasNotSlot(t *testing.T) {
+	node := func(id string, s NodeState, areas ...string) GraphNode {
+		return GraphNode{ID: id, State: s, Areas: areas}
+	}
+	tests := []struct {
+		name     string
+		nodes    []GraphNode
+		max      int
+		dispatch []string
+		integ    string
+	}{
+		{"blocked frees the slot", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodePlanned, "b")}, 1, []string{"2"}, ""},
+		{"blocked keeps the area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodePlanned, "a")}, 1, nil, ""},
+		{"running holds the slot", []GraphNode{node("1", NodeRunning, "a"), node("2", NodePlanned, "b")}, 1, nil, ""},
+		{"blocked and running, N=2", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeRunning, "b"), node("3", NodePlanned, "c")}, 2, []string{"3"}, ""},
+		{"blocked and running, N=1", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeRunning, "b"), node("3", NodePlanned, "c")}, 1, nil, ""},
+		{"queued waits for blocked area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeQueued, "a")}, 1, nil, ""},
+		{"queued goes past blocked in other area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeQueued, "b")}, 1, nil, "2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := Graph{Nodes: map[string]GraphNode{}}
+			for _, n := range tt.nodes {
+				g.Nodes[n.ID] = n
+			}
+			if got := g.NextToDispatch(tt.max); !slices.Equal(got, tt.dispatch) {
+				t.Errorf("NextToDispatch(%d) = %v, want %v", tt.max, got, tt.dispatch)
+			}
+			if got, _ := g.NextToIntegrate(); got != tt.integ {
+				t.Errorf("NextToIntegrate() = %q, want %q", got, tt.integ)
+			}
+		})
+	}
+}

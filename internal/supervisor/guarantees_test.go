@@ -18,6 +18,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/gates"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
+	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
 )
 
@@ -429,4 +430,91 @@ func TestProposalDecisions(t *testing.T) {
 			t.Errorf("the implementer was not sent back to revert: %d calls", len(calls))
 		}
 	})
+}
+
+// The v0.2-d case: a node blocked on a proposal holds its areas but not the
+// slot (ADR 0028, D5). With max_parallel 1 the loop dispatches a node in
+// other areas, keeps back one in the same area, and the proposal is approved
+// while the other node runs.
+func TestBlockedNodeFreesTheSlotAndKeepsItsAreas(t *testing.T) {
+	ctx := context.Background()
+	test := "package agenda\n\nimport \"testing\"\n\nfunc TestList(t *testing.T) {}\n"
+	prepare := func(repo string) { onMilestone(t, repo, map[string]string{"agenda_test.go": test}) }
+	e := newEnvWith(t, envOpts{prepare: prepare},
+		step{role: core.RoleImplementer, files: work, remove: []string{"agenda_test.go"}, results: []any{implemented()}},
+		// The node in the area "ui" runs while the first one is blocked.
+		impl(implemented()), rev(reviewed(true, nil)))
+	// The other nodes, whichever order they run in, do their work.
+	e.runtime.byRole = map[string]step{core.RoleImplementer: impl(implemented()), core.RoleReviewer: rev(reviewed(true, nil))}
+	e.drain()
+	proposal("agenda_test.go is a test file and was deleted")(t, e)
+
+	gen := ids.NewGenerator(rand.Reader)
+	add := func(title string, areas ...string) string {
+		issue, err := e.tracker.CreateIssue(ctx, ports.NewIssue{Title: title, Body: title}, "seed-"+title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := gen.New(ids.Node, epoch)
+		if err := e.db.Tx(ctx, func(x *store.Tx) error {
+			evID, _ := gen.New(ids.Event, epoch)
+			_, err := x.Append(store.Event{Header: store.Header{ID: evID, TS: epoch}, Kind: contracts.EventNodeAdded, NodeID: id,
+				Payload: mustJSON(contracts.NodeAdded{IssueRef: issue.Ref, Title: title, Areas: areas,
+					Budget: contracts.NodeBudget{Attempts: 2, Minutes: 60, USDMicros: 6_000_000}})})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	state := func(id string) core.NodeState {
+		snap, err := e.db.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range snap.Nodes {
+			if n.ID == id {
+				return n.State
+			}
+		}
+		t.Fatalf("node %s not found", id)
+		return ""
+	}
+	same := add("Agenda UI", "agenda")
+	other := add("Settings", "ui")
+
+	for i := 0; state(other) != core.NodeRunning; i++ {
+		if i > 50 {
+			t.Fatalf("the node in another area never ran; moves %v", e.moves())
+		}
+		if _, err := e.sup.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := state(same); s != core.NodePlanned && s != core.NodeReady {
+		t.Errorf("the node in the area of the blocked one is %s", s)
+	}
+
+	ps, err := e.db.Proposals(ctx)
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("proposals %+v, %v", ps, err)
+	}
+	project, err := config.Load(filepath.Join(e.repo, ".kluzo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.DecideProposal(ctx, e.db, gen, e.clock, project, ps[0].ID, true, "kenny"); err != nil {
+		t.Fatalf("approve with the other node running: %v", err)
+	}
+	e.drain()
+	if n, _ := e.nodeRow(); n.State != core.NodeIntegrated {
+		t.Errorf("the blocked node is %s; moves %v", n.State, e.moves())
+	}
+	for _, id := range []string{same, other} {
+		if s := state(id); s != core.NodeIntegrated {
+			snap, _ := e.db.Snapshot(ctx)
+			n, _ := snap.Node(id)
+			t.Errorf("node %s is %s: %s %s", id, s, n.BlockedReason, n.BlockedDetail)
+		}
+	}
 }
