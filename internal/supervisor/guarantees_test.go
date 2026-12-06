@@ -18,7 +18,6 @@ import (
 	"github.com/kennyjsa/kluzo/internal/gates"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
-	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
 )
 
@@ -450,38 +449,9 @@ func TestBlockedNodeFreesTheSlotAndKeepsItsAreas(t *testing.T) {
 	proposal("agenda_test.go is a test file and was deleted")(t, e)
 
 	gen := ids.NewGenerator(rand.Reader)
-	add := func(title string, areas ...string) string {
-		issue, err := e.tracker.CreateIssue(ctx, ports.NewIssue{Title: title, Body: title}, "seed-"+title)
-		if err != nil {
-			t.Fatal(err)
-		}
-		id, _ := gen.New(ids.Node, epoch)
-		if err := e.db.Tx(ctx, func(x *store.Tx) error {
-			evID, _ := gen.New(ids.Event, epoch)
-			_, err := x.Append(store.Event{Header: store.Header{ID: evID, TS: epoch}, Kind: contracts.EventNodeAdded, NodeID: id,
-				Payload: mustJSON(contracts.NodeAdded{IssueRef: issue.Ref, Title: title, Areas: areas,
-					Budget: contracts.NodeBudget{Attempts: 2, Minutes: 60, USDMicros: 6_000_000}})})
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
-	state := func(id string) core.NodeState {
-		snap, err := e.db.Snapshot(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, n := range snap.Nodes {
-			if n.ID == id {
-				return n.State
-			}
-		}
-		t.Fatalf("node %s not found", id)
-		return ""
-	}
-	same := add("Agenda UI", "agenda")
-	other := add("Settings", "ui")
+	state := e.nodeState
+	same := e.addNode("Agenda UI", "agenda")
+	other := e.addNode("Settings", "ui")
 
 	for i := 0; state(other) != core.NodeRunning; i++ {
 		if i > 50 {

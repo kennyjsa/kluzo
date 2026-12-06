@@ -16,6 +16,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -171,10 +172,59 @@ func TestSlotFree(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := slotFree(tt.nodes, "me", tt.to)
+			err := slotFree(tt.nodes, "me", tt.to, 1)
 			if (err == nil) != tt.ok || err != nil && !errors.Is(err, core.ErrInvalidTransition) {
 				t.Errorf("slotFree = %v, want ok %v", err, tt.ok)
 			}
 		})
+	}
+}
+
+// With max_parallel 2 the dispatch and the retry need a slot only when two
+// other nodes are in work; the area conflict still holds (ADR 0028, D5).
+func TestSlotFreeWithSeveralSlots(t *testing.T) {
+	me := store.NodeSlot{ID: "me", Issue: "1", State: core.NodeBlocked, Areas: []string{"a"}}
+	other := func(id string, state core.NodeState, area string) store.NodeSlot {
+		return store.NodeSlot{ID: id, Issue: id, State: state, Areas: []string{area}}
+	}
+	tests := []struct {
+		name   string
+		others []store.NodeSlot
+		ok     bool
+	}{
+		{"one in work", []store.NodeSlot{other("2", core.NodeRunning, "b")}, true},
+		{"two in work", []store.NodeSlot{other("2", core.NodeRunning, "b"), other("3", core.NodeGating, "c")}, false},
+		{"one in work and one blocked", []store.NodeSlot{other("2", core.NodeInReview, "b"), other("3", core.NodeBlocked, "c")}, true},
+		{"one in work in the same area", []store.NodeSlot{other("2", core.NodeRunning, "a")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := slotFree(append([]store.NodeSlot{me}, tt.others...), "me", core.NodeRunning, 2)
+			if (err == nil) != tt.ok || err != nil && !errors.Is(err, core.ErrInvalidTransition) {
+				t.Errorf("slotFree = %v, want ok %v", err, tt.ok)
+			}
+		})
+	}
+}
+
+// A rate limit waits minutes, 60 s doubling; the other causes wait as any
+// effect does (ADR 0028).
+func TestSessionBackoff(t *testing.T) {
+	tests := []struct {
+		cause ports.Cause
+		run   int
+		want  time.Duration
+	}{
+		{ports.CauseRateLimit, 1, time.Minute},
+		{ports.CauseRateLimit, 2, 2 * time.Minute},
+		{ports.CauseRateLimit, 3, 4 * time.Minute},
+		{ports.CauseRateLimit, 9, 10 * time.Minute},
+		{ports.CauseRuntime, 1, time.Second},
+		{ports.CauseRuntime, 2, 2 * time.Second},
+	}
+	for _, tt := range tests {
+		if got := sessionBackoff(tt.cause, tt.run); got != tt.want {
+			t.Errorf("sessionBackoff(%s, %d) = %v, want %v", tt.cause, tt.run, got, tt.want)
+		}
 	}
 }

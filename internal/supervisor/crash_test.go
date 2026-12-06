@@ -25,6 +25,10 @@ import (
 // crashDir tells the test binary to run as the child of the crash test.
 const crashDir = "KLUZO_SUPERVISOR_CRASH_DIR"
 
+// crashMode makes the child run two nodes with max_parallel 2; "hold" also
+// keeps their sessions running until the kill.
+const crashMode = "KLUZO_SUPERVISOR_CRASH_MODE"
+
 // Lines the child prints, which the parent counts to choose where to kill it.
 const (
 	lineStep    = "KLUZO-CRASH step"
@@ -48,22 +52,42 @@ func TestCrashResumesWithoutDuplicates(t *testing.T) {
 	for k := 1; k < total; k++ {
 		t.Run(fmt.Sprintf("kill after line %d of %d", k, total), func(t *testing.T) {
 			dir := newCrashDir(t)
+			// The sessions run in goroutines, so the lines of a run vary: a
+			// run may end before the kill point, and the kill is then a no-op.
 			before := runChild(t, dir, k)
-			if len(before) < k {
-				t.Fatalf("the child printed %d lines before the kill at %d", len(before), k)
-			}
+			// Only a session the kill interrupted, one that started and did
+			// not move its node, runs again.
+			again := count(before, lineSession) - sessionsDone(t, dir)
 			after := runChild(t, dir, 0)
-			// Only a session the kill interrupted runs again.
-			again := 0
-			if before[len(before)-1] == lineSession {
-				again = 1
-			}
 			if n := count(before, lineSession) + count(after, lineSession); n != 2+again {
 				t.Errorf("sessions = %d, want %d", n, 2+again)
 			}
 			checkCrashOutcome(t, dir)
 		})
 	}
+}
+
+// sessionsDone is how many sessions ended: the implementer moves the node to
+// the step of the quick gate (1), the reviewer to the step of the gates (3).
+// The step and the end of the effect are one transaction.
+func sessionsDone(t *testing.T, dir string) int {
+	t.Helper()
+	e := &env{t: t, db: openDB(t, filepath.Join(dir, "state.db"))}
+	defer func() { _ = e.db.Close() }()
+	step := 0
+	for _, ev := range e.events(contracts.EventNodeFlow) {
+		var f contracts.NodeFlow
+		_ = json.Unmarshal(ev.Payload, &f)
+		step = max(step, f.Step)
+	}
+	done := 0
+	if step >= 1 {
+		done++
+	}
+	if step >= 3 {
+		done++
+	}
+	return done
 }
 
 func count(lines []string, line string) int {
@@ -74,6 +98,53 @@ func count(lines []string, line string) int {
 		}
 	}
 	return n
+}
+
+// Two sessions in flight when Kluzo is killed (max_parallel 2): the restart
+// runs both again, and each node ends integrated once, merged once, with each
+// comment posted once (ADR 0028).
+func TestCrashWithTwoSessionsInFlight(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the supervisor in child processes")
+	}
+	dir := newCrashDir(t)
+	maxParallel(t, filepath.Join(dir, "repo"), "2")
+	db := openDB(t, filepath.Join(dir, "state.db"))
+	appendNode(t, db, "2", "Settings", "ui")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := runChildWith(t, dir, "hold", func(lines []string) bool { return count(lines, lineSession) == 2 })
+	after := runChild(t, dir, 0)
+	if count(before, lineSession) != 2 || count(after, lineSession) != 4 {
+		t.Errorf("sessions before the kill %d, after %d; want 2 and 4 (each node runs its two sessions)", count(before, lineSession), count(after, lineSession))
+	}
+	e := &env{t: t, db: openDB(t, filepath.Join(dir, "state.db"))}
+	defer func() { _ = e.db.Close() }()
+	snap, err := e.db.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range snap.Nodes {
+		if n.State != core.NodeIntegrated {
+			t.Errorf("node #%s is %s", n.IssueRef, n.State)
+		}
+	}
+	if moves := e.events(contracts.EventNodeTransition); len(moves) != 14 {
+		t.Errorf("%d node transitions, want 7 for each node", len(moves))
+	}
+	if merges := e.events(contracts.EventMergeDone); len(merges) != 2 {
+		t.Errorf("merge.done %d, want 2", len(merges))
+	}
+	comments := 0
+	for _, r := range (&fileTracker{path: filepath.Join(dir, "tracker.jsonl")}).read() {
+		if r.Label == "" {
+			comments++
+		}
+	}
+	if comments != 14 {
+		t.Errorf("comments = %d, want 14 (one per transition)", comments)
+	}
 }
 
 // newCrashDir prepares the repository and the journal of the child.
@@ -94,8 +165,15 @@ func newCrashDir(t *testing.T) string {
 // it with SIGKILL after it printed killAt lines (0: never). It returns the lines.
 func runChild(t *testing.T, dir string, killAt int) []string {
 	t.Helper()
+	return runChildWith(t, dir, "", func(lines []string) bool { return killAt > 0 && len(lines) == killAt })
+}
+
+// runChildWith runs the child in the mode, and kills it as soon as kill says
+// so of the lines printed so far.
+func runChildWith(t *testing.T, dir, mode string, kill func(lines []string) bool) []string {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashChild$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), crashDir+"="+dir)
+	cmd.Env = append(os.Environ(), crashDir+"="+dir, crashMode+"="+mode)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -105,19 +183,21 @@ func runChild(t *testing.T, dir string, killAt int) []string {
 		t.Fatal(err)
 	}
 	var lines, all []string
+	killed := false
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
 		all = append(all, sc.Text())
 		if strings.HasPrefix(sc.Text(), "KLUZO-CRASH") {
 			lines = append(lines, sc.Text())
-			if killAt > 0 && len(lines) == killAt {
+			if kill(lines) {
+				killed = true
 				_ = cmd.Process.Kill()
 				break
 			}
 		}
 	}
 	err = cmd.Wait()
-	if killAt == 0 && err != nil {
+	if !killed && err != nil {
 		t.Fatalf("child failed: %v\n%s", err, strings.Join(all, "\n"))
 	}
 	return lines
@@ -132,11 +212,17 @@ func TestCrashChild(t *testing.T) {
 	db := openDB(t, filepath.Join(dir, "state.db"))
 	clk := clock.NewManual(epoch)
 	tracker := &fileTracker{Tracker: fakes.NewTracker(clk), path: filepath.Join(dir, "tracker.jsonl")}
-	rt := &script{t: t, repo: filepath.Join(dir, "repo"), refs: map[string]bool{},
-		byRole:   map[string]step{core.RoleImplementer: impl(implemented()), core.RoleReviewer: rev(reviewed(true, nil))},
+	byRole := map[string]step{core.RoleImplementer: impl(implemented()), core.RoleReviewer: rev(reviewed(true, nil))}
+	if os.Getenv(crashMode) == "hold" {
+		for role, st := range byRole {
+			st.hold = make(chan struct{}) // never closed: the sessions run until the kill
+			byRole[role] = st
+		}
+	}
+	rt := &script{t: t, repo: filepath.Join(dir, "repo"), refs: map[string]bool{}, byRole: byRole,
 		announce: func() { fmt.Println(lineSession) }}
 	sup := build(t, dir, deps{db: db, clock: clk, ids: ids.NewGenerator(rand.Reader), tracker: tracker, runtime: rt, gates: fakes.NewGates(), notifier: &fakes.Notifier{}}, "1")
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 400; i++ {
 		busy, err := sup.Step(context.Background())
 		if err != nil {
 			t.Fatal(err)
