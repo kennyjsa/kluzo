@@ -370,7 +370,7 @@ func TestOutboxPolicy(t *testing.T) {
 // rebuild swaps the tracker of an env's supervisor.
 func rebuild(t *testing.T, e *env, tracker ports.Tracker) *supervisor.Supervisor {
 	t.Helper()
-	return build(t, filepath.Dir(e.repo), deps{db: e.db, clock: e.clock, ids: ids.NewGenerator(rand.Reader), tracker: tracker, runtime: e.runtime, gates: e.gates, notifier: e.notifier}, e.issue)
+	return build(t, filepath.Dir(e.repo), deps{db: e.db, clock: e.clock, ids: ids.NewGenerator(rand.Reader), tracker: tracker, runtime: e.runtime, gates: e.gates, notifier: e.notifier, scm: e.scm, docker: e.docker}, e.issue)
 }
 
 // Run steps until the context ends, idling when there is nothing to do.
