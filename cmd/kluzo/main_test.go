@@ -203,3 +203,17 @@ func TestReportUsage(t *testing.T) {
 		t.Errorf("report without workspace: code %d", code)
 	}
 }
+
+// A node with an area deviation shows it, marked and apart from the declared
+// areas; a node without one prints as before.
+func TestPrintStatusShowsTheAreaDeviation(t *testing.T) {
+	var out bytes.Buffer
+	printStatus(&out, app.StatusOutput{Milestone: "v0.1", Nodes: []app.StatusNode{
+		{Issue: "7", Title: "Hello", State: "queued", Areas: []string{"agenda"}, AreaDeviation: []string{"auth"}},
+		{Issue: "8", Title: "Plain", State: "queued", Areas: []string{"agenda"}, AreaDeviation: []string{}},
+	}})
+	want := "#7     queued         attempt 0 round 0  US$ 0.00  Hello\n       areas: agenda; deviation: auth\n#8     queued         attempt 0 round 0  US$ 0.00  Plain\n"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("status:\n%s\nwant:\n%s", out.String(), want)
+	}
+}

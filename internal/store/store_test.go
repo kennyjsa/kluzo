@@ -400,6 +400,9 @@ func TestMergeQueueProjections(t *testing.T) {
 		if !slices.Equal(s.Nodes[0].Areas, []string{"agenda", "auth"}) {
 			t.Errorf("%s: areas %v", when, s.Nodes[0].Areas)
 		}
+		if !slices.Equal(s.Nodes[0].AreaDeviation, []string{"auth"}) {
+			t.Errorf("%s: area deviation %v", when, s.Nodes[0].AreaDeviation)
+		}
 		if s.Workspace.PR != (contracts.PROpened{Ref: "7", URL: "https://x/7"}) {
 			t.Errorf("%s: PR %+v", when, s.Workspace.PR)
 		}

@@ -507,6 +507,9 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 			state += " (" + n.Blocked + ")"
 		}
 		printf(w, "#%-5s %-14s attempt %d round %d  US$ %.2f  %s\n", n.Issue, state, n.Attempt, n.Round, n.CostUSD, n.Title)
+		if len(n.AreaDeviation) > 0 {
+			printf(w, "       areas: %s; deviation: %s\n", strings.Join(n.Areas, ", "), strings.Join(n.AreaDeviation, ", "))
+		}
 		if n.Detail != "" {
 			printf(w, "       %s\n", n.Detail)
 		}

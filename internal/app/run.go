@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -187,6 +188,10 @@ type StatusNode struct {
 	Round    int     `json:"round"`
 	CostUSD  float64 `json:"cost_usd"`
 	MergeSHA string  `json:"merge_sha,omitempty"`
+	// Areas are the areas the node declared; AreaDeviation the ones that
+	// entered it by area.deviation, sorted, empty when there was none.
+	Areas         []string `json:"areas"`
+	AreaDeviation []string `json:"area_deviation"`
 }
 
 // StatusOutput is the state of a workspace, also the JSON of status --json.
@@ -226,7 +231,7 @@ type StatusDisk struct {
 // Execute reads the projections of the workspace.
 func (u Status) Execute(ctx context.Context, in StatusInput) (StatusOutput, error) {
 	h := u.Host.fill()
-	o, err := open(ctx, h, in.ConfigDir, in.Milestone)
+	o, err := openWith(ctx, h, in.ConfigDir, in.Milestone, store.OpenReadOnly)
 	if err != nil {
 		return StatusOutput{}, err
 	}
@@ -363,7 +368,8 @@ func status(milestone string, s store.Snapshot) StatusOutput {
 	out := StatusOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State), Branch: w.Branch, BranchOK: string(w.Milestone),
 		PR: w.PR.URL, CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros), Nodes: []StatusNode{}}
 	for _, n := range s.Nodes {
-		out.Nodes = append(out.Nodes, StatusNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Blocked: string(n.BlockedReason), Detail: n.BlockedDetail,
+		declared := slices.DeleteFunc(slices.Clone(n.Areas), func(a string) bool { return slices.Contains(n.AreaDeviation, a) })
+		out.Nodes = append(out.Nodes, StatusNode{Areas: append([]string{}, declared...), AreaDeviation: append([]string{}, n.AreaDeviation...), Issue: n.IssueRef, Title: n.Title, State: string(n.State), Blocked: string(n.BlockedReason), Detail: n.BlockedDetail,
 			Attempt: n.Attempt, Round: n.Round, CostUSD: config.USD(n.CostUSDMicros), MergeSHA: n.MergedSHA})
 	}
 	return out
