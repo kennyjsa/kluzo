@@ -107,13 +107,27 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 // binary: it is migrated only by Open.
 var ErrSchema = errors.New("database schema differs from this binary")
 
-// schemaError describes a database at version current for a binary at latest.
-func schemaError(current, latest int) error {
-	if current > latest {
-		return fmt.Errorf("%w: %w: database at version %d, binary at %d", ErrSchema, ErrFutureSchema, current, latest)
+// SchemaError is the error of a database at another schema version than the
+// binary; it matches ErrSchema, and ErrFutureSchema when the database is newer.
+type SchemaError struct{ Current, Latest int }
+
+func (e *SchemaError) Error() string {
+	if e.Future() {
+		return fmt.Sprintf("%s: %s: database at version %d, binary at %d", ErrSchema, ErrFutureSchema, e.Current, e.Latest)
 	}
-	return fmt.Errorf("%w: database at version %d, binary at %d", ErrSchema, current, latest)
+	return fmt.Sprintf("%s: database at version %d, binary at %d", ErrSchema, e.Current, e.Latest)
 }
+
+// Future says the database is newer than the binary.
+func (e *SchemaError) Future() bool { return e.Current > e.Latest }
+
+// Is makes the error match ErrSchema, and ErrFutureSchema for a newer database.
+func (e *SchemaError) Is(target error) bool {
+	return target == ErrSchema || (target == ErrFutureSchema && e.Future())
+}
+
+// schemaError describes a database at version current for a binary at latest.
+func schemaError(current, latest int) error { return &SchemaError{Current: current, Latest: latest} }
 
 // latestMigration is the version of the last embedded migration.
 func latestMigration() (int, error) {
