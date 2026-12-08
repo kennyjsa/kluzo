@@ -2,10 +2,10 @@ version: 1
 plan_version: 1
 milestone: v0.2-f
 
-# Regra do PO (06/12): US$ 1,5 por nó planejado. 5 nós = US$ 7,5, arredondado.
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 7 nós = US$ 10,5, arredondado.
 # Teto de nó: US$ 2 (.kluzo/kluzo.yaml).
 budget:
-  usd: 8
+  usd: 11
 
 nodes:
   - issue: 47
@@ -54,3 +54,20 @@ nodes:
       - 'no mesmo momento, apaga do remoto a branch da milestone e as branches de nó restantes do workspace; branch ausente conta como feita; sem `tag`, só a limpeza acontece.'
       - 'os efeitos são idempotentes pelo outbox e aparecem no evento de fechamento e no `kluzo report`.'
       - 'testes em `internal/core` (efeitos do workspace `merged`) e `internal/gitops` (tag e delete com remoto local); `docs/contracts/plan.md` e `docs/product/lifecycle.md` descrevem o fechamento.'
+  - issue: 53
+    title: Use one definition of the work slot
+    areas: [core, supervisor]
+    acceptance:
+      - 'uma só definição de vaga de trabalho em `internal/core`, usada por `NextToDispatch` e por `slotFree` (volta de `blocked`, `retry`); a fila de merge (um `integrating` por vez) segue como regra à parte, com nome próprio.'
+      - 'a escolha dos estados que contam como vaga fica documentada no código e em `docs/contracts/state-machine.md`, coerente com o ADR 0028 (D5).'
+      - 'teste por tabela por estado e teste em `internal/supervisor` com N = 2 (um `queued`, um `running`): a volta de `blocked` de um terceiro e o despacho de um quarto dão a mesma resposta pelas duas vias.'
+  - issue: 54
+    title: Pause the milestone when its budget runs out
+    areas: [core, supervisor, app]
+    acceptance:
+      - 'quando o custo da milestone atinge `budget.usd`, o workspace pausa com motivo `budget`: nenhuma sessão nova nem rodada de review começa; sessões em voo terminam; gates e integrações de nós já revisados seguem.'
+      - 'a pausa gera evento e notificação com gasto, orçamento e nós parados; `kluzo status` mostra o motivo.'
+      - '`kluzo resume <milestone> --budget <usd>` grava o novo orçamento no journal (quem e quando) e retoma; sem `--budget` numa pausa por orçamento sai com erro explicando a opção; o valor precisa passar do gasto.'
+      - '`kluzo report` mostra o orçamento original e cada aumento.'
+      - 'testes em `internal/core` e `internal/supervisor` com custo falso: pausa no limite, sessões em voo terminam, nada novo começa, `resume --budget` retoma, crash durante a pausa não a perde.'
+      - '`docs/contracts/config.md`, `docs/contracts/state-machine.md` e `F29-cli.md` descrevem a trava.'
