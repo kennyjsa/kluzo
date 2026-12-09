@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,37 +25,7 @@ func TestProposalAndNodeCommands(t *testing.T) {
 	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
 		t.Fatal(err)
 	}
-	h := e.host.fill()
-	o, err := open(ctx, h, e.dir, "v0.1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Node #1 dispatched, and blocked for a proposal by the check after its round.
-	var node string
-	for _, n := range o.snap.Nodes {
-		if n.IssueRef == "1" {
-			node = n.ID
-		}
-	}
-	hdr := func() store.Header {
-		id, _ := h.IDs.New(ids.Event, h.Clock.Now())
-		return store.Header{ID: id, TS: h.Clock.Now()}
-	}
-	lim := core.Limits{MaxAttempts: 3}
-	changes, _ := json.Marshal(map[string]any{"changes": []core.ProposalChange{{Path: "a_test.go", Reason: "a_test.go is a test file and was deleted"}}})
-	created, _ := json.Marshal(contracts.ProposalCreated{ProposalID: "pp_1", Kind: contracts.ProposalChange, State: contracts.ProposalPending, Blocking: true, Payload: changes})
-	if err := o.db.Tx(ctx, func(x *store.Tx) error {
-		for _, ev := range []core.NodeEvent{{Trigger: core.TriggerDepsSatisfied}, {Trigger: core.TriggerDispatched}, {Trigger: core.TriggerBlock, Reason: core.BlockedProposal}} {
-			if _, err := x.TransitionNode(node, ev, lim, "", hdr()); err != nil {
-				return err
-			}
-		}
-		_, err := x.Append(store.Event{Header: hdr(), Kind: contracts.EventProposalCreated, NodeID: node, Payload: created})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	_ = o.db.Close()
+	proposeFor(t, e, []core.ProposalChange{{Path: "a_test.go", Reason: "a_test.go is a test file and was deleted"}})
 	// Who decides is an operator, never $USER (plan.md).
 	if err := (DecideProposal{Host: e.host}).Execute(ctx, DecideProposalInput{ConfigDir: e.dir, ID: "pp_1"}); !errors.Is(err, ErrNotOperator) {
 		t.Errorf("proposal decided without operators: %v", err)
@@ -117,6 +89,44 @@ func TestProposalAndNodeCommands(t *testing.T) {
 	if states["1"] != "running" || states["2"] != "cancelled" || states["3"] != "cancelled" {
 		t.Errorf("states %v", states)
 	}
+}
+
+// proposeFor blocks node #1 of the planned workspace for the proposal pp_1
+// with the changes, as the check after its round would.
+func proposeFor(t *testing.T, e workspaceEnv, changes []core.ProposalChange) {
+	t.Helper()
+	ctx := context.Background()
+	h := e.host.fill()
+	o, err := open(ctx, h, e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Node #1 dispatched, and blocked for a proposal by the check after its round.
+	var node string
+	for _, n := range o.snap.Nodes {
+		if n.IssueRef == "1" {
+			node = n.ID
+		}
+	}
+	hdr := func() store.Header {
+		id, _ := h.IDs.New(ids.Event, h.Clock.Now())
+		return store.Header{ID: id, TS: h.Clock.Now()}
+	}
+	lim := core.Limits{MaxAttempts: 3}
+	payload, _ := json.Marshal(map[string]any{"changes": changes})
+	created, _ := json.Marshal(contracts.ProposalCreated{ProposalID: "pp_1", Kind: contracts.ProposalChange, State: contracts.ProposalPending, Blocking: true, Payload: payload})
+	if err := o.db.Tx(ctx, func(x *store.Tx) error {
+		for _, ev := range []core.NodeEvent{{Trigger: core.TriggerDepsSatisfied}, {Trigger: core.TriggerDispatched}, {Trigger: core.TriggerBlock, Reason: core.BlockedProposal}} {
+			if _, err := x.TransitionNode(node, ev, lim, "", hdr()); err != nil {
+				return err
+			}
+		}
+		_, err := x.Append(store.Event{Header: hdr(), Kind: contracts.EventProposalCreated, NodeID: node, Payload: created})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = o.db.Close()
 }
 
 // A workspace whose journal an older binary wrote is still found by kluzo
@@ -215,4 +225,94 @@ func TestNodeCancelOfAFailedNode(t *testing.T) {
 		}
 	}
 	detail("cancelled by kenny; it was failed: refs/heads/main moved")
+}
+
+// kluzo proposal show gives the rule, the place and the lines around it at
+// the head of the node; once the worktree is gone it says so.
+func TestShowProposal(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	out, err := PlanWorkspace{Host: e.host}.Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposeFor(t, e, []core.ProposalChange{
+		{Path: "pkg/a.go", Rule: "lint.suppression", Line: 4, Reason: "a lint suppression was added"},
+		{Path: "gone.go", Rule: "test.deleted", Reason: "gone.go was deleted"},
+	})
+	tree := filepath.Join(out.Dir, "worktrees", "1")
+	if err := os.MkdirAll(filepath.Join(tree, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tree, "pkg", "a.go"), []byte("l1\nl2\nl3\nl4\nl5\nl6\nl7\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ShowProposal{Host: e.host}.Execute(ctx, e.dir, "pp_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Milestone != "v0.1" || got.Issue != "1" || got.State != "pending" || got.WorktreeCleaned || len(got.Changes) != 2 {
+		t.Fatalf("shown = %+v", got)
+	}
+	if c := got.Changes[0]; c.Rule != "lint.suppression" || c.At != "pkg/a.go:4" || !slices.Equal(c.Snippet, []string{"2: l2", "3: l3", "4: l4", "5: l5", "6: l6"}) {
+		t.Errorf("first change = %+v", c)
+	}
+	if c := got.Changes[1]; c.At != "gone.go" || c.Snippet != nil {
+		t.Errorf("a change with no line = %+v", c)
+	}
+	items, err := ListProposals{Host: e.host}.Execute(ctx, e.dir)
+	if err != nil || len(items) != 1 || items[0].Rule != "lint.suppression" || items[0].At != "pkg/a.go:4" {
+		t.Errorf("list = %+v, %v", items, err)
+	}
+
+	if err := os.RemoveAll(tree); err != nil {
+		t.Fatal(err)
+	}
+	got, err = ShowProposal{Host: e.host}.Execute(ctx, e.dir, "pp_1")
+	if err != nil || !got.WorktreeCleaned || got.Changes[0].Snippet != nil {
+		t.Errorf("without the worktree: %+v, %v", got, err)
+	}
+	if _, err := (ShowProposal{Host: e.host}).Execute(ctx, e.dir, "pp_9"); !errors.Is(err, ErrNoWorkspace) {
+		t.Errorf("unknown proposal: %v", err)
+	}
+}
+
+// A proposal an older binary recorded has no rule and no line: it still opens.
+func TestShowProposalOfAnOlderJournal(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	proposeFor(t, e, nil)
+	raw := []byte(`{"changes":[{"path":"a_test.go","reason":"deleted","sha256":""}]}`)
+	var body core.ChangeProposal
+	if err := json.Unmarshal(raw, &body); err != nil || body.Changes[0].Rule != "" || body.Changes[0].Line != 0 {
+		t.Fatalf("old payload: %+v, %v", body, err)
+	}
+	if out, _ := json.Marshal(body.Changes[0]); strings.Contains(string(out), "rule") || strings.Contains(string(out), "line") {
+		t.Errorf("empty rule and line are written: %s", out)
+	}
+	got, err := ShowProposal{Host: e.host}.Execute(ctx, e.dir, "pp_1")
+	if err != nil || got.Issue != "1" {
+		t.Errorf("show with no changes: %+v, %v", got, err)
+	}
+}
+
+// kluzo status without a milestone lists the workspaces of the project.
+func TestListWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	items, err := ListWorkspaces{Host: e.host}.Execute(ctx, e.dir)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("before a plan: %+v, %v", items, err)
+	}
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	items, err = ListWorkspaces{Host: e.host}.Execute(ctx, e.dir)
+	if err != nil || len(items) != 1 || items[0].Milestone != "v0.1" || items[0].State == "" || len(items[0].Nodes) == 0 {
+		t.Errorf("workspaces = %+v, %v", items, err)
+	}
 }

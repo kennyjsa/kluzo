@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -205,11 +206,27 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	})
 
 	statusCmd := &cobra.Command{
-		Use: "status <milestone>", Short: "state of the milestone and its nodes", Args: args(1),
+		Use: "status [milestone]", Short: "state of the milestone and its nodes; without one, the workspaces of the project", Args: cobra.MaximumNArgs(1),
 	}
 	asJSON := statusCmd.Flags().Bool("json", false, "print JSON, for scripts")
 	follow := statusCmd.Flags().Bool("follow", false, "print the status again at each new event, until the workspace is over or Ctrl-C (with --json: one object per line)")
 	statusCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if len(a) == 0 {
+			if *follow {
+				return usageError{errors.New("--follow needs a milestone")}
+			}
+			items, err := app.ListWorkspaces{Host: host()}.Execute(cmd.Context(), *dir)
+			if err != nil {
+				return err
+			}
+			if *asJSON {
+				enc := json.NewEncoder(stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(items)
+			}
+			printWorkspaces(stdout, items)
+			return nil
+		}
 		if *follow {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -301,8 +318,19 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 				printf(stdout, "no proposals\n")
 			}
 			for _, p := range items {
-				printf(stdout, "%s  %-9s %-7s #%-5s %s  %s\n", p.ID, p.State, p.Kind, p.Issue, p.Milestone, strings.Join(p.Changes, "; "))
+				printf(stdout, "%s  %-9s %-7s #%-5s %s  %s %s  %s\n", p.ID, p.State, p.Kind, p.Issue, p.Milestone, p.Rule, p.At, strings.Join(p.Changes, "; "))
 			}
+			return nil
+		},
+	})
+	proposal.AddCommand(&cobra.Command{
+		Use: "show <id>", Short: "show a proposal: the rule, file and line of each change, with the lines around it", Args: args(1),
+		RunE: func(cmd *cobra.Command, a []string) error {
+			pr, err := app.ShowProposal{Host: host()}.Execute(cmd.Context(), *dir, a[0])
+			if err != nil {
+				return err
+			}
+			printProposal(stdout, pr)
 			return nil
 		},
 	})
@@ -481,6 +509,42 @@ func printPlan(stdout, stderr io.Writer, out app.PlanWorkspaceOutput) {
 		printf(stderr, "warning: %s\n", w)
 	}
 	printf(stdout, "workspace of %s created with %d node(s) in %s\nReview the plan, then run `kluzo approve %s`.\n", out.Milestone, out.Nodes, out.Dir, out.Milestone)
+}
+
+// printWorkspaces prints the workspaces of the project, one per line.
+func printWorkspaces(w io.Writer, items []app.WorkspaceItem) {
+	if len(items) == 0 {
+		printf(w, "no workspaces\n")
+	}
+	for _, it := range items {
+		cost := fmt.Sprintf("US$ %.2f", it.CostUSD)
+		if it.BudgetUSD > 0 {
+			cost += fmt.Sprintf(" of US$ %.2f", it.BudgetUSD)
+		}
+		states := make([]string, 0, len(it.Nodes))
+		for s, n := range it.Nodes {
+			states = append(states, fmt.Sprintf("%s %d", s, n))
+		}
+		slices.Sort(states)
+		printf(w, "%s  %-10s %s  nodes: %s\n", it.Milestone, it.State, cost, strings.Join(states, ", "))
+	}
+}
+
+// printProposal prints a proposal in full for a person.
+func printProposal(w io.Writer, p app.ShownProposal) {
+	printf(w, "proposal %s: %s\nmilestone %s, node #%s %s\n", p.ID, p.State, p.Milestone, p.Issue, p.Title)
+	if p.DecidedBy != "" {
+		printf(w, "decided by %s at %s\n", p.DecidedBy, p.DecidedAt)
+	}
+	if p.WorktreeCleaned {
+		printf(w, "the worktree of the node was cleaned: no lines to show\n")
+	}
+	for _, c := range p.Changes {
+		printf(w, "\nrule: %s\nat: %s\nreason: %s\n", c.Rule, c.At, c.Reason)
+		for _, l := range c.Snippet {
+			printf(w, "  %s\n", l)
+		}
+	}
 }
 
 // printStatus prints the status for a person.
