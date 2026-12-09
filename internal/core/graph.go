@@ -194,8 +194,11 @@ func (g Graph) CriticalWeights() map[string]float64 {
 	return memo
 }
 
-// HoldsSlot reports whether a node in state s occupies a scheduler slot. A
-// blocked node does not: it waits for a person (ADR 0028, D5).
+// HoldsSlot is the one definition of the work slot: it reports whether a node
+// in state s occupies one of the max_parallel slots. running, in_review,
+// gating, queued and integrating do; a blocked node does not, it waits for a
+// person (ADR 0028, D5). The dispatch (NextToDispatch) and the supervisor
+// (the return from blocked, the retry) both count slots with it.
 func HoldsSlot(s NodeState) bool {
 	switch s {
 	case NodeRunning, NodeInReview, NodeGating, NodeQueued, NodeIntegrating:
@@ -203,6 +206,11 @@ func HoldsSlot(s NodeState) bool {
 	}
 	return false
 }
+
+// HoldsMergeQueue reports whether a node in state s holds the merge queue,
+// which admits one node at a time. It is a rule apart from the work slot: it
+// limits integrating to one node, whatever max_parallel is.
+func HoldsMergeQueue(s NodeState) bool { return s == NodeIntegrating }
 
 // TakesArea reports whether a node in state s holds its areas. A blocked node
 // keeps its worktree and areas, though it holds no slot.

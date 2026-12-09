@@ -228,3 +228,37 @@ func TestSessionBackoff(t *testing.T) {
 		}
 	}
 }
+
+// With max_parallel 2, a queued node and a running one fill the slots: the
+// return from blocked of a third and the dispatch of a fourth give the same
+// answer, because both use core.HoldsSlot (ADR 0028, D5).
+func TestSlotFreeAgreesWithDispatch(t *testing.T) {
+	node := func(id string, s core.NodeState, area string) store.NodeSlot {
+		return store.NodeSlot{ID: id, Issue: id, State: s, Areas: []string{area}}
+	}
+	tests := []struct {
+		name   string
+		others []store.NodeSlot
+		free   bool
+	}{
+		{"queued and running", []store.NodeSlot{node("1", core.NodeQueued, "a"), node("2", core.NodeRunning, "b")}, false},
+		{"only running", []store.NodeSlot{node("2", core.NodeRunning, "b")}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := core.Graph{Nodes: map[string]core.GraphNode{"4": {ID: "4", State: core.NodeReady, Areas: []string{"d"}}}}
+			nodes := []store.NodeSlot{node("3", core.NodeBlocked, "c"), node("4", core.NodeReady, "d")}
+			for _, o := range tt.others {
+				g.Nodes[o.ID] = core.GraphNode{ID: o.ID, State: o.State, Areas: o.Areas}
+				nodes = append(nodes, o)
+			}
+			g.Nodes["3"] = core.GraphNode{ID: "3", State: core.NodeBlocked, Areas: []string{"c"}}
+			dispatched := len(g.NextToDispatch(2)) > 0
+			retry := slotFree(nodes, "3", core.NodeRunning, 2) == nil
+			dispatch := slotFree(nodes, "4", core.NodeRunning, 2) == nil
+			if retry != tt.free || dispatch != tt.free || dispatched != tt.free {
+				t.Errorf("retry %v, dispatch %v, NextToDispatch %v; want all %v", retry, dispatch, dispatched, tt.free)
+			}
+		})
+	}
+}
