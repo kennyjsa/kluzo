@@ -355,7 +355,7 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 }
 
 // stopped means the workspace left running while the session ran (a pause
-// or a cancellation, maybe from another process): the session was cancelled
+// of a person or a cancellation, maybe from another process): the session was cancelled
 // and no decision is taken on it.
 type stopped struct{ state core.WorkspaceState }
 
@@ -364,7 +364,8 @@ func (e *stopped) Error() string {
 }
 
 // watchStop cancels the session when the workspace leaves running: paused or
-// cancelled, by this process or another one (kluzo pause, the web). While the
+// cancelled, by this process or another one (kluzo pause, the web); a pause
+// for the budget lets the sessions in flight finish. While the
 // loop waits for the session, the state is read again every Idle
 // (state-machine.md). The returned function ends the watch and returns the
 // state that stopped the session ("" when none did). On the same tick it
@@ -391,7 +392,7 @@ func (s *Supervisor) watchStop(ctx context.Context, sess ports.Session, n store.
 				}
 			}
 			snap, err := s.d.DB.Snapshot(ctx)
-			if err != nil || snap.Workspace == nil || snap.Workspace.State == core.WorkspaceRunning {
+			if err != nil || snap.Workspace == nil || core.KeepsSessions(snap.Workspace.State, snap.Workspace.PauseReason) {
 				continue
 			}
 			by = snap.Workspace.State
@@ -555,7 +556,8 @@ func (s *Supervisor) manifest(payload json.RawMessage, st started) (json.RawMess
 // finished journals session.finished, which adds the cost of the session to
 // the node and the milestone, and the budget.alert of the milestone when the
 // cost crosses its alert threshold (budgets.milestone.alert_at), with a
-// notification.
+// notification. When the cost reaches the budget of a running milestone, the
+// same transaction pauses the workspace (pauseForBudget).
 func (s *Supervisor) finished(ctx context.Context, n store.NodeRow, e store.Event) error {
 	h, err := s.header()
 	if err != nil {
@@ -575,26 +577,87 @@ func (s *Supervisor) finished(ctx context.Context, n store.NodeRow, e store.Even
 			return err
 		}
 		limit, threshold := s.milestoneBudget(own)
-		if threshold <= 0 || before >= threshold || after < threshold {
-			return nil
+		if threshold > 0 && before < threshold && after >= threshold {
+			if err := s.budgetAlert(t, n, after, limit); err != nil {
+				return err
+			}
 		}
-		ah, err := s.header()
-		if err != nil {
-			return err
-		}
-		id, err := s.d.IDs.New(ids.Effect, ah.TS)
-		if err != nil {
-			return err
-		}
-		alert, _ := json.Marshal(contracts.BudgetAlert{Scope: contracts.BudgetScopeMilestone, SpentUSDMicros: after, LimitUSDMicros: limit}) // plain data
-		notify, _ := json.Marshal(effectPayload{Node: n.ID, Issue: n.IssueRef, Do: core.Effect{                                              // plain data
-			Kind: core.EffectNotify, Key: "notify", Title: "Milestone budget alert", Priority: ports.PriorityHigh,
-			Body: fmt.Sprintf("the milestone spent US$ %.2f of US$ %.2f", config.USD(after), config.USD(limit)),
-		}})
-		_, err = t.Append(store.Event{Header: ah, Kind: contracts.EventBudgetAlert, Payload: alert},
-			store.EffectSpec{ID: id, Kind: string(core.EffectNotify), Key: "notify", Payload: notify})
-		return err
+		return s.pauseForBudget(t, after, limit)
 	})
+}
+
+// budgetAlert journals budget.alert with its notification.
+func (s *Supervisor) budgetAlert(t *store.Tx, n store.NodeRow, spent, limit int64) error {
+	h, err := s.header()
+	if err != nil {
+		return err
+	}
+	id, err := s.d.IDs.New(ids.Effect, h.TS)
+	if err != nil {
+		return err
+	}
+	alert, _ := json.Marshal(contracts.BudgetAlert{Scope: contracts.BudgetScopeMilestone, SpentUSDMicros: spent, LimitUSDMicros: limit}) // plain data
+	notify, _ := json.Marshal(effectPayload{Node: n.ID, Issue: n.IssueRef, Do: core.Effect{                                              // plain data
+		Kind: core.EffectNotify, Key: "notify", Title: "Milestone budget alert", Priority: ports.PriorityHigh,
+		Body: fmt.Sprintf("the milestone spent US$ %.2f of US$ %.2f", config.USD(spent), config.USD(limit)),
+	}})
+	_, err = t.Append(store.Event{Header: h, Kind: contracts.EventBudgetAlert, Payload: alert},
+		store.EffectSpec{ID: id, Kind: string(core.EffectNotify), Key: "notify", Payload: notify})
+	return err
+}
+
+// pauseForBudget pauses a running workspace whose cost reached the budget of
+// the milestone: budget.exhausted with a notification (the spent, the budget
+// and the nodes that wait for a session) and the move to paused, in the
+// transaction of the session.finished that reached it. The sessions in flight
+// finish and the gates and integrations go on (core.WorkFinish); a person
+// resumes with a larger budget. A workspace that is not running is left as it
+// is.
+func (s *Supervisor) pauseForBudget(t *store.Tx, spent, limit int64) error {
+	if !core.BudgetReached(spent, limit) {
+		return nil
+	}
+	state, err := t.WorkspaceState()
+	if err != nil || state != core.WorkspaceRunning {
+		return err
+	}
+	slots, err := t.NodeSlots()
+	if err != nil {
+		return err
+	}
+	stopped := []string{}
+	for _, o := range slots {
+		if core.StoppedByBudget(o.State) {
+			stopped = append(stopped, o.Issue)
+		}
+	}
+	h, err := s.header()
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("The milestone spent US$ %.2f of its budget of US$ %.2f. Sessions in flight finish; no new session or review round starts, and the gates and integrations of reviewed nodes go on. Stopped: %s. Resume with `kluzo resume <milestone> --budget <usd>`, more than the spent.",
+		config.USD(spent), config.USD(limit), nodeList(stopped))
+	specs, err := s.effectSpecs(h, "", "", []core.Effect{{Kind: core.EffectNotify, Key: "budget-exhausted", Title: "Workspace paused: milestone budget", Body: body, Priority: ports.PriorityHigh}})
+	if err != nil {
+		return err
+	}
+	payload, _ := json.Marshal(contracts.BudgetExhausted{SpentUSDMicros: spent, LimitUSDMicros: limit, Stopped: stopped}) // plain data
+	if _, err := t.Append(store.Event{Header: h, Kind: contracts.EventBudgetExhausted, Payload: payload}, specs...); err != nil {
+		return err
+	}
+	th, err := s.header()
+	if err != nil {
+		return err
+	}
+	return s.transitionWorkspace(t, core.TriggerBudget, th, "")
+}
+
+// nodeList names issues for a person: "#1, #2", or "none".
+func nodeList(issues []string) string {
+	if len(issues) == 0 {
+		return "none"
+	}
+	return "#" + strings.Join(issues, ", #")
 }
 
 // milestoneBudget is the budget of the milestone (the workspace's own, or

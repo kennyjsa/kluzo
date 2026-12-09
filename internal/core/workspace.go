@@ -57,14 +57,16 @@ const (
 	// local and the remote milestone branch diverged).
 	TriggerMilestoneFailed WorkspaceTrigger = "milestone_failed"
 	TriggerPause           WorkspaceTrigger = "pause"
-	TriggerResume          WorkspaceTrigger = "resume"
-	TriggerAllIntegrated   WorkspaceTrigger = "all_integrated"
-	TriggerClosingDone     WorkspaceTrigger = "closing_done"
-	TriggerE2EFailed       WorkspaceTrigger = "e2e_failed"
-	TriggerMergedToMain    WorkspaceTrigger = "merged_to_main"
-	TriggerArchive         WorkspaceTrigger = "archive"
-	TriggerCancelAll       WorkspaceTrigger = "cancel"
-	TriggerFatal           WorkspaceTrigger = "fatal"
+	// TriggerBudget: the cost of the milestone reached its budget.
+	TriggerBudget        WorkspaceTrigger = "budget"
+	TriggerResume        WorkspaceTrigger = "resume"
+	TriggerAllIntegrated WorkspaceTrigger = "all_integrated"
+	TriggerClosingDone   WorkspaceTrigger = "closing_done"
+	TriggerE2EFailed     WorkspaceTrigger = "e2e_failed"
+	TriggerMergedToMain  WorkspaceTrigger = "merged_to_main"
+	TriggerArchive       WorkspaceTrigger = "archive"
+	TriggerCancelAll     WorkspaceTrigger = "cancel"
+	TriggerFatal         WorkspaceTrigger = "fatal"
 )
 
 type workspaceEdge struct {
@@ -85,6 +87,7 @@ var workspaceTable = []workspaceEdge{
 	{WorkspaceApproved, TriggerMilestoneFailed, WorkspacePaused},
 	{WorkspaceRunning, TriggerMilestoneFailed, WorkspacePaused},
 	{WorkspaceRunning, TriggerPause, WorkspacePaused},
+	{WorkspaceRunning, TriggerBudget, WorkspacePaused},
 	{WorkspacePaused, TriggerResume, WorkspaceRunning},
 	{WorkspaceRunning, TriggerAllIntegrated, WorkspaceClosing},
 	{WorkspaceClosing, TriggerClosingDone, WorkspaceReadyToMerge},
@@ -159,11 +162,73 @@ func MilestoneTrigger(ws WorkspaceState, m MilestoneState) (WorkspaceTrigger, bo
 	return "", false
 }
 
-// Dispatching reports whether the scheduler may dispatch work on nodes:
-// sessions, gates and the integration only run in a running workspace whose
-// milestone branch is ready.
-func Dispatching(ws WorkspaceState, m MilestoneState) bool {
-	return ws == WorkspaceRunning && m == MilestoneDone
+// PauseReason is why a workspace is paused: the trigger that paused it.
+type PauseReason string
+
+// PauseBudget is the pause of a milestone whose cost reached its budget.
+const PauseBudget PauseReason = PauseReason(TriggerBudget)
+
+// Work is the work on nodes the scheduler may start.
+type Work int
+
+// The work a workspace allows.
+const (
+	// WorkNone: nothing starts (not running, or the milestone branch is not ready).
+	WorkNone Work = iota
+	// WorkFinish: the milestone is paused for its budget; no session starts,
+	// but the gates and the integration of the nodes already reviewed go on.
+	WorkFinish
+	// WorkAll: a running workspace whose milestone branch is ready.
+	WorkAll
+)
+
+// WorkOf is the work the scheduler may start: sessions, gates and the
+// integration only run in a running workspace whose milestone branch is
+// ready; a workspace paused for its budget keeps the gates and the
+// integration.
+func WorkOf(ws WorkspaceState, m MilestoneState, reason PauseReason) Work {
+	switch {
+	case m != MilestoneDone:
+		return WorkNone
+	case ws == WorkspaceRunning:
+		return WorkAll
+	case ws == WorkspacePaused && reason == PauseBudget:
+		return WorkFinish
+	}
+	return WorkNone
+}
+
+// Allows reports whether the work lets an effect of kind k start. Only a
+// session needs WorkAll; the gates and the integration need WorkFinish.
+func (w Work) Allows(k EffectKind) bool {
+	switch k {
+	case EffectSession:
+		return w == WorkAll
+	case EffectGates, EffectRebase, EffectMerge:
+		return w >= WorkFinish
+	}
+	return true
+}
+
+// KeepsSessions reports whether the sessions already running go on: in a
+// running workspace and in one paused for its budget.
+func KeepsSessions(ws WorkspaceState, reason PauseReason) bool {
+	return ws == WorkspaceRunning || ws == WorkspacePaused && reason == PauseBudget
+}
+
+// BudgetReached reports whether the cost reached the budget of the
+// milestone; a milestone without a budget never does.
+func BudgetReached(spent, limit int64) bool { return limit > 0 && spent >= limit }
+
+// StoppedByBudget reports whether a node in state s waits for a session that
+// the pause for the budget holds back; a node in the gates or the
+// integration goes on.
+func StoppedByBudget(s NodeState) bool {
+	switch s {
+	case NodePlanned, NodeReady, NodeRunning, NodeInReview:
+		return true
+	}
+	return false
 }
 
 // WorkspaceMove is a workspace transition, with the state of the milestone

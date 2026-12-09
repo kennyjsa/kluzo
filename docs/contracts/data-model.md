@@ -113,7 +113,8 @@ CREATE TABLE workspace (                   -- uma única linha
   head_sha      TEXT,                      -- ponta atual da branch da milestone
   plan_version  INTEGER,                   -- versão do plano aprovado
   flow_cursor   TEXT,                      -- JSON: posição nos flows upstream/closing
-  budget_usd_micros INTEGER,
+  budget_usd_micros INTEGER,        -- sobe com budget.raised
+  pause_reason      TEXT,           -- motivo da pausa (reason do workspace.transition que pausou: budget, pause, milestone_failed); vazio fora de paused
   cost_usd_micros   INTEGER NOT NULL DEFAULT 0, -- soma dos session.finished do workspace
   updated_at    TEXT NOT NULL
 );

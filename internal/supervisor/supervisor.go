@@ -244,11 +244,11 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 	if trigger, ok := core.MilestoneTrigger(w.State, w.Milestone); ok {
 		return true, s.moveWorkspace(ctx, trigger)
 	}
-	running := core.Dispatching(w.State, w.Milestone)
+	work := core.WorkOf(w.State, w.Milestone, w.PauseReason)
 	var busy bool
 	switch {
-	case running:
-		busy, err = s.schedule(ctx, snap)
+	case work != core.WorkNone:
+		busy, err = s.schedule(ctx, snap, work)
 		if errors.Is(err, core.ErrInvalidTransition) {
 			// A person moved the node meanwhile (kluzo node): a later step
 			// reads it again, after the idle wait.
@@ -264,7 +264,7 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 	// Read before the outbox: an effect that ends in between is settled
 	// there already, so it is skipped either way.
 	flying := s.inFlight()
-	f, ok, err := s.next(ctx, running, w.Milestone == core.MilestoneDone, flying)
+	f, ok, err := s.next(ctx, work, w.Milestone == core.MilestoneDone, flying)
 	if err != nil {
 		return false, err
 	}
@@ -347,11 +347,12 @@ func (s *Supervisor) await(ctx context.Context, hadFlying bool) (bool, error) {
 // next picks the effect to run: the oldest that is due, except that the
 // labels and comments of an issue go out in order (an older one waiting for
 // its backoff holds the newer ones, so a stale label never wins), a
-// workspace that is not running starts no session and no gate, a session or
+// workspace starts only the work its core.Work allows (a pause for the budget
+// starts no session, and goes on with gates and integrations), a session or
 // gate waits while max_parallel of them run, an effect running in a goroutine
 // is skipped (flying), and the plan is committed only once the milestone
 // branch is ready.
-func (s *Supervisor) next(ctx context.Context, running, milestone bool, flying map[string]struct{}) (store.Effect, bool, error) {
+func (s *Supervisor) next(ctx context.Context, work core.Work, milestone bool, flying map[string]struct{}) (store.Effect, bool, error) {
 	now := s.d.Clock.Now()
 	pending, err := s.d.DB.PendingEffects(ctx, farFuture, pendingBatch)
 	if err != nil {
@@ -369,23 +370,13 @@ func (s *Supervisor) next(ctx context.Context, running, milestone bool, flying m
 			continue
 		case tracker && held[p.Issue]:
 			continue
-		case f.NextAt.After(now), !running && workEffect(k), !milestone && k == core.EffectCommitPlan:
+		case f.NextAt.After(now), !work.Allows(k), !milestone && k == core.EffectCommitPlan:
 			held[p.Issue] = held[p.Issue] || tracker
 			continue
 		}
 		return f, true, nil
 	}
 	return store.Effect{}, false, nil
-}
-
-// workEffect reports whether an effect is work on a node that only a running
-// workspace does: sessions, gates and the integration.
-func workEffect(k core.EffectKind) bool {
-	switch k {
-	case core.EffectSession, core.EffectGates, core.EffectRebase, core.EffectMerge:
-		return true
-	}
-	return false
 }
 
 // snapshotGraph is the graph of the nodes of a snapshot, named by issue.
@@ -418,7 +409,10 @@ const pendingBatch = 200
 // QueueTurn to the queued node whose turn it is, closes the workspace when
 // every node is integrated, and applies Dispatch to the next ready node: one
 // node per turn, while fewer than max_parallel nodes hold a slot.
-func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, error) {
+//
+// A workspace paused for its budget (core.WorkFinish) only gives the merge
+// queue its turn: nothing else would start a session.
+func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot, work core.Work) (bool, error) {
 	g, err := snapshotGraph(snap)
 	if err != nil {
 		return false, err
@@ -426,13 +420,18 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot) (bool, e
 	// The graph names its nodes by issue: every ref it returns is a node of
 	// the snapshot.
 	byRef := func(ref string) store.NodeRow { n, _ := snap.NodeByIssue(ref); return n }
-	for _, ref := range g.Ready() {
-		if n := byRef(ref); n.State == core.NodePlanned {
-			return true, s.decide(ctx, n, core.Ready{}, nil)
+	if work == core.WorkAll {
+		for _, ref := range g.Ready() {
+			if n := byRef(ref); n.State == core.NodePlanned {
+				return true, s.decide(ctx, n, core.Ready{}, nil)
+			}
 		}
 	}
 	if ref, ok := g.NextToIntegrate(); ok {
 		return true, s.decide(ctx, byRef(ref), core.QueueTurn{}, nil)
+	}
+	if work != core.WorkAll {
+		return false, nil
 	}
 	if core.AllIntegrated(nodeStates(snap.Nodes, func(n store.NodeRow) core.NodeState { return n.State })) {
 		return true, s.moveWorkspace(ctx, core.TriggerAllIntegrated)
@@ -606,7 +605,10 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 			if err != nil {
 				return err
 			}
-			if err := s.transitionWorkspace(t, d.Workspace, h, ""); err != nil {
+			// A pause the session asks for is moot when the workspace is
+			// paused already (for its budget, while the session ran).
+			err = s.transitionWorkspace(t, d.Workspace, h, "")
+			if err != nil && (d.Workspace != core.TriggerPause || !errors.Is(err, core.ErrInvalidTransition)) {
 				return err
 			}
 		}

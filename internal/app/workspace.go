@@ -312,6 +312,11 @@ type MoveWorkspaceInput struct {
 	ConfigDir string
 	Milestone string
 	Move      Move
+	// BudgetUSD is the new budget of the milestone, with a resume; 0 keeps
+	// it. A workspace paused for its budget resumes only with one.
+	BudgetUSD float64
+	// By is who resumes, a login of tracker.operators; empty: the only operator.
+	By string
 }
 
 // Execute applies the trigger. A resume first needs a green doctor.
@@ -330,11 +335,20 @@ func (u MoveWorkspace) Execute(ctx context.Context, in MoveWorkspaceInput) (core
 		return o.snap.Workspace.State, fmt.Errorf("the workspace is %s: %w", o.snap.Workspace.State, err)
 	}
 	if in.Move == Resume {
+		by := ""
+		if in.BudgetUSD != 0 {
+			var err error
+			if by, err = operator(o.project, in.By); err != nil {
+				return o.snap.Workspace.State, err
+			}
+		}
 		if err := requireDoctor(ctx, h, u.Doctor, in.ConfigDir, "resuming"); err != nil {
 			return o.snap.Workspace.State, err
 		}
-	}
-	if err := supervisor.MoveWorkspace(ctx, o.db, h.IDs, h.Clock, trigger); err != nil {
+		if err := supervisor.ResumeWorkspace(ctx, o.db, h.IDs, h.Clock, supervisor.Resumption{BudgetUSDMicros: config.USDMicros(in.BudgetUSD), By: by}); err != nil {
+			return o.snap.Workspace.State, err
+		}
+	} else if err := supervisor.MoveWorkspace(ctx, o.db, h.IDs, h.Clock, trigger); err != nil {
 		return o.snap.Workspace.State, err
 	}
 	snap, err := o.db.Snapshot(ctx)

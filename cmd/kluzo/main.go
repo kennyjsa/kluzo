@@ -72,6 +72,16 @@ func code(err error) int {
 	return exitIntegration
 }
 
+// moveWorkspace pauses or resumes a milestone and prints its new state.
+func moveWorkspace(ctx context.Context, w io.Writer, h app.Host, in app.MoveWorkspaceInput) error {
+	state, err := app.MoveWorkspace{Host: h}.Execute(ctx, in)
+	if err != nil {
+		return err
+	}
+	printf(w, "workspace %s: %s\n", in.Milestone, state)
+	return nil
+}
+
 // byFlag adds --by to a command of a human decision: who decides, a login of
 // tracker.operators (plan.md).
 func byFlag(c *cobra.Command) *string {
@@ -266,25 +276,23 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(reportCmd)
 
-	for _, m := range []struct {
-		use, short string
-		move       app.Move
-	}{
-		{"pause <milestone>", "pause the milestone: no new session, gate or integration", app.Pause},
-		{"resume <milestone>", "resume a paused milestone (kluzo doctor must be green)", app.Resume},
-	} {
-		root.AddCommand(&cobra.Command{
-			Use: m.use, Short: m.short, Args: args(1),
-			RunE: func(cmd *cobra.Command, a []string) error {
-				state, err := app.MoveWorkspace{Host: host()}.Execute(cmd.Context(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: m.move})
-				if err != nil {
-					return err
-				}
-				printf(stdout, "workspace %s: %s\n", a[0], state)
-				return nil
-			},
-		})
+	pause := &cobra.Command{
+		Use: "pause <milestone>", Short: "pause the milestone: no new session, gate or integration", Args: args(1),
 	}
+	pause.RunE = func(cmd *cobra.Command, a []string) error {
+		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Pause})
+	}
+	root.AddCommand(pause)
+	resume := &cobra.Command{
+		Use: "resume <milestone>", Short: "resume a paused milestone (kluzo doctor must be green)", Args: args(1),
+		Long: "Resume a paused milestone. A milestone paused for its budget (see kluzo status) resumes only with --budget, a new budget above what it spent; the increase is journaled with who made it.",
+	}
+	budget := resume.Flags().Float64("budget", 0, "the new budget of the milestone in US$, more than it spent (required after a pause for the budget)")
+	resumeBy := byFlag(resume)
+	resume.RunE = func(cmd *cobra.Command, a []string) error {
+		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Resume, BudgetUSD: *budget, By: *resumeBy})
+	}
+	root.AddCommand(resume)
 	cleanCmd := &cobra.Command{
 		Use: "clean", Short: "remove what Kluzo left on this machine (lists only, unless --yes)", Args: args(0),
 	}
@@ -550,7 +558,11 @@ func printProposal(w io.Writer, p app.ShownProposal) {
 
 // printStatus prints the status for a person.
 func printStatus(w io.Writer, s app.StatusOutput) {
-	printf(w, "milestone %s (%s): %s\n", s.Milestone, s.Workspace, s.State)
+	printf(w, "milestone %s (%s): %s", s.Milestone, s.Workspace, s.State)
+	if s.PauseReason != "" {
+		printf(w, " (%s)", s.PauseReason)
+	}
+	printf(w, "\n")
 	printf(w, "branch %s: %s\n", s.Branch, s.BranchOK)
 	if s.PlanSource != "" {
 		printf(w, "plan: %s\n", s.PlanSource)
@@ -600,6 +612,12 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	printf(w, "cost US$ %.2f", r.CostUSD)
 	if r.BudgetUSD > 0 {
 		printf(w, " of US$ %.2f", r.BudgetUSD)
+	}
+	for _, b := range r.BudgetRaises {
+		printf(w, "\nbudget raised by %s at %s: US$ %.2f -> US$ %.2f", b.By, b.At, b.FromUSD, b.USD)
+	}
+	if len(r.BudgetRaises) > 0 {
+		printf(w, "\noriginal budget US$ %.2f", r.OriginalBudgetUSD)
 	}
 	printf(w, "\nnodes:")
 	for _, c := range r.NodesByState {
