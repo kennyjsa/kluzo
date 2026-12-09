@@ -333,22 +333,20 @@ func decided(p store.ProposalRow, state, by string) store.Event {
 }
 
 // slotFree refuses to leave the node in state to while another node holds
-// what it needs: a work slot (fewer than max nodes running, in review or
-// gating) to run, review or gate, or the merge queue to integrate; and, to take the slot, no area in
-// conflict with a node that takes areas, a blocked one included (ADR 0028,
-// D5). It checks the dispatch of the loop and the retry of a person. A node
-// that comes back from blocked by a human decision (unblock, proposal) holds
-// its areas already and is not checked. It runs in the transaction of the
-// decision, so a dispatch of the loop cannot slip in.
+// what it needs: a work slot (fewer than max nodes with core.HoldsSlot, the
+// same definition as the dispatch) to run, review or gate, or the merge queue
+// (core.HoldsMergeQueue, one node at a time) to integrate; and, to take the
+// slot, no area in conflict with a node that takes areas, a blocked one
+// included (ADR 0028, D5). It checks the dispatch of the loop and the retry of
+// a person. A node that comes back from blocked by a human decision (unblock,
+// proposal) holds its areas already and is not checked. It runs in the
+// transaction of the decision, so a dispatch of the loop cannot slip in.
 func slotFree(nodes []store.NodeSlot, node string, to core.NodeState, max int) error {
-	work := []core.NodeState{core.NodeRunning, core.NodeInReview, core.NodeGating}
-	var holds []core.NodeState
-	limit := 1 // the merge queue takes one node at a time
-	switch {
-	case slices.Contains(work, to):
-		holds, limit = work, max
-	case to == core.NodeIntegrating:
-		holds = []core.NodeState{core.NodeIntegrating}
+	holds, limit := core.HoldsSlot, max
+	switch to {
+	case core.NodeRunning, core.NodeInReview, core.NodeGating:
+	case core.NodeIntegrating:
+		holds, limit = core.HoldsMergeQueue, 1
 	default:
 		return nil
 	}
@@ -360,7 +358,7 @@ func slotFree(nodes []store.NodeSlot, node string, to core.NodeState, max int) e
 	}
 	held := 0
 	for _, o := range nodes {
-		if o.ID != node && slices.Contains(holds, o.State) {
+		if o.ID != node && holds(o.State) {
 			if held++; held >= limit {
 				return fmt.Errorf("%w: #%s is %s; try again when it leaves", core.ErrInvalidTransition, o.Issue, o.State)
 			}
