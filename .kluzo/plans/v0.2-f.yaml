@@ -1,0 +1,73 @@
+version: 1
+plan_version: 1
+milestone: v0.2-f
+
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 7 nós = US$ 10,5, arredondado.
+# Teto de nó: US$ 2 (.kluzo/kluzo.yaml).
+budget:
+  usd: 11
+
+nodes:
+  - issue: 47
+    title: Read Go tests by AST in the disabled-test guard
+    areas: [gates]
+    acceptance:
+      - 'para `_test.go`, `test_disabled` usa `go/parser` sobre o arquivo no head e só conta chamadas reais de `Skip`, `SkipNow` e `Skipf` sobre o `*testing.T`, `*testing.B` ou `*testing.F` da função de teste ou de um subteste; string e comentário não contam; só conta chamada em linha adicionada na rodada.'
+      - '`Skip` cujo `if` imediato tem condição `testing.Short()` (ou `testing.Short() && ...`) não é violação; qualquer outro `Skip` adicionado continua sendo.'
+      - 'arquivo que não compila no `go/parser` volta à regra de marcadores; outras linguagens seguem com marcadores; a violação traz a linha da chamada.'
+      - 'testes por tabela em `internal/guard`: string com `t.Skip()` (#31), `if testing.Short() { t.Skip(...) }` em teste novo (#44), `t.Skip` incondicional, em comentário, dentro de `t.Run`, `b.Skip`, arquivo que não compila, `t.Skip` antigo intocado.'
+      - 'a documentação da regra (ADR 0027 ou `docs/contracts/`) diz que Go é lido por AST e as demais linguagens por marcador.'
+  - issue: 48
+    title: Show a proposal with rule, file and line; list workspaces in status
+    areas: [app, core]
+    acceptance:
+      - '`ProposalChange` ganha `rule` e `line` opcionais, preenchidos pela `Violation`; journals antigos sem eles continuam abrindo.'
+      - '`kluzo proposal show <id>` mostra milestone, nó, estado, quem decidiu e quando, e por mudança: regra, `caminho:linha`, motivo e até 5 linhas em volta no head da branch do nó (ou que o worktree foi limpo); id desconhecido sai com código 1.'
+      - '`kluzo proposal list` mostra regra e `caminho:linha` da primeira mudança.'
+      - '`kluzo status` sem argumento lista os workspaces (milestone, estado, custo/orçamento, nós por estado); com argumento nada muda.'
+      - 'testes em `internal/app` e `cmd/kluzo` (show com e sem worktree, id desconhecido, journal antigo, status sem argumento); `F29-cli.md` atualizado.'
+  - issue: 49
+    title: Read the plan from a ref in kluzo plan
+    areas: [app, config]
+    acceptance:
+      - '`kluzo plan <milestone> --ref <ref>` lê o plano de `<ref>` (branch ou SHA buscada do remoto pelo git do Kluzo); `.kluzo/kluzo.yaml` continua vindo do checkout; sem `--ref` nada muda.'
+      - 'o journal grava ref, SHA resolvido e hash do arquivo; `kluzo status` e o PR da milestone mostram a origem do plano.'
+      - '`kluzo approve` aprova o plano gravado; ref que anda depois do `plan` não muda o run; novo `plan --ref` gera nova versão e exige novo approve.'
+      - 'ref inexistente ou arquivo ausente saem com erro claro.'
+      - 'testes em `internal/app` com repositório git local; `F29-cli.md` e `docs/contracts/plan.md` descrevem a opção.'
+  - issue: 50
+    title: Bring main hotfixes into the milestone between integrations
+    areas: [gitops, supervisor, core]
+    acceptance:
+      - 'antes de cada integração, nunca no meio, o Kluzo busca a `main`; havendo commits novos, faz merge da `main` na milestone (merge commit `sync main <sha7>`), roda os gates da milestone e só então integra o nó.'
+      - 'conflito no merge da `main` não toca a milestone: o workspace pausa com evento e notificação com os arquivos; gate vermelho depois da sincronia também pausa, sem integrar.'
+      - 'nós em voo seguem; quem integrar depois passa pelo freshness gate sobre a nova ponta.'
+      - 'evento `milestone.synced` com SHAs de antes, depois e da `main`; `kluzo report` e o PR da milestone listam as sincronias; a busca usa o git com token (ADR 0028, D4) sob o mutex de refs (D6).'
+      - 'testes em `internal/gitops` e `internal/supervisor` com repositório local: hotfix entra antes da integração seguinte; conflito pausa; gate vermelho pausa; `main` sem novidade não gera commit nem gate; com duas sessões em voo nada é desfeito.'
+      - '`docs/product/lifecycle.md`, `docs/contracts/state-machine.md` e `F13-fila-de-merge.md` ficam corretos.'
+  - issue: 51
+    title: Tag the milestone and delete its branches when it is merged
+    areas: [core, gitops, config]
+    acceptance:
+      - 'o plano ganha `tag` e `tag_message` opcionais; o `plan` valida o nome da tag e que ela ainda não existe no remoto.'
+      - 'ao detectar o merge da milestone na `main`, com `tag` no plano, o Kluzo cria a tag anotada no merge commit e envia pelo git com token; tag já existente no mesmo commit conta como feita; em outro commit é erro e notificação, sem sobrescrever.'
+      - 'no mesmo momento, apaga do remoto a branch da milestone e as branches de nó restantes do workspace; branch ausente conta como feita; sem `tag`, só a limpeza acontece.'
+      - 'os efeitos são idempotentes pelo outbox e aparecem no evento de fechamento e no `kluzo report`.'
+      - 'testes em `internal/core` (efeitos do workspace `merged`) e `internal/gitops` (tag e delete com remoto local); `docs/contracts/plan.md` e `docs/product/lifecycle.md` descrevem o fechamento.'
+  - issue: 53
+    title: Use one definition of the work slot
+    areas: [core, supervisor]
+    acceptance:
+      - 'uma só definição de vaga de trabalho em `internal/core`, usada por `NextToDispatch` e por `slotFree` (volta de `blocked`, `retry`); a fila de merge (um `integrating` por vez) segue como regra à parte, com nome próprio.'
+      - 'a escolha dos estados que contam como vaga fica documentada no código e em `docs/contracts/state-machine.md`, coerente com o ADR 0028 (D5).'
+      - 'teste por tabela por estado e teste em `internal/supervisor` com N = 2 (um `queued`, um `running`): a volta de `blocked` de um terceiro e o despacho de um quarto dão a mesma resposta pelas duas vias.'
+  - issue: 54
+    title: Pause the milestone when its budget runs out
+    areas: [core, supervisor, app]
+    acceptance:
+      - 'quando o custo da milestone atinge `budget.usd`, o workspace pausa com motivo `budget`: nenhuma sessão nova nem rodada de review começa; sessões em voo terminam; gates e integrações de nós já revisados seguem.'
+      - 'a pausa gera evento e notificação com gasto, orçamento e nós parados; `kluzo status` mostra o motivo.'
+      - '`kluzo resume <milestone> --budget <usd>` grava o novo orçamento no journal (quem e quando) e retoma; sem `--budget` numa pausa por orçamento sai com erro explicando a opção; o valor precisa passar do gasto.'
+      - '`kluzo report` mostra o orçamento original e cada aumento.'
+      - 'testes em `internal/core` e `internal/supervisor` com custo falso: pausa no limite, sessões em voo terminam, nada novo começa, `resume --budget` retoma, crash durante a pausa não a perde.'
+      - '`docs/contracts/config.md`, `docs/contracts/state-machine.md` e `F29-cli.md` descrevem a trava.'
