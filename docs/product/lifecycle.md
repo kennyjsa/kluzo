@@ -76,7 +76,7 @@ Cada nó tem orçamento de tentativas, tempo e custo. Quando um nó falha:
 
 1. **Início:** a branch `milestone/<nome>` é criada a partir da `main`, ou uma branch existente é adotada.
 2. **Fila de merge:** um nó por vez. Rebase na ponta da milestone, depois o **freshness gate** (se a ponta mudou desde a review, os gates rodam de novo), depois `merge --no-ff` (ADR 0009). Em seguida, os dependentes são destravados.
-3. **Sincronia com a `main`:** um hotfix que entra na `main` é trazido para a milestone entre duas integrações, nunca no meio de uma, e os gates rodam em seguida.
+3. **Sincronia com a `main`:** antes de cada integração, e nunca no meio de uma, o Kluzo busca a `main` do remoto. Se ela tem commits que a milestone não tem, faz o merge dela na milestone (merge commit `sync main <sha7>`), roda os gates da milestone e só então segue a integração do nó. A milestone só anda depois dos gates verdes (e do push): conflito no merge ou gate vermelho pausa o workspace com evento e notificação, sem tocar a milestone e sem integrar o nó; o `resume` tenta de novo. Os nós em voo seguem, e quem integra depois passa pelo freshness gate sobre a nova ponta. O evento `milestone.synced` grava os SHAs de antes, de depois e da `main`; o `kluzo report` e o PR da milestone listam as sincronias.
 4. **Proteção recomendada:**
    - Em `milestone/*`, só o bot do Kluzo faz merge.
    - Na `main`, só humanos.

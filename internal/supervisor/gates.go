@@ -44,49 +44,13 @@ func (s *Supervisor) gates(ctx context.Context, f store.Effect, p effectPayload)
 	if err != nil {
 		return err
 	}
-	// The gates run in a clean checkout of the commit, never in the worktree
-	// of the node: ignored files, index flags and caches there are the
-	// agent's (ADR 0020).
-	dir := s.gatesCheckout(n)
-	if err := s.d.Git.Checkout(ctx, s.cfg.Repo, dir, r.Head); err != nil {
+	in := core.GatesDone{Step: r.Step, Freshness: p.Do.Freshness}
+	results, events, err := s.runGates(ctx, n, r, st, names, frozen, branchRef(s.branch(n)))
+	if err != nil {
 		return err
 	}
-	if err := s.setup(ctx, n, dir, gatesPlace); err != nil {
-		return fmt.Errorf("prepare the checkout of the gates: %w", err)
-	}
-	in := core.GatesDone{Step: r.Step, Freshness: p.Do.Freshness}
-	var events []store.Event
-	pushed := false
-	for _, g := range names {
-		i := slices.IndexFunc(frozen.Gates, func(d config.Gate) bool { return d.Name == g })
-		if i < 0 {
-			return fmt.Errorf("gate %s is not in %s at %s: %w", g, configFile, r.Base, ports.ErrPermanent)
-		}
-		def := frozen.Gates[i]
-		if def.Source == "tracker" && !pushed {
-			if err := s.push(ctx, "+"+r.Head+":"+branchRef(s.branch(n))); err != nil {
-				return err
-			}
-			pushed = true
-		}
-		started, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head}) // plain data
-		if err := s.append(ctx, store.Event{Kind: contracts.EventGateStarted, NodeID: n.ID, Payload: started}); err != nil {
-			return err
-		}
-		run, err := s.gateRun(n, r, st, def, dir)
-		if err != nil {
-			return err
-		}
-		res, err := s.d.Gates.Run(ctx, run)
-		if err != nil {
-			return err
-		}
-		res.Gate = g
-		in.Results = append(in.Results, res)
-		finished, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head, State: res.State, LogRef: res.LogRef})
-		events = append(events, store.Event{Kind: contracts.EventGateFinished, Payload: finished})
-	}
-	green := !slices.ContainsFunc(in.Results, func(g ports.GateResult) bool { return g.State != ports.GatePassed })
+	in.Results = results
+	green := len(failedGates(in.Results)) == 0
 	switch {
 	case p.Do.Freshness && !green:
 		if in.Changed, err = s.changedSince(ctx, r.Base, r.Tip); err != nil {
@@ -101,6 +65,54 @@ func (s *Supervisor) gates(ctx context.Context, f store.Effect, p effectPayload)
 	}
 	// The finished gates are journaled with the decision they lead to.
 	return s.decide(ctx, n, in, completed(f), events...)
+}
+
+// runGates runs the gates in names, in a clean checkout of the commit r.Head,
+// never in the worktree of the node: ignored files, index flags and caches
+// there are the agent's (ADR 0020). It uses the definitions of frozen: each gate journals gate.started
+// now and returns its gate.finished event with the results. A gate that reads
+// the CI of the tracker gets the commit pushed to pushRef first.
+func (s *Supervisor) runGates(ctx context.Context, n store.NodeRow, r core.Run, st core.FlowStep, names []string, frozen *config.Config, pushRef string) ([]ports.GateResult, []store.Event, error) {
+	dir := s.gatesCheckout(n)
+	if err := s.d.Git.Checkout(ctx, s.cfg.Repo, dir, r.Head); err != nil {
+		return nil, nil, err
+	}
+	if err := s.setup(ctx, n, dir, gatesPlace); err != nil {
+		return nil, nil, fmt.Errorf("prepare the checkout of the gates: %w", err)
+	}
+	var results []ports.GateResult
+	var events []store.Event
+	pushed := false
+	for _, g := range names {
+		i := slices.IndexFunc(frozen.Gates, func(d config.Gate) bool { return d.Name == g })
+		if i < 0 {
+			return nil, nil, fmt.Errorf("gate %s is not in %s at %s: %w", g, configFile, r.Base, ports.ErrPermanent)
+		}
+		def := frozen.Gates[i]
+		if def.Source == "tracker" && !pushed {
+			if err := s.push(ctx, "+"+r.Head+":"+pushRef); err != nil {
+				return nil, nil, err
+			}
+			pushed = true
+		}
+		started, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head}) // plain data
+		if err := s.append(ctx, store.Event{Kind: contracts.EventGateStarted, NodeID: n.ID, Payload: started}); err != nil {
+			return nil, nil, err
+		}
+		run, err := s.gateRun(n, r, st, def, dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := s.d.Gates.Run(ctx, run)
+		if err != nil {
+			return nil, nil, err
+		}
+		res.Gate = g
+		results = append(results, res)
+		finished, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head, State: res.State, LogRef: res.LogRef})
+		events = append(events, store.Event{Kind: contracts.EventGateFinished, Payload: finished})
+	}
+	return results, events, nil
 }
 
 // gateRun is the run of one gate in the checkout dir: its frozen definition,
@@ -122,4 +134,15 @@ func (s *Supervisor) gateRun(n store.NodeRow, r core.Run, st core.FlowStep, def 
 		Command: def.Run, Tracker: def.Source == "tracker", RequiredChecks: def.RequiredChecks, Timeout: def.Timeout, Report: def.Report,
 		Env: env, Secrets: secrets,
 	}, nil
+}
+
+// failedGates lists the names of the gates that did not pass.
+func failedGates(results []ports.GateResult) []string {
+	var out []string
+	for _, g := range results {
+		if g.State != ports.GatePassed {
+			out = append(out, g.Gate)
+		}
+	}
+	return out
 }

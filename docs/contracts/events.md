@@ -41,7 +41,8 @@ Um único formato de evento serve para três coisas:
 | `merge.freshness` | `{reviewed_sha, tip_sha, rerun: bool}` |
 | `merge.done` | `{merge_sha}` |
 | `pr.opened` | `{ref, url}` (PR/MR `milestone → main`; projetado em `workspace.flow_cursor`, de onde o supervisor observa o merge humano) |
-| `main.synced` | `{main_sha, merge_sha}` |
+| `milestone.synced` | `{before_sha, after_sha, main_sha}` (a `main` do remoto entrou na milestone entre duas integrações, ADR 0003: `after_sha` é o merge commit `sync main <sha7>` sobre `before_sha`, `main_sha` a ponta da `main`; gravado depois do push da milestone e dos gates verdes, e listado pelo `kluzo report` e pelo PR da milestone) |
+| `milestone.sync_failed` | `{main_sha, cause: conflict\|gates, files?, detail?}` (a sincronia pausou o workspace sem tocar a milestone: `files` são os arquivos em conflito do merge, `detail` os gates vermelhos; gravado na transação da pausa, com a notificação) |
 | `decision.recorded` | `{decision_id, author, title}` |
 | `question.asked` / `question.answered` | `{question_id, blocking?, by?}` |
 | `proposal.created` / `proposal.decided` | `{proposal_id, kind, state?, blocking?, payload?, by?}` (`kind` inclui `lesson`, ADR 0022; `payload` só no `created`, e para `change` é `{changes: [{path, reason, sha256}]}`, com o SHA-256 do conteúdo do caminho no head da rodada, vazio quando apagado; `by` só no `decided`, com `state` `approved` ou `rejected`) |

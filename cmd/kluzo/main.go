@@ -632,6 +632,12 @@ func printReport(w io.Writer, r app.ReportOutput) {
 		}
 	}
 	printCost(w, r.Cost)
+	if len(r.Syncs) > 0 {
+		printf(w, "\nmain synced into the milestone:\n")
+	}
+	for _, s := range r.Syncs {
+		printf(w, "  %s\n", s.Line())
+	}
 	if len(r.Gates) > 0 {
 		printf(w, "\ngates:\n")
 	}

@@ -64,9 +64,9 @@ func (s *Supervisor) rebase(ctx context.Context, f store.Effect, p effectPayload
 	if n.State != core.NodeIntegrating {
 		return s.decide(ctx, n, core.Rebased{}, completed(f)) // stale: dropped by the core
 	}
-	tip, err := s.syncMilestone(ctx)
-	if err != nil {
-		return err
+	tip, synced, err := s.syncMain(ctx, n)
+	if err != nil || !synced {
+		return err // not synced: the workspace is paused and the effect waits for the resume
 	}
 	wt := s.worktree(n)
 	// The worktree is there unless a person removed it; the branch keeps the work.
