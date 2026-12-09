@@ -2,6 +2,7 @@ package guard
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +67,53 @@ func TestChangeRules(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("violations = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// test_disabled reads a Go test file by AST (ADR 0027).
+func TestTestDisabledByAST(t *testing.T) {
+	const head = "package a\n\nimport \"testing\"\n\n"
+	all := func(src string) []Line {
+		var out []Line
+		for i := range strings.Split(src, "\n") {
+			out = append(out, Line{N: i + 1})
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		name    string
+		src     string
+		created bool
+		added   []Line // nil: every line
+		want    []int
+	}{
+		{"#31: Skip in a fixture string", head + "func TestX(t *testing.T) {\n\tf := `t.Skip()`\n\t_ = f\n}\n", true, nil, nil},
+		{"#44: Skip under testing.Short in a new test", head + "func TestX(t *testing.T) {\n\tif testing.Short() {\n\t\tt.Skip(\"slow\")\n\t}\n}\n", true, nil, nil},
+		{"Short joined by &&", head + "func TestX(t *testing.T) {\n\tif testing.Short() && os.Getenv(\"CI\") == \"\" {\n\t\tt.Skip()\n\t}\n}\n", true, nil, nil},
+		{"unconditional Skip", head + "func TestX(t *testing.T) {\n\tt.Skip(\"flaky\")\n}\n", true, nil, []int{6}},
+		{"Skip under another condition", head + "func TestX(t *testing.T) {\n\tif os.Getenv(\"CI\") != \"\" {\n\t\tt.Skip()\n\t}\n}\n", true, nil, []int{7}},
+		{"Short is not the leading operand", head + "func TestX(t *testing.T) {\n\tif ok && testing.Short() {\n\t\tt.Skip()\n\t}\n}\n", true, nil, []int{7}},
+		{"Skip in a comment", head + "func TestX(t *testing.T) {\n\t// t.Skip()\n}\n", true, nil, nil},
+		{"Skip in t.Run", head + "func TestX(t *testing.T) {\n\tt.Run(\"a\", func(t *testing.T) {\n\t\tt.Skipf(\"x\")\n\t})\n}\n", true, nil, []int{7}},
+		{"b.Skip in a benchmark", head + "func BenchmarkX(b *testing.B) {\n\tb.SkipNow()\n}\n", true, nil, []int{6}},
+		{"Skip on another receiver", head + "func TestX(t *testing.T) {\n\ts.Skip()\n}\n", true, nil, nil},
+		{"old Skip untouched", head + "func TestX(t *testing.T) {\n\tt.Skip(\"old\")\n}\n", false, []Line{{N: 1}}, nil},
+		{"violation carries the line of the call", head + "func TestX(t *testing.T) {\n\tt.Skip(\"x\")\n}\n", false, []Line{{N: 6}}, []int{6}},
+		{"a file that does not compile falls back to markers", head + "func TestX(t *testing.T) {\n\tt.Skip()\n", true, []Line{{N: 6, Text: "\tt.Skip()"}}, []int{6}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			added := tt.added
+			if added == nil {
+				added = all(tt.src)
+			}
+			var got []int
+			for _, v := range ruleTestDisabled(Policy{}, Change{Path: "a_test.go", Created: tt.created, Added: added, Content: []byte(tt.src)}) {
+				got = append(got, v.Line)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("lines = %v, want %v", got, tt.want)
 			}
 		})
 	}

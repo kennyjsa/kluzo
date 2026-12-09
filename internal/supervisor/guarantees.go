@@ -64,6 +64,13 @@ func (s *Supervisor) checkWork(ctx context.Context, n store.NodeRow, base, head 
 	changes := make([]guard.Change, len(files))
 	for i, f := range files {
 		changes[i] = guard.Change{Path: f.Path, Deleted: f.Deleted, Created: f.Created}
+		if strings.HasSuffix(f.Path, "_test.go") && !f.Deleted {
+			content, err := s.d.Git.ReadAt(ctx, s.cfg.Repo, head, f.Path)
+			if err != nil && !errors.Is(err, ports.ErrNotFound) {
+				return nil, err
+			}
+			changes[i].Content = content
+		}
 		for _, l := range f.AddedText {
 			changes[i].Added = append(changes[i].Added, guard.Line{N: l.N, Text: l.Text})
 		}
