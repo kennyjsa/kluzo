@@ -16,6 +16,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/gates"
+	"github.com/kennyjsa/kluzo/internal/guard"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
@@ -182,6 +183,20 @@ func TestGuaranteesAfterTheRound(t *testing.T) {
 		{"a deleted test becomes a proposal", []step{withFiles(work, "agenda_test.go")}, proposal("agenda_test.go is a test file and was deleted")},
 		{"a disabled test becomes a proposal", []step{withFiles(map[string]string{"agenda.go": "package agenda\n",
 			"agenda_test.go": strings.Replace(test, "{}", "{\n\tt.Skip(\"later\")\n}", 1)})}, proposal("a test was disabled with t.Skip(")},
+		{"the proposal of a disabled test names the rule and the line", []step{withFiles(map[string]string{"agenda.go": "package agenda\n",
+			"agenda_test.go": strings.Replace(test, "{}", "{\n\tt.Skip(\"later\")\n}", 1)})}, func(t *testing.T, e *env) {
+			ps, err := e.db.Proposals(context.Background())
+			if err != nil || len(ps) != 1 {
+				t.Fatalf("proposals %+v, %v", ps, err)
+			}
+			var body core.ChangeProposal
+			if err := json.Unmarshal(ps[0].Payload, &body); err != nil || len(body.Changes) != 1 {
+				t.Fatalf("payload %s, %v", ps[0].Payload, err)
+			}
+			if c := body.Changes[0]; c.Rule != guard.RuleTestDisabled || c.Line != 6 || c.Path != "agenda_test.go" {
+				t.Errorf("change = %+v, want rule %s at agenda_test.go:6", c, guard.RuleTestDisabled)
+			}
+		}},
 		{"a build constraint added to an existing test file becomes a proposal", []step{withFiles(map[string]string{"agenda.go": "package agenda\n",
 			"agenda_test.go": "//go:build ignore\n\n" + test})}, proposal("a test was disabled with //go:build")},
 		{"a build constraint in a new test file is no proposal", []step{

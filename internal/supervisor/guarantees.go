@@ -80,7 +80,7 @@ func (s *Supervisor) checkWork(ctx context.Context, n store.NodeRow, base, head 
 				return nil, err
 			}
 			if !approved[exception{v.Path, hash}] {
-				done.Proposal = append(done.Proposal, core.ProposalChange{Path: v.Path, Reason: v.Reason, Hash: hash})
+				done.Proposal = append(done.Proposal, core.ProposalChange{Path: v.Path, Rule: v.Rule, Line: v.Line, Reason: v.Reason, Hash: hash})
 			}
 			continue
 		}

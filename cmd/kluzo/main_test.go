@@ -232,3 +232,53 @@ func TestPrintStatusShowsTheAreaDeviation(t *testing.T) {
 		t.Errorf("status:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
+
+// proposal show of an id no workspace has exits 1; status without a milestone
+// lists the (here, none) workspaces of the project.
+func TestProposalShowAndStatusWithoutMilestone(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	dir := filepath.Join(t.TempDir(), ".kluzo")
+	if code, _, errOut := runIn("init", "--dir", dir); code != 0 {
+		t.Fatalf("init: %d %s", code, errOut)
+	}
+	if code, _, errOut := runIn("proposal", "show", "pp_9", "--dir", dir); code != 1 || !strings.Contains(errOut, "pp_9") {
+		t.Errorf("unknown proposal: code %d, stderr %q", code, errOut)
+	}
+	if code, _, _ := runIn("proposal", "show", "--dir", dir); code != 1 {
+		t.Errorf("proposal show without its id: code %d", code)
+	}
+	if code, out, errOut := runIn("status", "--dir", dir); code != 0 || !strings.Contains(out, "no workspaces") {
+		t.Errorf("status without a milestone: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if code, out, _ := runIn("status", "--json", "--dir", dir); code != 0 || strings.TrimSpace(out) != "[]" {
+		t.Errorf("status --json without a milestone: code %d, stdout %q", code, out)
+	}
+	if code, _, errOut := runIn("status", "--follow", "--dir", dir); code != 1 || !strings.Contains(errOut, "needs a milestone") {
+		t.Errorf("status --follow without a milestone: code %d, stderr %q", code, errOut)
+	}
+	if code, _, _ := runIn("status", "v1", "--dir", dir); code != 1 {
+		t.Errorf("status of a milestone with no workspace: code %d", code)
+	}
+}
+
+// The workspaces and the proposal print for a person.
+func TestPrintWorkspacesAndProposal(t *testing.T) {
+	var out bytes.Buffer
+	printWorkspaces(&out, []app.WorkspaceItem{{Milestone: "v0.2", State: "running", CostUSD: 1.5, BudgetUSD: 10, Nodes: map[string]int{"running": 1, "integrated": 2}}})
+	if want := "v0.2  running    US$ 1.50 of US$ 10.00  nodes: integrated 2, running 1\n"; out.String() != want {
+		t.Errorf("workspaces %q, want %q", out.String(), want)
+	}
+	out.Reset()
+	printProposal(&out, app.ShownProposal{ID: "pp_1", State: "approved", Milestone: "v0.2", Issue: "7", Title: "Hello", DecidedBy: "kenny", DecidedAt: "2026-11-09T12:00:00Z",
+		Changes: []app.ShownChange{{Rule: "lint.suppression", At: "a.go:4", Reason: "added", Snippet: []string{"4: x"}}}})
+	for _, want := range []string{"node #7 Hello", "decided by kenny at 2026-11-09T12:00:00Z", "rule: lint.suppression", "at: a.go:4", "  4: x"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("proposal lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	printProposal(&out, app.ShownProposal{ID: "pp_1", WorktreeCleaned: true})
+	if !strings.Contains(out.String(), "worktree of the node was cleaned") {
+		t.Errorf("proposal:\n%s", out.String())
+	}
+}

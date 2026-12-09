@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
@@ -79,8 +82,11 @@ type ProposalItem struct {
 	Kind      string   `json:"kind"`
 	State     string   `json:"state"`
 	Changes   []string `json:"changes"` // the reasons, for a change
-	CreatedAt string   `json:"created_at"`
-	DecidedBy string   `json:"decided_by,omitempty"`
+	// Rule and At are the rule and the path:line of the first change.
+	Rule      string `json:"rule,omitempty"`
+	At        string `json:"at,omitempty"`
+	CreatedAt string `json:"created_at"`
+	DecidedBy string `json:"decided_by,omitempty"`
 }
 
 // Execute reads the proposals, the pending ones first.
@@ -132,8 +138,128 @@ func proposalItem(milestone string, snap store.Snapshot, pr store.ProposalRow) P
 		for _, c := range body.Changes {
 			item.Changes = append(item.Changes, c.Reason)
 		}
+		if len(body.Changes) > 0 {
+			item.Rule, item.At = body.Changes[0].Rule, body.Changes[0].Location()
+		}
 	}
 	return item
+}
+
+// ShowProposal reads one proposal with what generated it (kluzo proposal
+// show).
+type ShowProposal struct{ Host Host }
+
+// ShownChange is a change of a proposal: the rule, where it is and the lines
+// around it at the head of the node, when the worktree is still there.
+type ShownChange struct {
+	Rule    string   `json:"rule,omitempty"`
+	At      string   `json:"at"`
+	Reason  string   `json:"reason"`
+	Snippet []string `json:"snippet,omitempty"` // up to snippetLines lines around the line
+}
+
+// ShownProposal is a proposal in full.
+type ShownProposal struct {
+	ID        string        `json:"id"`
+	Milestone string        `json:"milestone"`
+	Issue     string        `json:"issue"`
+	Title     string        `json:"title"`
+	State     string        `json:"state"`
+	DecidedBy string        `json:"decided_by,omitempty"`
+	DecidedAt string        `json:"decided_at,omitempty"`
+	Changes   []ShownChange `json:"changes"`
+	// WorktreeCleaned is true when the worktree of the node is gone, so no
+	// snippet could be read.
+	WorktreeCleaned bool `json:"worktree_cleaned"`
+}
+
+// snippetLines is how many lines of a file a shown change carries.
+const snippetLines = 5
+
+// Execute reads the proposal from the workspace that has it.
+func (u ShowProposal) Execute(ctx context.Context, configDir, id string) (ShownProposal, error) {
+	h := u.Host.fill()
+	p, err := project(configDir)
+	if err != nil {
+		return ShownProposal{}, err
+	}
+	ws, err := journalsOf(ctx, h, p, configDir)
+	if err != nil {
+		return ShownProposal{}, err
+	}
+	for _, w := range ws {
+		var out ShownProposal
+		var found bool
+		err := readJournal(ctx, w, func(db *store.DB) error {
+			ps, err := db.Proposals(ctx)
+			if err != nil {
+				return err
+			}
+			i := slices.IndexFunc(ps, func(pr store.ProposalRow) bool { return pr.ID == id })
+			if i < 0 {
+				return nil
+			}
+			snap, err := db.Snapshot(ctx)
+			if err != nil {
+				return err
+			}
+			found, out = true, shownProposal(p, w, snap, ps[i])
+			return nil
+		})
+		if err != nil || found {
+			return out, err
+		}
+	}
+	return ShownProposal{}, fmt.Errorf("%w has proposal %s", ErrNoWorkspace, id)
+}
+
+// shownProposal builds the proposal in full, reading the lines around each
+// change from the worktree of its node.
+func shownProposal(p *config.Project, w machineWorkspace, snap store.Snapshot, pr store.ProposalRow) ShownProposal {
+	milestone, _ := p.Config.Branches.MilestoneTitle(w.Branch)
+	out := ShownProposal{ID: pr.ID, Milestone: milestone, State: pr.State, DecidedBy: pr.DecidedBy, DecidedAt: pr.DecidedAt, Changes: []ShownChange{}}
+	var tree string
+	if n, err := snap.Node(pr.Node); err == nil {
+		out.Issue, out.Title = n.IssueRef, n.Title
+		tree = supervisor.Layout{Dir: w.Dir}.Worktree(n.IssueRef)
+	}
+	if _, err := os.Stat(tree); err != nil {
+		out.WorktreeCleaned = true
+	}
+	var body core.ChangeProposal
+	if json.Unmarshal(pr.Payload, &body) != nil {
+		return out
+	}
+	for _, c := range body.Changes {
+		sc := ShownChange{Rule: c.Rule, At: c.Location(), Reason: c.Reason}
+		if !out.WorktreeCleaned && c.Line > 0 {
+			sc.Snippet = linesAround(filepath.Join(tree, filepath.FromSlash(c.Path)), c.Line)
+		}
+		out.Changes = append(out.Changes, sc)
+	}
+	return out
+}
+
+// linesAround reads up to snippetLines lines of the file centered on line
+// (1-based), each prefixed with its number; nil when the file or the line is
+// not there.
+func linesAround(path string, line int) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if line > len(lines) {
+		return nil
+	}
+	from := max(line-snippetLines/2, 1)
+	to := min(from+snippetLines-1, len(lines))
+	from = max(to-snippetLines+1, 1)
+	var out []string
+	for n := from; n <= to; n++ {
+		out = append(out, fmt.Sprintf("%d: %s", n, lines[n-1]))
+	}
+	return out
 }
 
 // boolOrder sorts false before true.

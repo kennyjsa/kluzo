@@ -173,6 +173,62 @@ func (u RunWorkspace) Execute(ctx context.Context, in RunWorkspaceInput) (core.W
 // Status reads the state of the workspace of a milestone (kluzo status).
 type Status struct{ Host Host }
 
+// ListWorkspaces lists the workspaces of the project on this machine
+// (kluzo status without a milestone). Journals are read without migrating.
+type ListWorkspaces struct{ Host Host }
+
+// WorkspaceItem is a workspace in the list.
+type WorkspaceItem struct {
+	Milestone string         `json:"milestone"`
+	State     string         `json:"state"`
+	CostUSD   float64        `json:"cost_usd"`
+	BudgetUSD float64        `json:"budget_usd,omitempty"`
+	Nodes     map[string]int `json:"nodes"` // by node state
+}
+
+// Execute reads the workspaces of the project, ordered by milestone.
+func (u ListWorkspaces) Execute(ctx context.Context, configDir string) ([]WorkspaceItem, error) {
+	h := u.Host.fill()
+	p, err := project(configDir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := dataRoot(h.Env)
+	if err != nil {
+		return nil, err
+	}
+	all, err := scanWorkspaces(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	own, _, err := projectWorkspaces(h, p, configDir, all)
+	if err != nil {
+		return nil, err
+	}
+	out := []WorkspaceItem{}
+	for _, w := range own {
+		milestone, _ := p.Config.Branches.MilestoneTitle(w.Branch)
+		err := readJournal(ctx, w, func(db *store.DB) error {
+			snap, err := db.Snapshot(ctx)
+			if err != nil {
+				return err
+			}
+			st := status(milestone, snap)
+			item := WorkspaceItem{Milestone: milestone, State: st.State, CostUSD: st.CostUSD, BudgetUSD: st.BudgetUSD, Nodes: map[string]int{}}
+			for _, n := range st.Nodes {
+				item.Nodes[n.State]++
+			}
+			out = append(out, item)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(out, func(a, b WorkspaceItem) int { return strings.Compare(a.Milestone, b.Milestone) })
+	return out, nil
+}
+
 // StatusInput names the workspace.
 type StatusInput struct{ ConfigDir, Milestone string }
 
