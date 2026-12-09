@@ -132,6 +132,15 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 	if err != nil {
 		return err
 	}
+	events, err := s.d.DB.Events(ctx, 0, 0)
+	if err != nil {
+		return err
+	}
+	syncs, err := store.MilestoneSyncs(events)
+	if err != nil {
+		return err
+	}
+	body = syncsSection(body, syncs)
 	pr, err := s.d.SCM.OpenPR(ctx, ports.NewPR{Title: "Milestone " + s.cfg.Milestone, Body: body, Head: b, Base: s.mainBranch()}, f.IdemKey)
 	if err != nil {
 		return err
@@ -196,6 +205,20 @@ func prBody(milestone string, nodes []store.NodeRow, plan *contracts.PlanSource)
 	}
 	b.WriteString("\nThe merge into the main branch is yours. A merge commit keeps each node revertible (ADR 0009).\n")
 	return b.String(), nil
+}
+
+// syncsSection adds the section Synced with main to
+// the PR body when main entered the milestone while it ran (ADR 0003).
+func syncsSection(body string, syncs []contracts.MilestoneSynced) string {
+	if len(syncs) == 0 {
+		return body
+	}
+	var b strings.Builder
+	b.WriteString("\n### Synced with main\n\nThese commits of the main branch entered the milestone between integrations, each followed by the gates.\n\n")
+	for _, s := range syncs {
+		b.WriteString("- " + s.Line() + "\n")
+	}
+	return body + b.String()
 }
 
 // prReplacedLines is how many files the section Tests replaced lists.

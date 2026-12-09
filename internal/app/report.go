@@ -49,6 +49,8 @@ type ReportOutput struct {
 	NodesByState    []ReportCount `json:"nodes_by_state"`
 	Nodes           []ReportNode  `json:"nodes"`
 	Gates           []ReportGate  `json:"gates"`
+	// Syncs are the times main entered the milestone branch, oldest first.
+	Syncs []contracts.MilestoneSynced `json:"syncs"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
@@ -172,7 +174,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	w := snap.Workspace
 	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
 		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
-		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}}
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}}
 	var start, end time.Time
 	if len(events) > 0 {
 		start, end = events[0].TS, events[len(events)-1].TS
@@ -205,6 +207,12 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	var err error
 	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
 		return out, err
+	}
+	if out.Syncs, err = store.MilestoneSyncs(events); err != nil {
+		return out, err
+	}
+	if out.Syncs == nil {
+		out.Syncs = []contracts.MilestoneSynced{}
 	}
 	return out, addCost(&out, snap, events)
 }

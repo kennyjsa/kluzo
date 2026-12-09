@@ -439,8 +439,75 @@ func (g *Git) Head(ctx context.Context, repo, branch string) (string, error) {
 // compare-and-swap: a merge the remote refused is undone, so the next sync
 // does not find the branches diverged.
 func (g *Git) ResetBranch(ctx context.Context, repo, branch, to, cur string) error {
-	_, err := g.runRefs(ctx, repo, "update-ref", "-m", "kluzo: undo a merge the remote refused", "--end-of-options", "refs/heads/"+branch, to, cur)
+	return g.moveBranch(ctx, repo, branch, to, cur, "kluzo: undo a merge the remote refused")
+}
+
+// moveBranch moves the local branch from cur to to, by compare-and-swap.
+func (g *Git) moveBranch(ctx context.Context, repo, branch, to, cur, why string) error {
+	_, err := g.runRefs(ctx, repo, "update-ref", "-m", why, "--end-of-options", "refs/heads/"+branch, to, cur)
 	return err
+}
+
+// MainMerge is the merge of the main branch of the remote into the milestone
+// branch, made as a commit but not yet on the branch (ADR 0003): Commit is
+// empty when main has nothing the milestone lacks, and Conflict lists the
+// files of a merge that cannot be made.
+type MainMerge struct {
+	Main     string // the tip of main on the remote
+	Tip      string // the tip of the milestone branch the merge is made on
+	Commit   string // the merge commit, "sync main <sha7>"
+	Conflict []string
+}
+
+// SyncMessage is the message of the merge commit of main into the milestone.
+func SyncMessage(main string) string { return "sync main " + main[:min(len(main), 7)] }
+
+// MergeMain fetches the main branch of the remote, with the token and under
+// the mutex of the refs, and merges it into the milestone tip as a merge
+// commit, without a checkout and without moving the branch: the gates run on
+// the commit first, then AdvanceBranch moves the branch. A conflict touches
+// nothing.
+func (g *Git) MergeMain(ctx context.Context, repo string, r Remote, main, branch string) (MainMerge, error) {
+	if err := g.fetchBranch(ctx, repo, r, "refs/heads/"+main, main); err != nil {
+		return MainMerge{}, err
+	}
+	m := MainMerge{}
+	var err error
+	var ok bool
+	if m.Main, ok, err = g.resolve(ctx, repo, "refs/kluzo/fetched/"+main+"^{commit}"); err != nil || !ok {
+		return m, errors.Join(err, fmt.Errorf("branch %s on the remote: %w", main, ports.ErrNotFound))
+	}
+	if m.Tip, err = g.Head(ctx, repo, branch); err != nil {
+		return m, err
+	}
+	if g.ancestor(ctx, repo, m.Main, m.Tip) {
+		return m, nil
+	}
+	out, err := g.run(ctx, repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", "--end-of-options", m.Tip, m.Main)
+	if ge := (*Error)(nil); errors.As(err, &ge) && ge.Err == nil && ge.Code == 1 {
+		// Exit 1: the tree line, then the unmerged files, then a blank line.
+		_, files, _ := strings.Cut(out, "\n")
+		files, _, _ = strings.Cut(files, "\n\n")
+		m.Conflict = strings.Fields(files)
+		return m, nil
+	}
+	if err != nil {
+		return m, err
+	}
+	tree, _, _ := strings.Cut(out, "\n")
+	sha, err := g.run(ctx, repo, append(append([]string(nil), identity...), "commit-tree", "-p", m.Tip, "-p", m.Main, "-m", SyncMessage(m.Main), "--end-of-options", tree)...)
+	m.Commit = strings.TrimSpace(sha)
+	return m, err
+}
+
+// AdvanceBranch moves the milestone branch from the tip a MainMerge was made
+// on to its merge commit, by compare-and-swap. It refuses a branch checked
+// out in a worktree, like Merge.
+func (g *Git) AdvanceBranch(ctx context.Context, repo string, m MainMerge, branch string) error {
+	if err := g.notCheckedOut(ctx, repo, branch); err != nil {
+		return err
+	}
+	return g.moveBranch(ctx, repo, branch, m.Commit, m.Tip, "kluzo: "+SyncMessage(m.Main))
 }
 
 // MergeMessage is the message of a node's merge commit (ADR 0009).

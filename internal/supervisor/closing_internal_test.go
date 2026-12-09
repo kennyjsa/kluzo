@@ -77,3 +77,14 @@ func TestPRBodyNamesThePlanSource(t *testing.T) {
 		t.Errorf("body:\n%s\nwant %q", body, want)
 	}
 }
+
+func TestPRBodyListsTheSyncsWithMain(t *testing.T) {
+	body := "Milestone v1.\n"
+	if got := syncsSection(body, nil); got != body {
+		t.Errorf("without syncs the body changed: %q", got)
+	}
+	got := syncsSection(body, []contracts.MilestoneSynced{{BeforeSHA: "1111111aaa", AfterSHA: "2222222bbb", MainSHA: "3333333ccc"}})
+	if !strings.Contains(got, "### Synced with main") || !strings.Contains(got, "- sync main 3333333: milestone 1111111 -> 2222222") {
+		t.Errorf("body:\n%s", got)
+	}
+}

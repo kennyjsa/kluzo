@@ -197,6 +197,13 @@
       "avg_seconds": 0
     }
   ],
+  "syncs": [
+    {
+      "before_sha": "b1b1b1b2",
+      "after_sha": "a2a2a2a3",
+      "main_sha": "c3c3c3c4"
+    }
+  ],
   "cost": {
     "by_role": [
       {

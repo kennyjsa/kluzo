@@ -41,7 +41,44 @@ const (
 	// EventTestReplaced records the tests an attempt renamed or rewrote in a
 	// test file it kept, and those that moved to another (ADR 0027).
 	EventTestReplaced = "guard.test_replaced"
+	// EventMilestoneSynced records main merged into the milestone branch
+	// between two integrations, and EventMilestoneSyncFailed the sync that
+	// paused the workspace (ADR 0003).
+	EventMilestoneSynced     = "milestone.synced"
+	EventMilestoneSyncFailed = "milestone.sync_failed"
 )
+
+// Causes of milestone.sync_failed.
+const (
+	SyncConflict = "conflict"
+	SyncGates    = "gates"
+)
+
+// MilestoneSynced is the payload of milestone.synced: the milestone branch
+// went from before_sha to after_sha, the merge commit of main_sha.
+type MilestoneSynced struct {
+	BeforeSHA string `json:"before_sha"`
+	AfterSHA  string `json:"after_sha"`
+	MainSHA   string `json:"main_sha"`
+}
+
+// Line says the sync for a person: the main commit and the branch before and
+// after, each by its first 7 characters.
+func (s MilestoneSynced) Line() string {
+	sha7 := func(sha string) string { return sha[:min(len(sha), 7)] }
+	return "sync main " + sha7(s.MainSHA) + ": milestone " + sha7(s.BeforeSHA) + " -> " + sha7(s.AfterSHA)
+}
+
+// MilestoneSyncFailed is the payload of milestone.sync_failed: main_sha could
+// not be merged (cause SyncConflict, with the files in conflict) or the gates
+// were red after the merge (cause SyncGates, with the gates in detail). The
+// milestone branch was not touched.
+type MilestoneSyncFailed struct {
+	MainSHA string   `json:"main_sha"`
+	Cause   string   `json:"cause"`
+	Files   []string `json:"files,omitempty"`
+	Detail  string   `json:"detail,omitempty"`
+}
 
 // PlanApproved is the payload of plan.approved.
 type PlanApproved struct {

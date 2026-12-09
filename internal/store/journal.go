@@ -159,3 +159,20 @@ func (d *DB) LastSeq(ctx context.Context) (int64, error) {
 	}
 	return seq, nil
 }
+
+// MilestoneSyncs lists the syncs of main into the milestone branch the events
+// record, oldest first.
+func MilestoneSyncs(events []Event) ([]contracts.MilestoneSynced, error) {
+	var out []contracts.MilestoneSynced
+	for _, e := range events {
+		if e.Kind != contracts.EventMilestoneSynced {
+			continue
+		}
+		var p contracts.MilestoneSynced
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("event %s: %w", e.ID, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}

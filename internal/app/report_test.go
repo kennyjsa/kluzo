@@ -47,6 +47,7 @@ func reportJournal() []store.Event {
 		add(2+i, contracts.EventNodeAdded, n, "", contracts.NodeAdded{IssueRef: string(rune('1' + i)), Title: "Node " + n, Areas: []string{"app"}})
 	}
 	add(10, contracts.EventPlanApproved, "", "", contracts.PlanApproved{PlanVersion: 1, By: "ana"})
+	add(15, contracts.EventMilestoneSynced, "", "", contracts.MilestoneSynced{BeforeSHA: "b1b1b1b2", AfterSHA: "a2a2a2a3", MainSHA: "c3c3c3c4"})
 	tr(20, "n1", "planned", "ready", "deps_satisfied", 0, 0, "", "")
 	tr(30, "n1", "ready", "running", "dispatched", 1, 0, "", "")
 	tr(130, "n1", "running", "in_review", "implementer_done", 1, 0, "", "")
