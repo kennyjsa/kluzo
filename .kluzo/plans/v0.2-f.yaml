@@ -1,6 +1,8 @@
 version: 1
 plan_version: 1
 milestone: v0.2-f
+approved_by: "kennyjsa"
+approved_at: 2026-12-09T02:29:29.967Z
 
 # Regra do PO (06/12): US$ 1,5 por nó planejado. 7 nós = US$ 10,5, arredondado.
 # Teto de nó: US$ 2 (.kluzo/kluzo.yaml).
