@@ -23,6 +23,11 @@ type LoadGraph struct{ Tracker ports.Tracker }
 type LoadGraphInput struct {
 	ConfigDir    string // the .kluzo directory
 	MilestoneRef string
+	// PlanData is the text of the plan, named PlanFile in the errors, when it
+	// was not read from the checkout (kluzo plan --plan-ref); nil reads the
+	// checkout.
+	PlanData []byte
+	PlanFile string
 }
 
 // LoadGraphOutput is the graph, or the reasons it cannot start. A non-empty
@@ -49,7 +54,12 @@ func (u LoadGraph) Execute(ctx context.Context, in LoadGraphInput) (LoadGraphOut
 	if err != nil {
 		return out, fmt.Errorf("read milestone %s: %w", in.MilestoneRef, err)
 	}
-	plan, err := config.LoadPlan(in.ConfigDir, m.Title)
+	var plan *config.Plan
+	if in.PlanData != nil {
+		plan, err = config.ParsePlan(in.PlanFile, in.PlanData, m.Title)
+	} else {
+		plan, err = config.LoadPlan(in.ConfigDir, m.Title)
+	}
 	var invalid config.Errors
 	if errors.As(err, &invalid) {
 		out.Problems = invalid

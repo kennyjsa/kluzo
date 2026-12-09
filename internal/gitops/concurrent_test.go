@@ -157,7 +157,7 @@ func TestRemoteIgnoresTheRepositoryConfig(t *testing.T) {
 		git(t, g, filepath.Dir(other), "clone", "-q", "-b", "milestone/v1", r.URL, other)
 		remote := commit(t, g, other, map[string]string{"b.txt": "b\n"})
 		git(t, g, other, "push", "-q", "origin", "milestone/v1")
-		if err := g.fetchBranch(ctx, repo, r, "milestone/v1"); err != nil {
+		if err := g.fetchBranch(ctx, repo, r, "refs/heads/milestone/v1", "milestone/v1"); err != nil {
 			t.Fatal(err)
 		}
 		if got := git(t, g, repo, "rev-parse", "refs/kluzo/fetched/milestone/v1"); got != remote {

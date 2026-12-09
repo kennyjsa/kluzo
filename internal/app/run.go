@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/config"
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/gates"
 	"github.com/kennyjsa/kluzo/internal/gitops"
@@ -42,7 +43,7 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 	if err != nil {
 		return nil, err
 	}
-	criteria, err := planCriteria(o.place)
+	criteria, err := planCriteria(o.place, created)
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +119,17 @@ func nonce() (string, error) {
 
 // planCriteria are the acceptance criteria of each node, AC1..n in the order
 // of the plan (ADR 0023).
-func planCriteria(pl Place) (map[string][]core.Criterion, error) {
-	plan, err := config.LoadPlan(pl.ConfigDir, pl.Milestone)
+func planCriteria(pl Place, created contracts.WorkspaceCreated) (map[string][]core.Criterion, error) {
+	text, err := planCopy(pl, created)
+	if err != nil {
+		return nil, err
+	}
+	var plan *config.Plan
+	if text.source != nil {
+		plan, err = config.ParsePlan(text.file, text.data, pl.Milestone)
+	} else {
+		plan, err = config.LoadPlan(pl.ConfigDir, pl.Milestone)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
@@ -252,15 +262,18 @@ type StatusNode struct {
 
 // StatusOutput is the state of a workspace, also the JSON of status --json.
 type StatusOutput struct {
-	Milestone string       `json:"milestone"`
-	Workspace string       `json:"workspace"`
-	State     string       `json:"state"`
-	Branch    string       `json:"branch"`
-	BranchOK  string       `json:"milestone_branch"` // pending | done | failed
-	PR        string       `json:"pr,omitempty"`
-	CostUSD   float64      `json:"cost_usd"`
-	BudgetUSD float64      `json:"budget_usd,omitempty"`
-	Nodes     []StatusNode `json:"nodes"`
+	Milestone string `json:"milestone"`
+	Workspace string `json:"workspace"`
+	State     string `json:"state"`
+	Branch    string `json:"branch"`
+	BranchOK  string `json:"milestone_branch"` // pending | done | failed
+	// PlanSource is where the plan was read from when not from the checkout:
+	// the ref, the commit and the hash of the file.
+	PlanSource string       `json:"plan_source,omitempty"`
+	PR         string       `json:"pr,omitempty"`
+	CostUSD    float64      `json:"cost_usd"`
+	BudgetUSD  float64      `json:"budget_usd,omitempty"`
+	Nodes      []StatusNode `json:"nodes"`
 	// Failed are the effects that gave up, for kluzo effect retry.
 	Failed []StatusEffect `json:"failed_effects"`
 	Disk   StatusDisk     `json:"disk"`
@@ -299,6 +312,13 @@ func (u Status) Execute(ctx context.Context, in StatusInput) (StatusOutput, erro
 // its disk.
 func fullStatus(ctx context.Context, h Host, o *opened, milestone string) (StatusOutput, error) {
 	out := status(milestone, o.snap)
+	created, err := o.created(ctx)
+	if err != nil {
+		return out, err
+	}
+	if created.PlanSource != nil {
+		out.PlanSource = created.PlanSource.String()
+	}
 	failed, err := o.db.FailedEffects(ctx)
 	if err != nil {
 		return out, err

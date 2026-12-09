@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -37,6 +39,10 @@ type PlanWorkspaceInput struct {
 	ConfigDir string
 	Milestone string // the title
 	Ref       string // optional
+	// PlanRef is a branch or a full commit id of the repository of the
+	// tracker to read the plan file from, instead of the checkout; empty
+	// reads the checkout.
+	PlanRef string
 }
 
 // PlanWorkspaceOutput is the workspace created.
@@ -63,11 +69,17 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 	if err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
-	g, err := checkedGraph(ctx, integ, in.ConfigDir, ref)
+	pl, err := place(h.Env, p, in.ConfigDir, in.Milestone)
 	if err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
-	pl, err := place(h.Env, p, in.ConfigDir, g.Plan.Milestone)
+	var text planText
+	if in.PlanRef != "" {
+		if text, err = readPlanRef(ctx, h, pl, integ, in.PlanRef); err != nil {
+			return PlanWorkspaceOutput{}, err
+		}
+	}
+	g, err := checkedGraph(ctx, integ, in.ConfigDir, ref, text)
 	if err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
@@ -93,7 +105,7 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		budget = p.Config.Budgets.Milestone.USD
 	}
 	w := supervisor.NewWorkspace{
-		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), MilestoneRef: ref},
+		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), MilestoneRef: ref, PlanSource: text.source},
 		Edges:   g.Graph.Edges,
 	}
 	for _, n := range g.Plan.Nodes {
@@ -117,6 +129,15 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		}
 		w.Nodes = append(w.Nodes, supervisor.NewNode{ID: id, Added: contracts.NodeAdded{IssueRef: ref, Title: n.Title, Areas: g.Graph.Nodes[ref].Areas,
 			Budget: contracts.NodeBudget{Attempts: b.Attempts, Minutes: b.Minutes, USDMicros: config.USDMicros(b.USD)}}})
+	}
+	if text.source != nil {
+		// The approval and the run read this copy, whatever the ref does later.
+		if err := os.MkdirAll(pl.Dir, 0o755); err != nil {
+			return PlanWorkspaceOutput{}, err
+		}
+		if err := os.WriteFile(pl.PlanCopy(), text.data, 0o644); err != nil {
+			return PlanWorkspaceOutput{}, err
+		}
 	}
 	db, err := store.Open(ctx, pl.DB())
 	if err != nil {
@@ -155,15 +176,82 @@ func checkReferences(ctx context.Context, h Host, p *config.Project, pl Place, i
 // baseFiles reads the tree of the commit from the repository, fetching the
 // commit with the token of the bot when only the remote has it.
 func baseFiles(ctx context.Context, env []string, repo, branch, commit string, integ Integrations) ([]string, error) {
+	r, err := gitRemote(ctx, integ)
+	if err != nil {
+		return nil, err
+	}
+	return gitops.New(gitops.Config{ParentEnv: env}).FilesAt(ctx, repo, r, branch, commit)
+}
+
+// gitRemote is the remote of the tracker with the token of the bot.
+func gitRemote(ctx context.Context, integ Integrations) (gitops.Remote, error) {
 	r := gitops.Remote{URL: integ.Remote}
 	if integ.GitToken != nil {
 		tok, err := integ.GitToken(ctx)
 		if err != nil {
-			return nil, err
+			return r, err
 		}
 		r.Token = tok
 	}
-	return gitops.New(gitops.Config{ParentEnv: env}).FilesAt(ctx, repo, r, branch, commit)
+	return r, nil
+}
+
+// planText is a plan read from a git ref (kluzo plan --plan-ref); the zero
+// value means the checkout.
+type planText struct {
+	data   []byte
+	file   string // names the plan in the errors: <ref>:<path>
+	source *contracts.PlanSource
+}
+
+// planRepoPath is the path of the plan file in the repository.
+func planRepoPath(pl Place) (string, error) {
+	rel, err := filepath.Rel(pl.Repo, config.PlanPath(pl.ConfigDir, pl.Milestone))
+	return filepath.ToSlash(rel), err
+}
+
+// readPlanRef reads the plan file of the milestone from ref, fetched from the
+// remote of the tracker by the git of Kluzo. A ref or a file that is not there
+// wraps ErrInvalid.
+func readPlanRef(ctx context.Context, h Host, pl Place, integ Integrations, ref string) (planText, error) {
+	if err := config.CheckPlanName(pl.ConfigDir, pl.Milestone); err != nil {
+		return planText{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	path, err := planRepoPath(pl)
+	if err != nil {
+		return planText{}, err
+	}
+	r, err := gitRemote(ctx, integ)
+	if err != nil {
+		return planText{}, err
+	}
+	sha, data, err := gitops.New(gitops.Config{ParentEnv: h.Env}).ReadFileAt(ctx, pl.Repo, r, ref, path)
+	if err != nil {
+		return planText{}, fmt.Errorf("%w: cannot read the plan from ref %q of %s: %w", ErrInvalid, ref, integ.Remote, err)
+	}
+	sum := sha256.Sum256(data)
+	return planText{data: data, file: ref + ":" + path, source: &contracts.PlanSource{Ref: ref, SHA: sha, Hash: hex.EncodeToString(sum[:])}}, nil
+}
+
+// planCopy returns the plan the workspace was created from when it came from
+// a ref: the copy kept in the workspace, checked against the hash in the
+// journal. A workspace created from the checkout gives the zero value.
+func planCopy(pl Place, c contracts.WorkspaceCreated) (planText, error) {
+	if c.PlanSource == nil {
+		return planText{}, nil
+	}
+	data, err := os.ReadFile(pl.PlanCopy())
+	if err != nil {
+		return planText{}, err
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != c.PlanSource.Hash {
+		return planText{}, fmt.Errorf("%w: %s does not match the hash of the plan read from %s; run kluzo plan again", ErrInvalid, pl.PlanCopy(), c.PlanSource.Ref)
+	}
+	path, err := planRepoPath(pl)
+	if err != nil {
+		return planText{}, err
+	}
+	return planText{data: data, file: c.PlanSource.Ref + ":" + path, source: c.PlanSource}, nil
 }
 
 // milestoneRef finds the milestone titled title in the tracker. Without ref,
@@ -200,8 +288,8 @@ func milestoneRef(ctx context.Context, tr ports.Tracker, title, ref string) (str
 }
 
 // checkedGraph loads the plan and its graph; problems wrap ErrInvalid.
-func checkedGraph(ctx context.Context, integ Integrations, configDir, ref string) (LoadGraphOutput, error) {
-	g, err := LoadGraph{Tracker: integ.Tracker}.Execute(ctx, LoadGraphInput{ConfigDir: configDir, MilestoneRef: ref})
+func checkedGraph(ctx context.Context, integ Integrations, configDir, ref string, text planText) (LoadGraphOutput, error) {
+	g, err := LoadGraph{Tracker: integ.Tracker}.Execute(ctx, LoadGraphInput{ConfigDir: configDir, MilestoneRef: ref, PlanData: text.data, PlanFile: text.file})
 	if err != nil {
 		return g, err
 	}
@@ -247,21 +335,27 @@ func (u ApprovePlan) Execute(ctx context.Context, in ApprovePlanInput) error {
 	if err != nil {
 		return err
 	}
-	g, err := checkedGraph(ctx, integ, in.ConfigDir, created.MilestoneRef)
+	// A plan read from a ref is approved as recorded, not as the ref is now.
+	text, err := planCopy(o.place, created)
 	if err != nil {
 		return err
 	}
-	file := config.PlanPath(o.place.ConfigDir, in.Milestone)
-	content, err := os.ReadFile(file)
+	g, err := checkedGraph(ctx, integ, in.ConfigDir, created.MilestoneRef, text)
 	if err != nil {
 		return err
 	}
-	rel, err := filepath.Rel(o.place.Repo, file)
+	content := text.data
+	if text.source == nil {
+		if content, err = os.ReadFile(config.PlanPath(o.place.ConfigDir, in.Milestone)); err != nil {
+			return err
+		}
+	}
+	rel, err := planRepoPath(o.place)
 	if err != nil {
 		return err
 	}
 	return supervisor.ApprovePlan(ctx, o.db, h.IDs, h.Clock, supervisor.PlanApproval{
 		Approved: contracts.PlanApproved{PlanVersion: g.Plan.PlanVersion, CreatedIssues: []int{}, By: by},
-		Path:     filepath.ToSlash(rel), Content: content, SyncDependencies: g.PlanOnly,
+		Path:     rel, Content: content, SyncDependencies: g.PlanOnly,
 	})
 }

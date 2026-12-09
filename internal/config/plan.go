@@ -80,28 +80,44 @@ func PlanPath(dir, milestone string) string {
 	return filepath.Join(dir, PlansDir, milestone+".yaml")
 }
 
+// CheckPlanName checks that the milestone title can name a plan file in dir.
+func CheckPlanName(dir, milestone string) error {
+	if milestone == "" || milestone != filepath.Base(milestone) || strings.ContainsAny(milestone, `/\`) || milestone == ".." {
+		return Errors{{File: filepath.Join(dir, PlansDir), Msg: fmt.Sprintf("milestone %q cannot name a plan file", milestone)}}
+	}
+	return nil
+}
+
 // LoadPlan reads and validates the plan of the milestone (its title in the
 // tracker) in dir. The returned error is an Errors value listing every problem
 // found, with file and line, or nil.
 func LoadPlan(dir, milestone string) (*Plan, error) {
 	l := &loader{dir: dir}
-	if milestone == "" || milestone != filepath.Base(milestone) || strings.ContainsAny(milestone, `/\`) || milestone == ".." {
-		return nil, Errors{{File: l.path(PlansDir), Msg: fmt.Sprintf("milestone %q cannot name a plan file", milestone)}}
+	if err := CheckPlanName(dir, milestone); err != nil {
+		return nil, err
 	}
 	file := PlanPath(dir, milestone)
 	data, ok := l.read(file)
 	if !ok {
 		return nil, l.errs.sorted().orNil()
 	}
+	return ParsePlan(file, []byte(data), milestone)
+}
+
+// ParsePlan decodes and validates the plan of the milestone from its text, as
+// LoadPlan does for the file in the checkout; file names the plan in the
+// errors (a ref and path when the text came from git).
+func ParsePlan(file string, data []byte, milestone string) (*Plan, error) {
+	var errs Errors
 	p := &Plan{file: file}
-	src, errs := decode(file, []byte(data), 0, p)
-	if errs != nil {
-		return nil, errs
+	src, derrs := decode(file, data, 0, p)
+	if derrs != nil {
+		return nil, derrs
 	}
-	p.validate(src.report(&l.errs), milestone)
+	p.validate(src.report(&errs), milestone)
 	p.src = src
 	p.index(src)
-	if err := l.errs.sorted().orNil(); err != nil {
+	if err := errs.sorted().orNil(); err != nil {
 		return nil, err
 	}
 	return p, nil

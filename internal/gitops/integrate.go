@@ -149,7 +149,7 @@ func (g *Git) SyncBranch(ctx context.Context, repo string, r Remote, branch stri
 	if remote == local {
 		return local, nil
 	}
-	if err := g.fetchBranch(ctx, repo, r, branch); err != nil {
+	if err := g.fetchBranch(ctx, repo, r, "refs/heads/"+branch, branch); err != nil {
 		return "", err
 	}
 	switch {
@@ -165,18 +165,19 @@ func (g *Git) SyncBranch(ctx context.Context, repo string, r Remote, branch stri
 	return "", fmt.Errorf("branch %s (local %s, remote %s): %w: %w", branch, local, remote, ErrDiverged, ports.ErrPermanent)
 }
 
-// fetchBranch fetches the remote branch in a scratch dir and copies it to
-// refs/kluzo/fetched/<branch> of the repository, which moves no branch and
+// fetchBranch fetches src (a ref of the remote, or a full commit id) in a
+// scratch dir and copies it to refs/kluzo/fetched/<name> of the repository,
+// which moves no branch and
 // touches no worktree. The objects land in the repository directly; the ref is
 // written under the mutex of the operations that write refs.
-func (g *Git) fetchBranch(ctx context.Context, repo string, r Remote, branch string) error {
+func (g *Git) fetchBranch(ctx context.Context, repo string, r Remote, src, name string) error {
 	sc, err := g.newScratch(ctx, repo)
 	if err != nil {
 		return err
 	}
 	defer sc.close()
-	ref := "refs/kluzo/fetched/" + branch
-	if _, err := g.remoteIn(ctx, sc, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+refs/heads/"+branch+":"+ref); err != nil {
+	ref := "refs/kluzo/fetched/" + name
+	if _, err := g.remoteIn(ctx, sc, r, "fetch", "--no-tags", "--no-write-fetch-head", "--end-of-options", r.URL, "+"+src+":"+ref); err != nil {
 		return err
 	}
 	sha, err := g.run(ctx, sc.root, gitDir(sc.gitDir, "rev-parse", "--verify", "--end-of-options", ref)...)

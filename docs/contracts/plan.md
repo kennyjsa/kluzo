@@ -74,3 +74,13 @@ Regras:
 - As arestas `conflict` não são escritas no plano. Elas são derivadas das áreas (ADR 0011).
 - O grafo de `blocks` + `contract` não pode ter ciclos.
 - O caminho crítico é calculado pela soma das estimativas de tempo, ou pela contagem de nós quando não há estimativa. Ele é recalculado a cada transição.
+
+## Ler o plano de uma ref
+
+`kluzo plan <milestone> --plan-ref <ref>` lê `.kluzo/plans/<milestone>.yaml` de `<ref>` em vez do checkout, para que o plano chegue ao runner sem esperar o merge na `main`. `<ref>` é uma branch ou um SHA completo do repositório do tracker do projeto; o git do Kluzo busca a ref do remoto (com o token do bot), sem mover branch nem tocar o checkout. A configuração do projeto (`.kluzo/kluzo.yaml` e os papéis) continua vindo do checkout. Sem `--plan-ref`, nada muda. (A opção `--ref` já escolhe a milestone entre títulos repetidos.)
+
+- Ref inexistente ou sem o arquivo do plano sai com 2 e uma mensagem que nomeia a ref e o remoto; nenhum workspace é criado.
+- O `workspace.created` grava `plan_source`: `ref`, `sha` (o commit a que a ref resolveu) e `hash` (sha256 do arquivo). O Kluzo guarda uma cópia do arquivo em `plan.yaml` no workspace.
+- `kluzo approve` e `kluzo run` leem essa cópia, depois de conferir o hash do journal; uma cópia alterada não é aprovada. Se a ref andar depois do `plan`, o run usa o que foi planejado e aprovado.
+- Um novo `kluzo plan --plan-ref` só é possível num workspace novo (a regra de workspace existente não muda) e exige novo `kluzo approve`.
+- `kluzo status` e o corpo do PR milestone → `main` mostram a origem: `<ref> @ <sha12> (sha256 <hash12>)`.

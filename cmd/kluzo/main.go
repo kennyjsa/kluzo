@@ -168,8 +168,9 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		Use: "plan <milestone>", Short: "create the workspace of a milestone from .kluzo/plans/<milestone>.yaml", Args: args(1),
 	}
 	ref := planCmd.Flags().String("ref", "", "the number of the milestone in the tracker, when more than one has its title")
+	planRef := planCmd.Flags().String("plan-ref", "", "a branch or a full commit id of the repository of the tracker to read the plan file from, instead of the checkout")
 	planCmd.RunE = func(cmd *cobra.Command, a []string) error {
-		out, err := app.PlanWorkspace{Host: host()}.Execute(cmd.Context(), app.PlanWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Ref: *ref})
+		out, err := app.PlanWorkspace{Host: host()}.Execute(cmd.Context(), app.PlanWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Ref: *ref, PlanRef: *planRef})
 		if err != nil {
 			return err
 		}
@@ -551,6 +552,9 @@ func printProposal(w io.Writer, p app.ShownProposal) {
 func printStatus(w io.Writer, s app.StatusOutput) {
 	printf(w, "milestone %s (%s): %s\n", s.Milestone, s.Workspace, s.State)
 	printf(w, "branch %s: %s\n", s.Branch, s.BranchOK)
+	if s.PlanSource != "" {
+		printf(w, "plan: %s\n", s.PlanSource)
+	}
 	if s.PR != "" {
 		printf(w, "PR: %s\n", s.PR)
 	}
