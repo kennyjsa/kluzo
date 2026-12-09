@@ -124,7 +124,11 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 	if err := s.push(ctx, branchRef(b)+":"+branchRef(b)); err != nil {
 		return err
 	}
-	body, err := prBody(s.cfg.Milestone, snap.Nodes)
+	created, err := s.d.DB.Created(ctx)
+	if err != nil {
+		return err
+	}
+	body, err := prBody(s.cfg.Milestone, snap.Nodes, created.PlanSource)
 	if err != nil {
 		return err
 	}
@@ -162,9 +166,12 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 // merge, the nodes not delivered (cancelled) with why and without it, and that
 // the merge is human. A node whose integrated attempt replaced tests (ADR 0027)
 // adds the section Tests replaced.
-func prBody(milestone string, nodes []store.NodeRow) (string, error) {
+func prBody(milestone string, nodes []store.NodeRow, plan *contracts.PlanSource) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Milestone %s, delivered by Kluzo.\n\n", milestone)
+	if plan != nil {
+		fmt.Fprintf(&b, "Plan read from %s.\n\n", plan)
+	}
 	var cancelled []store.NodeRow
 	for _, n := range nodes {
 		switch n.State {

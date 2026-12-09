@@ -1,9 +1,12 @@
 package gitops
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/ports"
@@ -169,7 +172,7 @@ func (g *Git) FilesAt(ctx context.Context, repo string, r Remote, branch, commit
 	if _, ok, err := g.resolve(ctx, repo, commit+"^{commit}"); err != nil {
 		return nil, err
 	} else if !ok {
-		if err := g.fetchBranch(ctx, repo, r, branch); err != nil {
+		if err := g.fetchBranch(ctx, repo, r, "refs/heads/"+branch, branch); err != nil {
 			return nil, err
 		}
 	}
@@ -185,3 +188,30 @@ func (g *Git) FilesAt(ctx context.Context, repo string, r Remote, branch, commit
 	}
 	return files, nil
 }
+
+var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$|^[0-9a-f]{64}$`)
+
+// ReadFileAt fetches ref from the remote (a branch, or a full commit id) and
+// returns the commit it resolved to and the content of path in it. Nothing is
+// checked out and no branch moves.
+func (g *Git) ReadFileAt(ctx context.Context, repo string, r Remote, ref, path string) (sha string, content []byte, err error) {
+	src := "refs/heads/" + ref
+	if fullSHA.MatchString(ref) {
+		src = ref
+	}
+	if err := g.fetchBranch(ctx, repo, r, src, ref); err != nil {
+		return "", nil, fmt.Errorf("fetch %s: %w", ref, err)
+	}
+	sha, ok, err := g.resolve(ctx, repo, "refs/kluzo/fetched/"+ref+"^{commit}")
+	if err != nil || !ok {
+		return "", nil, fmt.Errorf("resolve %s: %w", ref, cmp.Or(err, ErrNoRef))
+	}
+	out, err := g.run(ctx, repo, "cat-file", "blob", sha+":"+path)
+	if err != nil {
+		return sha, nil, fmt.Errorf("read %s at %s: %w", path, ref, err)
+	}
+	return sha, []byte(out), nil
+}
+
+// ErrNoRef means a ref did not resolve to a commit.
+var ErrNoRef = errors.New("the ref is not a commit")

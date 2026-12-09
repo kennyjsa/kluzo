@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,6 +157,10 @@ type Place struct {
 	Milestone string // the title of the milestone
 }
 
+// PlanCopy is the copy of the plan kept in the workspace when kluzo plan read
+// it from a git ref.
+func (p Place) PlanCopy() string { return filepath.Join(p.Dir, "plan.yaml") }
+
 // DB is the journal of the workspace.
 func (p Place) DB() string { return supervisor.Layout{Dir: p.Dir}.DB() }
 
@@ -255,15 +258,11 @@ func openWith(ctx context.Context, h Host, configDir, milestone string, openDB f
 
 // created reads the workspace.created of the workspace.
 func (o *opened) created(ctx context.Context) (contracts.WorkspaceCreated, error) {
-	var c contracts.WorkspaceCreated
-	evs, err := o.db.Events(ctx, 0, 1)
-	if err != nil {
-		return c, err
+	c, err := o.db.Created(ctx)
+	if errors.Is(err, store.ErrNoCreated) {
+		err = fmt.Errorf("%w: %w", ErrNoWorkspace, err)
 	}
-	if len(evs) == 0 || evs[0].Kind != contracts.EventWorkspaceCreated {
-		return c, fmt.Errorf("%w: the journal does not start with workspace.created", ErrNoWorkspace)
-	}
-	return c, json.Unmarshal(evs[0].Payload, &c)
+	return c, err
 }
 
 // requireDoctor fails with ErrDoctor unless kluzo doctor is green, before

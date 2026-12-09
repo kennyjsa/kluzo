@@ -1,6 +1,9 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Journal event kinds the store projects (docs/contracts/events.md). The other
 // kinds (session, tool, gate…) go to the journal untouched until a projection
@@ -102,6 +105,23 @@ type WorkspaceCreated struct {
 	// MilestoneRef is the milestone in the tracker (its number on GitHub),
 	// which the approval reads the plan's graph from again.
 	MilestoneRef string `json:"milestone_ref,omitempty"`
+	// PlanSource says where the plan came from when kluzo plan read it from a
+	// git ref; nil when it came from the checkout.
+	PlanSource *PlanSource `json:"plan_source,omitempty"`
+}
+
+// PlanSource is the origin of a plan read from a git ref: the ref asked for,
+// the commit it resolved to and the sha256 of the plan file, which kluzo
+// approve checks against the copy kept in the workspace.
+type PlanSource struct {
+	Ref  string `json:"ref"`
+	SHA  string `json:"sha"`
+	Hash string `json:"hash"`
+}
+
+// String is the origin in one line, for kluzo status and the PR.
+func (s PlanSource) String() string {
+	return fmt.Sprintf("%s @ %s (sha256 %s)", s.Ref, s.SHA[:min(len(s.SHA), 12)], s.Hash[:min(len(s.Hash), 12)])
 }
 
 // WorkspaceTransition is the payload of workspace.transition.

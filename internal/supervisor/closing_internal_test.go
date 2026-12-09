@@ -18,7 +18,7 @@ func TestPRBodyListsTheNodesNotDelivered(t *testing.T) {
 		{IssueRef: "2", Title: "B", State: core.NodeCancelled, BlockedDetail: "cancelled by kenny; it was failed: the session changed the repository outside its branch"},
 		{IssueRef: "3", Title: "C", State: core.NodeCancelled, BlockedDetail: "cancelled by kenny"},
 		{IssueRef: "4", Title: "D", State: core.NodeCancelled},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestPRBodyListsTheNodesNotDelivered(t *testing.T) {
 	if strings.Contains(body, "Closes #2") || strings.Contains(body, "Closes #3") || strings.Contains(body, "Closes #4") {
 		t.Errorf("a cancelled node must not be closed by the merge:\n%s", body)
 	}
-	if body, _ := prBody("v0.1", []store.NodeRow{{IssueRef: "1", Title: "A", State: core.NodeIntegrated}}); strings.Contains(body, "Not delivered") || strings.Contains(body, "Tests replaced") {
+	if body, _ := prBody("v0.1", []store.NodeRow{{IssueRef: "1", Title: "A", State: core.NodeIntegrated}}, nil); strings.Contains(body, "Not delivered") || strings.Contains(body, "Tests replaced") {
 		t.Errorf("a milestone delivered whole has no section of the nodes not delivered nor of replaced tests:\n%s", body)
 	}
 }
@@ -54,7 +54,7 @@ func TestPRBodyListsTheTestsReplaced(t *testing.T) {
 			contracts.ReplacedFile{Path: "a/x_test.go", Form: "go-test", Removed: []string{"r1", "r2"}, Added: []string{"a1", "a2", "a3"}},
 			contracts.ReplacedFile{Path: "b/" + secret + strings.Repeat("y", 400) + "_test.go", Removed: []string{"r"}, Added: []string{"a"}})},
 		{IssueRef: "2", Title: "B", State: core.NodeCancelled, Flow: flow(contracts.ReplacedFile{Path: "c_test.go", Removed: []string{"r"}, Added: []string{"a"}})},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,5 +63,17 @@ func TestPRBodyListsTheTestsReplaced(t *testing.T) {
 	}
 	if strings.Contains(body, secret) || strings.Contains(body, "c_test.go") || strings.Contains(body, strings.Repeat("y", 400)) {
 		t.Errorf("the section must redact, cut and skip the cancelled node:\n%s", body)
+	}
+}
+
+// The PR says where the plan came from when it was read from a ref.
+func TestPRBodyNamesThePlanSource(t *testing.T) {
+	src := &contracts.PlanSource{Ref: "plan/v1", SHA: "0123456789abcdef0123", Hash: "fedcba9876543210"}
+	body, err := prBody("v0.1", nil, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Plan read from plan/v1 @ 0123456789ab (sha256 fedcba987654).\n"; !strings.Contains(body, want) {
+		t.Errorf("body:\n%s\nwant %q", body, want)
 	}
 }

@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // tsLayout is the journal timestamp format: UTC, millisecond precision
@@ -124,6 +127,22 @@ func queryEvents(ctx context.Context, q querier, after int64, limit int, node st
 // Events returns up to limit journal entries with seq greater than after.
 func (d *DB) Events(ctx context.Context, after int64, limit int) ([]Event, error) {
 	return queryEvents(ctx, d.sql, after, limit, "")
+}
+
+// ErrNoCreated means the journal does not start with workspace.created.
+var ErrNoCreated = errors.New("the journal does not start with workspace.created")
+
+// Created reads the workspace.created that opens the journal.
+func (d *DB) Created(ctx context.Context) (contracts.WorkspaceCreated, error) {
+	var c contracts.WorkspaceCreated
+	evs, err := d.Events(ctx, 0, 1)
+	if err != nil {
+		return c, err
+	}
+	if len(evs) == 0 || evs[0].Kind != contracts.EventWorkspaceCreated {
+		return c, ErrNoCreated
+	}
+	return c, json.Unmarshal(evs[0].Payload, &c)
 }
 
 // NodeEvents returns the journal entries of one node, in order.
