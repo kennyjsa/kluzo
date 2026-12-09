@@ -74,7 +74,7 @@ func CreateWorkspace(ctx context.Context, db *store.DB, gen *ids.Generator, clk 
 		if err != nil {
 			return err
 		}
-		if err := s.transitionWorkspace(t, core.TriggerCreateWithPlan, h); err != nil {
+		if err := s.transitionWorkspace(t, core.TriggerCreateWithPlan, h, ""); err != nil {
 			return err
 		}
 		for _, n := range w.Nodes {
@@ -149,7 +149,7 @@ func ApprovePlan(ctx context.Context, db *store.DB, gen *ids.Generator, clk cloc
 		if err != nil {
 			return err
 		}
-		return s.transitionWorkspace(t, core.TriggerPlanApproved, th)
+		return s.transitionWorkspace(t, core.TriggerPlanApproved, th, "")
 	})
 }
 

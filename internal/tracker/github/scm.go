@@ -127,17 +127,11 @@ func (a *Adapter) PR(ctx context.Context, ref string) (ports.PR, error) {
 	return toPR(pr), nil
 }
 
-// IsMerged implements ports.SCM. It only reads: merging is the human's.
-func (a *Adapter) IsMerged(ctx context.Context, prRef string) (bool, error) {
-	pr, err := a.PR(ctx, prRef)
-	return pr.Merged, err
-}
-
 func toPR(p *gh.PullRequest) ports.PR {
 	body, _ := splitMarker(p.GetBody())
 	return ports.PR{
 		Ref: strconv.Itoa(p.GetNumber()), Title: p.GetTitle(), Body: body,
 		Head: p.GetHead().GetRef(), Base: p.GetBase().GetRef(), HeadSHA: p.GetHead().GetSHA(),
-		State: p.GetState(), Merged: p.GetMerged(), URL: p.GetHTMLURL(),
+		State: p.GetState(), Merged: p.GetMerged(), MergeSHA: p.GetMergeCommitSHA(), URL: p.GetHTMLURL(),
 	}
 }

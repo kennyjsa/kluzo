@@ -74,7 +74,6 @@ func calls(a *Adapter) map[string]func(context.Context) error {
 		},
 		"UpdatePR": func(ctx context.Context) error { return a.UpdatePR(ctx, "1", "body") },
 		"PR":       func(ctx context.Context) error { return ign(a.PR(ctx, "1")) },
-		"IsMerged": func(ctx context.Context) error { return ign(a.IsMerged(ctx, "1")) },
 		"Checks":   func(ctx context.Context) error { return ign(a.Checks(ctx, strings.Repeat("a", 40), []string{"ci"})) },
 	}
 }

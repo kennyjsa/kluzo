@@ -638,6 +638,12 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	for _, s := range r.Syncs {
 		printf(w, "  %s\n", s.Line())
 	}
+	if r.Tag != nil {
+		printf(w, "\ntag %s on %s\n", r.Tag.Tag, r.Tag.SHA)
+	}
+	if len(r.DeletedBranches) > 0 {
+		printf(w, "\nbranches deleted from the remote: %s\n", strings.Join(r.DeletedBranches, ", "))
+	}
 	if len(r.Gates) > 0 {
 		printf(w, "\ngates:\n")
 	}

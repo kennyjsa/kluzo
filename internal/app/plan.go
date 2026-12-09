@@ -83,6 +83,9 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 	if err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
+	if err := checkTag(ctx, h, g.Plan, integ); err != nil {
+		return PlanWorkspaceOutput{}, err
+	}
 	if _, err := os.Stat(pl.DB()); err == nil {
 		return PlanWorkspaceOutput{}, fmt.Errorf("%w: %s", ErrWorkspaceExists, pl.Dir)
 	}
@@ -148,6 +151,30 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		return PlanWorkspaceOutput{}, err
 	}
 	return PlanWorkspaceOutput{Milestone: g.Plan.Milestone, Dir: pl.Dir, Nodes: len(w.Nodes), Warnings: g.Warnings}, nil
+}
+
+// checkTag checks the tag of the plan, when it has one: a valid git tag name
+// that the remote of the tracker does not have yet. Problems wrap ErrInvalid.
+func checkTag(ctx context.Context, h Host, plan *config.Plan, integ Integrations) error {
+	if plan.Tag == "" {
+		return nil
+	}
+	git := gitops.New(gitops.Config{ParentEnv: h.Env})
+	if err := git.CheckTagName(ctx, plan.Tag); err != nil {
+		return fmt.Errorf("%w: %s: tag: %w", ErrInvalid, plan.File(), err)
+	}
+	r, err := gitRemote(ctx, integ)
+	if err != nil {
+		return err
+	}
+	_, exists, err := git.RemoteTag(ctx, r, plan.Tag)
+	if err != nil {
+		return fmt.Errorf("look for the tag %s on the remote: %w", plan.Tag, err)
+	}
+	if exists {
+		return fmt.Errorf("%w: %s: tag %q already exists on the remote", ErrInvalid, plan.File(), plan.Tag)
+	}
+	return nil
 }
 
 // checkReferences checks that each reference of kluzo.yaml and of the roles

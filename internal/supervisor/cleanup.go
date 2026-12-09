@@ -3,6 +3,7 @@ package supervisor
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/docker"
 	"github.com/kennyjsa/kluzo/internal/platform/paths"
@@ -157,7 +159,7 @@ func (s *Supervisor) cleanupNode(ctx context.Context, p effectPayload) error {
 		return err
 	}
 	if n.State == core.NodeIntegrated {
-		if err := s.deleteRemoteBranches(ctx, s.branch(n)); err != nil {
+		if _, err := s.deleteRemoteBranches(ctx, s.branch(n)); err != nil {
 			return err
 		}
 	}
@@ -203,10 +205,11 @@ func (s *Supervisor) cleanupWorkspace(ctx context.Context, f store.Effect) error
 	if err := s.dockerWorkspace(ctx, names); err != nil {
 		return err
 	}
-	var kept []string
+	var kept, deleted []string
+	merged := snap.Workspace.State == core.WorkspaceMerged
 	switch snap.Workspace.State {
 	case core.WorkspaceMerged:
-		err = s.deleteRemoteBranches(ctx, append(s.branches(snap.Nodes), s.cfg.Branch)...)
+		deleted, err = s.deleteRemoteBranches(ctx, append(s.branches(snap.Nodes), s.cfg.Branch)...)
 	case core.WorkspaceCancelled:
 		kept, err = s.keptBranches(ctx, snap.Nodes)
 	}
@@ -223,7 +226,21 @@ func (s *Supervisor) cleanupWorkspace(ctx context.Context, f store.Effect) error
 			return err
 		}
 	}
+	var closed *store.Event
+	if merged {
+		h, err := s.header()
+		if err != nil {
+			return err
+		}
+		body, _ := json.Marshal(contracts.BranchesDeleted{Branches: append([]string{}, deleted...)}) // plain data
+		closed = &store.Event{Header: h, Kind: contracts.EventBranchesDeleted, Payload: body}
+	}
 	return s.d.DB.Tx(ctx, func(t *store.Tx) error {
+		if closed != nil {
+			if _, err := t.Append(*closed); err != nil {
+				return err
+			}
+		}
 		if err := t.FollowEffect(f.ID, now, notify...); err != nil {
 			return err
 		}
@@ -251,11 +268,12 @@ func (s *Supervisor) branches(nodes []store.NodeRow) []string {
 }
 
 // deleteRemoteBranches deletes the branches on the remote, with the
-// credentials of the bot; a branch already absent counts as deleted.
-func (s *Supervisor) deleteRemoteBranches(ctx context.Context, branches ...string) error {
+// credentials of the bot, and returns the ones it deleted; a branch already
+// absent counts as deleted.
+func (s *Supervisor) deleteRemoteBranches(ctx context.Context, branches ...string) ([]string, error) {
 	r, err := s.remote(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return s.d.Git.DeleteRemoteBranches(ctx, s.cfg.Repo, r, branches...)
 }

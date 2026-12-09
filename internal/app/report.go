@@ -51,6 +51,11 @@ type ReportOutput struct {
 	Gates           []ReportGate  `json:"gates"`
 	// Syncs are the times main entered the milestone branch, oldest first.
 	Syncs []contracts.MilestoneSynced `json:"syncs"`
+	// Tag is the tag put on the merge commit of the milestone; absent when
+	// the plan has none or it is not done.
+	Tag *contracts.MilestoneTagged `json:"tag,omitempty"`
+	// DeletedBranches are the branches the closing deleted from the remote.
+	DeletedBranches []string `json:"deleted_branches"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
@@ -174,7 +179,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	w := snap.Workspace
 	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
 		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
-		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}}
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}}
 	var start, end time.Time
 	if len(events) > 0 {
 		start, end = events[0].TS, events[len(events)-1].TS
@@ -214,6 +219,12 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	if out.Syncs == nil {
 		out.Syncs = []contracts.MilestoneSynced{}
 	}
+	tag, deleted, err := store.MilestoneClosing(events)
+	if err != nil {
+		return out, err
+	}
+	out.Tag = tag
+	out.DeletedBranches = append(out.DeletedBranches, deleted...)
 	return out, addCost(&out, snap, events)
 }
 

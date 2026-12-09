@@ -29,8 +29,9 @@ const defaultPollInterval = 30 * time.Second
 // mainBranch is the main branch of the project.
 func (s *Supervisor) mainBranch() string { return s.cfg.Project.Config.Branches.MainBranch() }
 
-// transitionWorkspace moves the workspace in t with the effects of the move.
-func (s *Supervisor) transitionWorkspace(t *store.Tx, trigger core.WorkspaceTrigger, h store.Header) error {
+// transitionWorkspace moves the workspace in t with the effects of the move;
+// mergeSHA is the merge commit on main, for the move to merged.
+func (s *Supervisor) transitionWorkspace(t *store.Tx, trigger core.WorkspaceTrigger, h store.Header, mergeSHA string) error {
 	from, err := t.WorkspaceState()
 	if err != nil {
 		return err
@@ -48,7 +49,8 @@ func (s *Supervisor) transitionWorkspace(t *store.Tx, trigger core.WorkspaceTrig
 		return err
 	}
 	nodes := nodeStates(slots, func(n store.NodeSlot) core.NodeState { return n.State })
-	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m, Nodes: nodes}))
+	specs, err := s.effectSpecs(h, "", "", core.WorkspaceEffects(core.WorkspaceMove{From: from, To: to, Trigger: trigger, Milestone: m, Nodes: nodes,
+		Tag: s.cfg.Tag, TagMessage: s.cfg.TagMessage, MergeSHA: mergeSHA}))
 	if err != nil {
 		return err
 	}
@@ -62,7 +64,7 @@ func (s *Supervisor) moveWorkspace(ctx context.Context, trigger core.WorkspaceTr
 	if err != nil {
 		return err
 	}
-	return s.d.DB.Tx(ctx, func(t *store.Tx) error { return s.transitionWorkspace(t, trigger, h) })
+	return s.d.DB.Tx(ctx, func(t *store.Tx) error { return s.transitionWorkspace(t, trigger, h, "") })
 }
 
 // ensureMilestone creates or adopts the milestone branch, locally and on the
@@ -104,6 +106,36 @@ func (s *Supervisor) closeMilestone(ctx context.Context) error {
 		return fmt.Errorf("workspace has no tracker milestone ref: %w", ports.ErrPermanent)
 	}
 	return s.d.Tracker.CloseMilestone(ctx, ref)
+}
+
+// tagMilestone runs git.tag_milestone: the annotated tag of the plan (the name
+// in Title, the message in Body) goes on the merge commit of the milestone on
+// main (Ref) and to the remote, with milestone.tagged in the transaction that
+// completes the effect. A tag already at that commit counts as done; one at
+// another commit is a permanent error, which notifies, and is never moved.
+func (s *Supervisor) tagMilestone(ctx context.Context, f store.Effect, p effectPayload) error {
+	tag, sha := p.Do.Title, p.Do.Ref
+	if sha == "" {
+		return fmt.Errorf("the PR has no merge commit to tag %s: %w", tag, ports.ErrPermanent)
+	}
+	r, err := s.remote(ctx)
+	if err != nil {
+		return err
+	}
+	if err := s.d.Git.PushTag(ctx, s.cfg.Repo, r, tag, p.Do.Body, sha); err != nil {
+		return err
+	}
+	h, err := s.header()
+	if err != nil {
+		return err
+	}
+	body, _ := json.Marshal(contracts.MilestoneTagged{Tag: tag, SHA: sha}) // plain data
+	return s.d.DB.Tx(ctx, func(t *store.Tx) error {
+		if _, err := t.Append(store.Event{Header: h, Kind: contracts.EventMilestoneTagged, Payload: body}); err != nil {
+			return err
+		}
+		return completed(f)(t, h.TS)
+	})
 }
 
 // openPR runs the closing of v0.1: the PR milestone → main with a simple body
@@ -163,7 +195,7 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 		if err != nil {
 			return err
 		}
-		if err := s.transitionWorkspace(t, core.TriggerClosingDone, th); err != nil {
+		if err := s.transitionWorkspace(t, core.TriggerClosingDone, th, ""); err != nil {
 			return err
 		}
 		return completed(f)(t, th.TS)
@@ -267,13 +299,17 @@ func (s *Supervisor) watchMerge(ctx context.Context, w *store.WorkspaceRow) (boo
 		return false, nil
 	}
 	s.polled = now
-	merged, err := s.d.SCM.IsMerged(ctx, w.PR.Ref)
+	pr, err := s.d.SCM.PR(ctx, w.PR.Ref)
 	if err != nil {
 		s.d.Log.Warn("could not read the PR milestone → main", "pr", w.PR.Ref, "err", err)
 		return false, nil
 	}
-	if !merged {
+	if !pr.Merged {
 		return false, nil
 	}
-	return true, s.moveWorkspace(ctx, core.TriggerMergedToMain)
+	h, err := s.header()
+	if err != nil {
+		return false, err
+	}
+	return true, s.d.DB.Tx(ctx, func(t *store.Tx) error { return s.transitionWorkspace(t, core.TriggerMergedToMain, h, pr.MergeSHA) })
 }

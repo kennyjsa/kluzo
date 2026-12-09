@@ -89,6 +89,9 @@ type Config struct {
 	// ParentEnv is the environment of Kluzo, read only for the env_allow of
 	// worktree.setup.
 	ParentEnv []string
+	// Tag and TagMessage are the tag of the plan, set on the merge commit when
+	// the milestone is merged on main; empty is no tag.
+	Tag, TagMessage string
 	// Criteria are the acceptance criteria of each node, by issue reference.
 	Criteria map[string][]core.Criterion
 	// Idle is how long Run waits when there is nothing to do (default 5 s).
@@ -603,7 +606,7 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 			if err != nil {
 				return err
 			}
-			if err := s.transitionWorkspace(t, d.Workspace, h); err != nil {
+			if err := s.transitionWorkspace(t, d.Workspace, h, ""); err != nil {
 				return err
 			}
 		}
@@ -747,6 +750,11 @@ func (s *Supervisor) execute(ctx context.Context, f store.Effect) error {
 		err = s.ensureMilestone(ctx)
 	case core.EffectCloseMilestone:
 		err = s.closeMilestone(ctx)
+	case core.EffectTagMilestone:
+		err = s.tagMilestone(ctx, f, p)
+		if err == nil {
+			return nil // completed with the event of the tag
+		}
 	case core.EffectCleanupWorkspace:
 		err = s.cleanupWorkspace(ctx, f)
 		if err == nil {

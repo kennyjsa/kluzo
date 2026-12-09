@@ -110,7 +110,7 @@ func (s *Supervisor) pauseSync(ctx context.Context, failed contracts.MilestoneSy
 		if err != nil {
 			return err
 		}
-		return s.transitionWorkspace(t, core.TriggerPause, th)
+		return s.transitionWorkspace(t, core.TriggerPause, th, "")
 	})
 	if errors.Is(err, core.ErrInvalidTransition) {
 		return nil

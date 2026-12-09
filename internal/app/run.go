@@ -43,7 +43,7 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 	if err != nil {
 		return nil, err
 	}
-	criteria, err := planCriteria(o.place, created)
+	plan, err := loadedPlan(o.place, created)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 		},
 	}, supervisor.Config{
 		Project: o.project, Workspace: created.ID, Milestone: o.place.Milestone, Repo: o.place.Repo, Remote: integ.Remote,
-		Branch: created.Branch, Dir: o.place.Dir, Downloads: o.place.Downloads, ParentEnv: h.Env, Criteria: criteria, Version: version,
+		Branch: created.Branch, Dir: o.place.Dir, Downloads: o.place.Downloads, ParentEnv: h.Env, Criteria: planCriteria(plan), Tag: plan.Tag, TagMessage: plan.TagMessage, Version: version,
 	})
 	if err != nil {
 		stop()
@@ -117,9 +117,9 @@ func nonce() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// planCriteria are the acceptance criteria of each node, AC1..n in the order
-// of the plan (ADR 0023).
-func planCriteria(pl Place, created contracts.WorkspaceCreated) (map[string][]core.Criterion, error) {
+// loadedPlan reads the plan of the workspace: the copy it was created from
+// when it came from a git ref, the file of the checkout otherwise.
+func loadedPlan(pl Place, created contracts.WorkspaceCreated) (*config.Plan, error) {
 	text, err := planCopy(pl, created)
 	if err != nil {
 		return nil, err
@@ -133,6 +133,12 @@ func planCriteria(pl Place, created contracts.WorkspaceCreated) (map[string][]co
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	return plan, nil
+}
+
+// planCriteria are the acceptance criteria of each node, AC1..n in the order
+// of the plan (ADR 0023).
+func planCriteria(plan *config.Plan) map[string][]core.Criterion {
 	out := map[string][]core.Criterion{}
 	for _, n := range plan.Nodes {
 		for i, text := range n.Acceptance {
@@ -140,7 +146,7 @@ func planCriteria(pl Place, created contracts.WorkspaceCreated) (map[string][]co
 			out[ref] = append(out[ref], core.Criterion{ID: "AC" + strconv.Itoa(i+1), Text: text})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // RunWorkspace runs the workspace of a milestone until it is over or ctx

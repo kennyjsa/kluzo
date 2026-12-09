@@ -94,8 +94,8 @@ type SCM interface {
 	PR(ctx context.Context, ref string) (PR, error)
 
 	// Só observa. O merge do nó na branch da milestone é local (gitops), e o merge
-	// da milestone na main é humano (ADR 0003): nenhum port executa merge.
-	IsMerged(ctx context.Context, prRef string) (bool, error)
+	// da milestone na main é humano (ADR 0003): nenhum port executa merge. O PR
+	// mergeado traz Merged e MergeSHA, o merge commit na main.
 }
 
 // Operações locais de git (worktree, rebase, merge --no-ff na milestone) ficam

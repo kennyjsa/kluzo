@@ -159,3 +159,36 @@ func TestWorkspaceEffectsCloseMilestone(t *testing.T) {
 		}
 	}
 }
+
+// A merged workspace tags the merge commit when the plan has a tag, before the
+// cleanup, whether or not the milestone closes; without a tag only the cleanup
+// of the branches happens (a cancelled workspace never tags).
+func TestWorkspaceEffectsTag(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		to    WorkspaceState
+		tag   string
+		nodes []NodeState
+		want  []EffectKind
+	}{
+		{"tag", WorkspaceMerged, "v1.0.0", []NodeState{NodeIntegrated}, []EffectKind{EffectTagMilestone, EffectCloseMilestone, EffectCleanupWorkspace}},
+		{"tag with a cancelled node", WorkspaceMerged, "v1.0.0", []NodeState{NodeIntegrated, NodeCancelled}, []EffectKind{EffectTagMilestone, EffectCleanupWorkspace}},
+		{"no tag", WorkspaceMerged, "", []NodeState{NodeIntegrated}, []EffectKind{EffectCloseMilestone, EffectCleanupWorkspace}},
+		{"cancelled", WorkspaceCancelled, "v1.0.0", []NodeState{NodeIntegrated}, []EffectKind{EffectCleanupWorkspace}},
+	} {
+		effects := WorkspaceEffects(WorkspaceMove{From: WorkspaceReadyToMerge, To: tt.to, Trigger: TriggerMergedToMain, Milestone: MilestoneDone,
+			Nodes: tt.nodes, Tag: tt.tag, TagMessage: "Release", MergeSHA: "abc"})
+		var got []EffectKind
+		for _, e := range effects {
+			got = append(got, e.Kind)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: effects = %v, want %v", tt.name, got, tt.want)
+		}
+		if tt.tag != "" && tt.to == WorkspaceMerged {
+			if e := effects[0]; e.Title != "v1.0.0" || e.Body != "Release" || e.Ref != "abc" || e.Key != "tag" {
+				t.Errorf("%s: tag effect = %+v", tt.name, e)
+			}
+		}
+	}
+}
