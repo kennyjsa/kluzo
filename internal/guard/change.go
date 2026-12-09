@@ -2,6 +2,9 @@ package guard
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"regexp"
 	"slices"
 	"strings"
@@ -312,22 +315,163 @@ func replacements(changes []Change, m moved) []Replacement {
 }
 
 // ruleTestDisabled flags a skip marker added to a test file; the markers of
-// existingFileMarkers only when the file existed before the round.
+// existingFileMarkers only when the file existed before the round. A Go test
+// file is read by AST (ADR 0027): only a real Skip call added in the round
+// counts, and not one under `if testing.Short()`. A file the parser rejects,
+// and every other language, is read by marker.
 func ruleTestDisabled(_ Policy, ch Change) []Violation {
 	if !IsTest(ch.Path) {
 		return nil
 	}
+	calls, ok := goSkips(ch)
+	if !ok {
+		return markerSkips(ch, skipMarkers, existingFileMarkers)
+	}
+	var out []Violation
+	for _, n := range calls {
+		out = append(out, Violation{Rule: RuleTestDisabled, Path: ch.Path, Line: n, Reason: "a test was disabled with t.Skip("})
+	}
+	out = append(out, markerSkips(ch, nil, existingFileMarkers)...)
+	slices.SortStableFunc(out, func(a, b Violation) int { return a.Line - b.Line })
+	return out
+}
+
+// markerSkips flags the added lines that hold a marker of always or, in a
+// file that existed before the round, of existing.
+func markerSkips(ch Change, always, existing []string) []Violation {
 	var out []Violation
 	for _, l := range ch.Added {
-		m := marker(l.Text, skipMarkers)
+		m := marker(l.Text, always)
 		if m == "" && !ch.Created {
-			m = marker(l.Text, existingFileMarkers)
+			m = marker(l.Text, existing)
 		}
 		if m != "" {
 			out = append(out, Violation{Rule: RuleTestDisabled, Path: ch.Path, Line: l.N, Reason: "a test was disabled with " + strings.TrimSpace(m)})
 		}
 	}
 	return out
+}
+
+// goSkips returns the lines of the Skip, SkipNow and Skipf calls the round
+// added to a Go test file, on a *testing.T, *testing.B or *testing.F and not
+// guarded by testing.Short(). ok is false when the file is not Go, has no
+// content or does not parse.
+func goSkips(ch Change) (lines []int, ok bool) {
+	if !strings.HasSuffix(ch.Path, "_test.go") || len(ch.Content) == 0 {
+		return nil, false
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, ch.Path, ch.Content, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, false
+	}
+	added := make(map[int]bool, len(ch.Added))
+	for _, l := range ch.Added {
+		added[l.N] = true
+	}
+	w := &skipWalker{}
+	ast.Walk(w, file)
+	for _, c := range w.calls {
+		if n := fset.Position(c.Pos()).Line; added[n] {
+			lines = append(lines, n)
+		}
+	}
+	return lines, true
+}
+
+// skipWalker collects the unguarded Skip calls of a Go file, keeping the
+// chain of enclosing nodes.
+type skipWalker struct {
+	stack []ast.Node
+	calls []*ast.CallExpr
+}
+
+func (w *skipWalker) Visit(n ast.Node) ast.Visitor {
+	if n == nil {
+		w.stack = w.stack[:len(w.stack)-1]
+		return nil
+	}
+	w.stack = append(w.stack, n)
+	if call, ok := n.(*ast.CallExpr); ok && w.isSkip(call) && !w.underShort() {
+		w.calls = append(w.calls, call)
+	}
+	return w
+}
+
+// isSkip reports whether the call is Skip, SkipNow or Skipf on a testing
+// parameter of the enclosing function.
+func (w *skipWalker) isSkip(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || (sel.Sel.Name != "Skip" && sel.Sel.Name != "SkipNow" && sel.Sel.Name != "Skipf") {
+		return false
+	}
+	recv, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	for i := len(w.stack) - 1; i >= 0; i-- {
+		var params *ast.FieldList
+		switch f := w.stack[i].(type) {
+		case *ast.FuncDecl:
+			params = f.Type.Params
+		case *ast.FuncLit:
+			params = f.Type.Params
+		default:
+			continue
+		}
+		for _, p := range params.List {
+			for _, name := range p.Names {
+				if name.Name == recv.Name {
+					return isTestingPointer(p.Type)
+				}
+			}
+		}
+	}
+	return false
+}
+
+// isTestingPointer reports whether the type is *testing.T, *testing.B or
+// *testing.F.
+func isTestingPointer(e ast.Expr) bool {
+	star, ok := e.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "testing" && (sel.Sel.Name == "T" || sel.Sel.Name == "B" || sel.Sel.Name == "F")
+}
+
+// underShort reports whether the call, the last node of the stack, is a
+// statement of the block of an `if` whose condition is testing.Short() or
+// starts with it joined by &&.
+func (w *skipWalker) underShort() bool {
+	n := len(w.stack)
+	if n < 4 {
+		return false
+	}
+	ifs, ok := w.stack[n-4].(*ast.IfStmt)
+	return ok && w.stack[n-3] == ast.Node(ifs.Body) && isShort(ifs.Cond)
+}
+
+func isShort(e ast.Expr) bool {
+	switch x := e.(type) {
+	case *ast.BinaryExpr:
+		return x.Op == token.LAND && isShort(x.X)
+	case *ast.CallExpr:
+		sel, ok := x.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		return ok && pkg.Name == "testing" && sel.Sel.Name == "Short"
+	case *ast.ParenExpr:
+		return isShort(x.X)
+	}
+	return false
 }
 
 // ruleSuppression flags a lint or type suppression added to any file.

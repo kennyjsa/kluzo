@@ -61,6 +61,7 @@ type Change struct {
 	Created bool   // the file did not exist before the round
 	Added   []Line // the lines the change added
 	Removed []Line // the lines the change removed, numbered on the old side
+	Content []byte // the file at the head; set for Go test files only (test_disabled reads them by AST)
 }
 
 // Line is a line of a file.
