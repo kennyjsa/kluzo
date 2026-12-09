@@ -242,12 +242,16 @@ func (f *fakeGitHub) issueJSON(is *ghIssue) map[string]any {
 }
 
 func (f *fakeGitHub) prJSON(p *ghPR) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"number": p.Number, "title": p.Title, "body": p.Body, "state": p.State, "merged": p.Merged,
 		"html_url": fmt.Sprintf("https://example.test/pull/%d", p.Number),
 		"head":     map[string]any{"ref": p.Head, "sha": f.branches[p.Head]},
 		"base":     map[string]any{"ref": p.Base, "sha": f.branches[p.Base]},
 	}
+	if p.Merged {
+		out["merge_commit_sha"] = f.branches[p.Base]
+	}
+	return out
 }
 
 // paginate writes items[from:to] of the requested page and the Link header.

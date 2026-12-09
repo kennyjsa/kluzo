@@ -110,9 +110,13 @@ func TestPlanReadsThePlanFromARef(t *testing.T) {
 	if !strings.Contains(committed, "persists from the ref") || strings.Contains(committed, "after the move") {
 		t.Errorf("the committed plan is not the one planned: %s", committed)
 	}
-	crit, err := planCriteria(o.place, created)
-	if err != nil || crit["1"][0].Text != "persists from the ref" {
-		t.Errorf("criteria = %v, %v", crit, err)
+	loaded, err := loadedPlan(o.place, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crit := planCriteria(loaded)
+	if crit["1"][0].Text != "persists from the ref" {
+		t.Errorf("criteria = %v", crit)
 	}
 }
 
@@ -177,5 +181,58 @@ func TestApproveRefusesAChangedPlanCopy(t *testing.T) {
 	}
 	if err := (ApprovePlan{Host: e.host}).Execute(ctx, ApprovePlanInput{ConfigDir: e.dir, Milestone: "v0.1"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("approve = %v", err)
+	}
+}
+
+// The tag of the plan must be a valid git tag name that the remote does not
+// have yet; a free tag lets the plan through and reaches the run.
+func TestPlanChecksTheTag(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	run := planRefRepo(t, e)
+	file := filepath.Join(e.dir, "plans", "v0.1.yaml")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withTag := func(tag string) {
+		t.Helper()
+		text := strings.Replace(string(raw), "milestone: v0.1\n", "milestone: v0.1\ntag: \""+tag+"\"\ntag_message: Release\n", 1)
+		if text == string(raw) {
+			t.Fatalf("no milestone line in %s", raw)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan := func() error {
+		_, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"})
+		return err
+	}
+	withTag("not a tag")
+	if err := plan(); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "valid git tag") {
+		t.Errorf("invalid name: %v", err)
+	}
+	run("tag", "v0.2.0-f", "main")
+	run("push", "-q", "origin", "v0.2.0-f")
+	withTag("v0.2.0-f")
+	if err := plan(); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("existing tag: %v", err)
+	}
+	withTag("v0.3.0")
+	if err := plan(); err != nil {
+		t.Fatalf("free tag: %v", err)
+	}
+	o, err := open(ctx, e.host.fill(), e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := o.created(ctx)
+	_ = o.db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := loadedPlan(o.place, created); err != nil || p.Tag != "v0.3.0" || p.TagMessage != "Release" {
+		t.Errorf("loaded plan tag = %+v, %v", p, err)
 	}
 }

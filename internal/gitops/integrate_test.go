@@ -235,14 +235,14 @@ func TestDeleteRemoteBranches(t *testing.T) {
 	if got, err := g.RemoteBranches(ctx, r, "issue/2-b", "issue/1-a", "milestone/v1"); err != nil || !slices.Equal(got, []string{"issue/1-a", "milestone/v1"}) {
 		t.Fatalf("RemoteBranches = %v, %v", got, err)
 	}
-	if err := g.DeleteRemoteBranches(ctx, repo, r, "issue/1-a", "issue/2-b"); err != nil {
-		t.Fatal(err)
+	if got, err := g.DeleteRemoteBranches(ctx, repo, r, "issue/1-a", "issue/2-b"); err != nil || !slices.Equal(got, []string{"issue/1-a"}) {
+		t.Fatalf("DeleteRemoteBranches = %v, %v", got, err)
 	}
 	if got, err := g.RemoteBranches(ctx, r, "issue/1-a", "milestone/v1"); err != nil || !slices.Equal(got, []string{"milestone/v1"}) {
 		t.Fatalf("after the delete: %v, %v", got, err)
 	}
-	if err := g.DeleteRemoteBranches(ctx, repo, r, "issue/1-a"); err != nil {
-		t.Errorf("absent: %v", err)
+	if got, err := g.DeleteRemoteBranches(ctx, repo, r, "issue/1-a"); err != nil || got != nil {
+		t.Errorf("absent: %v, %v", got, err)
 	}
 	if got, err := g.RemoteBranches(ctx, r); err != nil || got != nil {
 		t.Errorf("none asked: %v, %v", got, err)
@@ -289,7 +289,7 @@ func TestFilesAt(t *testing.T) {
 	g := newGit()
 	repo, r := withRemote(t, g)
 	other := filepath.Join(t.TempDir(), "other")
-	git(t, g, "", "clone", "-q", r.URL, other)
+	git(t, g, "", "clone", "-q", "-b", "main", r.URL, other)
 	remoteOnly := commit(t, g, other, map[string]string{"docs/a.md": "a\n", "b.txt": "b\n"})
 	git(t, g, other, "push", "-q", "origin", "HEAD:refs/heads/feature")
 
@@ -299,5 +299,66 @@ func TestFilesAt(t *testing.T) {
 	}
 	if _, err := g.FilesAt(ctx, repo, r, "feature", strings.Repeat("0", 40)); err == nil {
 		t.Error("an unknown commit: want an error")
+	}
+}
+
+// PushTag sends an annotated tag at the commit, counts a tag already there as
+// done and refuses, without overwriting, one at another commit.
+func TestPushTag(t *testing.T) {
+	ctx := context.Background()
+	g := newGit()
+	repo, r := withRemote(t, g)
+	sha := git(t, g, repo, "rev-parse", "main")
+	if err := g.PushTag(ctx, repo, r, "v1.0.0", "Release 1", sha); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := g.RemoteTag(ctx, r, "v1.0.0"); err != nil || !ok || got != sha {
+		t.Fatalf("RemoteTag = %s, %v, %v", got, ok, err)
+	}
+	if typ := git(t, g, r.URL, "cat-file", "-t", "refs/tags/v1.0.0"); typ != "tag" {
+		t.Errorf("the tag is a %s, want an annotated tag", typ)
+	}
+	if msg := git(t, g, r.URL, "tag", "-n1", "v1.0.0"); !strings.Contains(msg, "Release 1") {
+		t.Errorf("message %q", msg)
+	}
+	if err := g.PushTag(ctx, repo, r, "v1.0.0", "Release 1", sha); err != nil {
+		t.Errorf("again at the same commit: %v", err)
+	}
+	other := commit(t, g, repo, map[string]string{"x.txt": "x\n"})
+	err := g.PushTag(ctx, repo, r, "v1.0.0", "Release 1", other)
+	if err == nil || !ports.IsPermanent(err) {
+		t.Fatalf("at another commit: %v", err)
+	}
+	if got, _, _ := g.RemoteTag(ctx, r, "v1.0.0"); got != sha {
+		t.Errorf("the tag moved to %s", got)
+	}
+	if _, ok, err := g.RemoteTag(ctx, r, "v9"); ok || err != nil {
+		t.Errorf("absent tag: %v, %v", ok, err)
+	}
+}
+
+// A commit only the remote has is fetched before it is tagged.
+func TestPushTagFetchesTheCommit(t *testing.T) {
+	ctx := context.Background()
+	g := newGit()
+	repo, r := withRemote(t, g)
+	other := filepath.Join(t.TempDir(), "other")
+	git(t, g, filepath.Dir(other), "clone", "-q", "-b", "main", r.URL, other)
+	sha := commit(t, g, other, map[string]string{"m.txt": "m\n"})
+	git(t, g, other, "push", "-q", "origin", "main")
+	if err := g.PushTag(ctx, repo, r, "v2", "", sha); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, _ := g.RemoteTag(ctx, r, "v2"); !ok || got != sha {
+		t.Errorf("RemoteTag = %s, %v", got, ok)
+	}
+}
+
+func TestCheckTagName(t *testing.T) {
+	g := newGit()
+	for name, ok := range map[string]bool{"v0.2.0-f": true, "rel/1": true, "": false, "a b": false, "-x": false, "a..b": false, "x.lock": false} {
+		if err := g.CheckTagName(context.Background(), name); (err == nil) != ok {
+			t.Errorf("CheckTagName(%q) = %v", name, err)
+		}
 	}
 }

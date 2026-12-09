@@ -217,18 +217,19 @@ func (g *Git) RemoteBranches(ctx context.Context, r Remote, branches ...string) 
 	return out, nil
 }
 
-// DeleteRemoteBranches deletes the branches from the remote; a branch already
-// absent counts as deleted.
-func (g *Git) DeleteRemoteBranches(ctx context.Context, repo string, r Remote, branches ...string) error {
+// DeleteRemoteBranches deletes the branches from the remote and returns the
+// ones it deleted; a branch already absent counts as deleted, and is not
+// returned.
+func (g *Git) DeleteRemoteBranches(ctx context.Context, repo string, r Remote, branches ...string) ([]string, error) {
 	there, err := g.RemoteBranches(ctx, r, branches...)
 	if err != nil || len(there) == 0 {
-		return err
+		return nil, err
 	}
 	refspecs := make([]string, len(there))
 	for i, b := range there {
 		refspecs[i] = ":refs/heads/" + b
 	}
-	return g.Push(ctx, repo, r, refspecs...)
+	return there, g.Push(ctx, repo, r, refspecs...)
 }
 
 // HasBranch reports whether the local branch exists.

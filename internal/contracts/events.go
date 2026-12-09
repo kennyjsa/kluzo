@@ -46,7 +46,26 @@ const (
 	// paused the workspace (ADR 0003).
 	EventMilestoneSynced     = "milestone.synced"
 	EventMilestoneSyncFailed = "milestone.sync_failed"
+	// EventMilestoneTagged records the annotated tag of the plan on the merge
+	// commit of the milestone, and EventBranchesDeleted the branches the
+	// closing deleted from the remote.
+	EventMilestoneTagged = "milestone.tagged"
+	EventBranchesDeleted = "milestone.branches_deleted"
 )
+
+// MilestoneTagged is the payload of milestone.tagged: the tag is on the remote,
+// at the commit sha (the merge commit of the milestone on main).
+type MilestoneTagged struct {
+	Tag string `json:"tag"`
+	SHA string `json:"sha"`
+}
+
+// BranchesDeleted is the payload of milestone.branches_deleted: the branches
+// of the workspace this closing deleted from the remote; one already absent is
+// not listed.
+type BranchesDeleted struct {
+	Branches []string `json:"branches"`
+}
 
 // Causes of milestone.sync_failed.
 const (

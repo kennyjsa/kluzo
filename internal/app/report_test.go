@@ -48,6 +48,8 @@ func reportJournal() []store.Event {
 	}
 	add(10, contracts.EventPlanApproved, "", "", contracts.PlanApproved{PlanVersion: 1, By: "ana"})
 	add(15, contracts.EventMilestoneSynced, "", "", contracts.MilestoneSynced{BeforeSHA: "b1b1b1b2", AfterSHA: "a2a2a2a3", MainSHA: "c3c3c3c4"})
+	add(16, contracts.EventMilestoneTagged, "", "", contracts.MilestoneTagged{Tag: "v1.0.0", SHA: "d4d4d4d5"})
+	add(17, contracts.EventBranchesDeleted, "", "", contracts.BranchesDeleted{Branches: []string{"issue/1-a", "milestone/v1"}})
 	tr(20, "n1", "planned", "ready", "deps_satisfied", 0, 0, "", "")
 	tr(30, "n1", "ready", "running", "dispatched", 1, 0, "", "")
 	tr(130, "n1", "running", "in_review", "implementer_done", 1, 0, "", "")

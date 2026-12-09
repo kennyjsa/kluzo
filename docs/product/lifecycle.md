@@ -98,6 +98,15 @@ O relatório vai na descrição do PR.
 
 **Definition of Done:** todos os nós integrados, todos os gates verdes, E2E verde e relatório publicado.
 
+### Depois do merge humano
+
+Ao detectar o merge da milestone na `main` (o PR aparece como mergeado, com o merge commit), o Kluzo fecha a milestone:
+- **Tag:** se o plano tem `tag`, o efeito `git.tag_milestone` cria a tag anotada (mensagem `tag_message`, ou o próprio nome da tag) no merge commit e a envia ao remoto, pelo git com o token do bot. Tag que já está no mesmo commit conta como feita; em outro commit é erro permanente com notificação, e a tag nunca é sobrescrita. Sem `tag` no plano, nada é criado.
+- **Branches:** o `cleanup.workspace` apaga do remoto a branch da milestone e as branches de nó que ainda existam, só as do workspace; branch já ausente conta como feita. A do PR de plano e as de fora do workspace ficam.
+- **Tracker:** com todos os nós integrados, a milestone do tracker é fechada.
+
+Os efeitos passam pelo outbox e são idempotentes: repetir depois de uma queda não duplica nem falha. Cada um é independente (a falha da tag não impede a limpeza). Os eventos `milestone.tagged` e `milestone.branches_deleted` registram o resultado, e o `kluzo report` os mostra.
+
 ## 6. Esteira
 
 Enquanto a milestone N está no downstream, a N+1 pode estar no upstream com o humano. Cada uma é um workspace próprio.

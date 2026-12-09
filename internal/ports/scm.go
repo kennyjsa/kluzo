@@ -16,9 +16,6 @@ type SCM interface {
 	OpenPR(ctx context.Context, in NewPR, idemKey string) (PR, error)
 	UpdatePR(ctx context.Context, ref string, body string) error
 	PR(ctx context.Context, ref string) (PR, error)
-
-	// IsMerged reports whether the PR was merged; it never merges.
-	IsMerged(ctx context.Context, prRef string) (bool, error)
 }
 
 // NewPR describes a pull request to open.
@@ -31,5 +28,6 @@ type PR struct {
 	HeadSHA          string
 	State            string // "open" | "closed"
 	Merged           bool
+	MergeSHA         string // the merge commit on the base branch, once merged
 	URL              string
 }

@@ -83,6 +83,8 @@ type envOpts struct {
 	host     func(context.Context) ([]string, error) // nil: a clean host
 	// prepare changes the repository before the supervisor loads it.
 	prepare func(repo string)
+	// tag and tagMessage are the tag of the plan ("": none).
+	tag, tagMessage string
 }
 
 func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
@@ -125,7 +127,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 		gates = o.gates(repo, dir)
 	}
 	e.sup = build(t, dir, deps{db: db, clock: clk, ids: gen, tracker: tracker, runtime: e.runtime, gates: gates, notifier: e.notifier, host: o.host,
-		scm: scm, docker: e.docker}, issue.Ref)
+		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage}, issue.Ref)
 	return e
 }
 
@@ -177,6 +179,8 @@ type deps struct {
 	host     func(context.Context) ([]string, error) // nil: a clean host
 	scm      ports.SCM                               // nil: a repoSCM on dir/origin.git
 	docker   *fakeDocker                             // nil: a docker that records its calls
+	// tag and tagMessage are the tag of the plan ("": none).
+	tag, tagMessage string
 }
 
 // build starts the MCP server and returns the supervisor of the workspace
@@ -234,7 +238,7 @@ func assemble(t *testing.T, dir string, d deps, issue, model string) (supervisor
 	cfg := supervisor.Config{
 		Project: project, Workspace: "ws_1", Milestone: "v1", Repo: repo, Remote: filepath.Join(dir, "origin.git"), Branch: "milestone/v1", Dir: filepath.Join(dir, "ws"),
 		Downloads: filepath.Join(dir, "downloads"), Criteria: map[string][]core.Criterion{issue: criteria, "2": criteria, "3": criteria}, // 2 and 3: the nodes a test adds
-		Idle: 10 * time.Millisecond, Version: "test", ParentEnv: os.Environ(),
+		Idle: 10 * time.Millisecond, Version: "test", ParentEnv: os.Environ(), Tag: d.tag, TagMessage: d.tagMessage,
 	}
 	return wired, cfg
 }

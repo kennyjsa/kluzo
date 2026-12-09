@@ -41,6 +41,8 @@ Um único formato de evento serve para três coisas:
 | `merge.freshness` | `{reviewed_sha, tip_sha, rerun: bool}` |
 | `merge.done` | `{merge_sha}` |
 | `pr.opened` | `{ref, url}` (PR/MR `milestone → main`; projetado em `workspace.flow_cursor`, de onde o supervisor observa o merge humano) |
+| `milestone.tagged` | `{tag, sha}` (a tag anotada do plano está no remoto, em `sha`, o merge commit da milestone na `main`; gravado junto com a conclusão do efeito `git.tag_milestone`, e listado pelo `kluzo report`) |
+| `milestone.branches_deleted` | `{branches}` (as branches do workspace — a da milestone e as de nó — que o fechamento apagou do remoto; uma que já não existia não entra; gravado junto com a conclusão do efeito `cleanup.workspace` de um workspace `merged`, e listado pelo `kluzo report`) |
 | `milestone.synced` | `{before_sha, after_sha, main_sha}` (a `main` do remoto entrou na milestone entre duas integrações, ADR 0003: `after_sha` é o merge commit `sync main <sha7>` sobre `before_sha`, `main_sha` a ponta da `main`; gravado depois do push da milestone e dos gates verdes, e listado pelo `kluzo report` e pelo PR da milestone) |
 | `milestone.sync_failed` | `{main_sha, cause: conflict\|gates, files?, detail?}` (a sincronia pausou o workspace sem tocar a milestone: `files` são os arquivos em conflito do merge, `detail` os gates vermelhos; gravado na transação da pausa, com a notificação) |
 | `decision.recorded` | `{decision_id, author, title}` |

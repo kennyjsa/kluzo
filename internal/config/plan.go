@@ -19,15 +19,19 @@ const PlansDir = "plans"
 // Plan is .kluzo/plans/<milestone>.yaml, the approved graph of a milestone
 // (docs/contracts/plan.md).
 type Plan struct {
-	Version     int        `yaml:"version"`
-	PlanVersion int        `yaml:"plan_version"`
-	Milestone   string     `yaml:"milestone"`
-	ApprovedBy  string     `yaml:"approved_by"`
-	ApprovedAt  time.Time  `yaml:"approved_at"`
-	Profile     string     `yaml:"profile"`
-	Budget      PlanBudget `yaml:"budget"`
-	Nodes       []PlanNode `yaml:"nodes"`
-	NewIssues   []int      `yaml:"new_issues"`
+	Version     int       `yaml:"version"`
+	PlanVersion int       `yaml:"plan_version"`
+	Milestone   string    `yaml:"milestone"`
+	ApprovedBy  string    `yaml:"approved_by"`
+	ApprovedAt  time.Time `yaml:"approved_at"`
+	Profile     string    `yaml:"profile"`
+	// Tag is the annotated tag put on the merge commit of the milestone on
+	// main (optional); TagMessage is its message (default: the tag name).
+	Tag        string     `yaml:"tag"`
+	TagMessage string     `yaml:"tag_message"`
+	Budget     PlanBudget `yaml:"budget"`
+	Nodes      []PlanNode `yaml:"nodes"`
+	NewIssues  []int      `yaml:"new_issues"`
 
 	file      string
 	src       *source
@@ -222,6 +226,12 @@ func (p *Plan) validate(r report, name string) {
 	}
 	if p.Budget.USD < 0 {
 		r.add("budget.usd", "must not be negative")
+	}
+	switch {
+	case p.Tag != strings.TrimSpace(p.Tag):
+		r.add("tag", "must not start or end with spaces")
+	case p.Tag == "" && p.TagMessage != "":
+		r.add("tag_message", "needs a tag")
 	}
 	if len(p.Nodes) == 0 {
 		r.add("nodes", "a plan needs at least one node")

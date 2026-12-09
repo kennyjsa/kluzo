@@ -204,6 +204,14 @@
       "main_sha": "c3c3c3c4"
     }
   ],
+  "tag": {
+    "tag": "v1.0.0",
+    "sha": "d4d4d4d5"
+  },
+  "deleted_branches": [
+    "issue/1-a",
+    "milestone/v1"
+  ],
   "cost": {
     "by_role": [
       {

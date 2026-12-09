@@ -123,6 +123,9 @@ const (
 	EffectCommitPlan       EffectKind = "git.plan"
 	EffectOpenPR           EffectKind = "scm.open_pr"
 	EffectCleanupWorkspace EffectKind = "cleanup.workspace"
+	// EffectTagMilestone creates the annotated tag of the plan on the merge
+	// commit of the milestone and sends it to the remote.
+	EffectTagMilestone EffectKind = "git.tag_milestone"
 	// EffectCloseMilestone closes the milestone of the tracker once the merge
 	// on main delivered every node.
 	EffectCloseMilestone EffectKind = "tracker.close_milestone"
@@ -170,6 +173,9 @@ type WorkspaceMove struct {
 	Trigger   WorkspaceTrigger
 	Milestone MilestoneState
 	Nodes     []NodeState // the nodes of the workspace when it moves
+	// Tag and TagMessage are the tag of the plan, and MergeSHA the commit the
+	// merge on main made: a merged workspace tags it when Tag is set.
+	Tag, TagMessage, MergeSHA string
 }
 
 // WorkspaceEffects are the effects of a workspace transition: the creation
@@ -178,7 +184,8 @@ type WorkspaceMove struct {
 // milestone → main (v0.1: no E2E and no report), and a workspace merged or
 // cancelled is cleaned up (ADR 0025). A merged workspace whose nodes are all
 // integrated also closes the milestone in the tracker; with a cancelled node
-// the milestone keeps an open issue and stays open.
+// the milestone keeps an open issue and stays open. A merged workspace whose
+// plan has a tag also tags the merge commit, before the cleanup.
 func WorkspaceEffects(m WorkspaceMove) []Effect {
 	switch {
 	case m.From == WorkspaceNone:
@@ -190,12 +197,24 @@ func WorkspaceEffects(m WorkspaceMove) []Effect {
 			Body: "The local and the remote milestone branch diverged. Reconcile them, then resume: the branch is checked again before any node is dispatched."}}
 	case m.To == WorkspaceClosing:
 		return []Effect{{Kind: EffectOpenPR, Key: "pr"}}
-	case m.To == WorkspaceMerged && !slices.Contains(m.Nodes, NodeCancelled) && AllIntegrated(m.Nodes):
-		return []Effect{{Kind: EffectCloseMilestone, Key: "close_milestone"}, {Kind: EffectCleanupWorkspace, Key: "cleanup"}}
-	case m.To == WorkspaceMerged, m.To == WorkspaceCancelled:
+	case m.To == WorkspaceMerged:
+		return mergedEffects(m)
+	case m.To == WorkspaceCancelled:
 		return []Effect{{Kind: EffectCleanupWorkspace, Key: "cleanup"}}
 	}
 	return nil
+}
+
+// mergedEffects are the effects of the merge of the milestone on main.
+func mergedEffects(m WorkspaceMove) []Effect {
+	var out []Effect
+	if m.Tag != "" {
+		out = append(out, Effect{Kind: EffectTagMilestone, Key: "tag", Title: m.Tag, Body: m.TagMessage, Ref: m.MergeSHA})
+	}
+	if !slices.Contains(m.Nodes, NodeCancelled) && AllIntegrated(m.Nodes) {
+		out = append(out, Effect{Kind: EffectCloseMilestone, Key: "close_milestone"})
+	}
+	return append(out, Effect{Kind: EffectCleanupWorkspace, Key: "cleanup"})
 }
 
 // AllIntegrated reports whether the workspace can close: every node

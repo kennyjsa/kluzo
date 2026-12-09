@@ -176,3 +176,26 @@ func MilestoneSyncs(events []Event) ([]contracts.MilestoneSynced, error) {
 	}
 	return out, nil
 }
+
+// MilestoneClosing is what the closing of a merged milestone did, read from
+// the events: the tag put on the merge commit (nil when the plan has none, or
+// the tag is not done) and the branches deleted from the remote.
+func MilestoneClosing(events []Event) (tag *contracts.MilestoneTagged, deleted []string, err error) {
+	for _, e := range events {
+		switch e.Kind {
+		case contracts.EventMilestoneTagged:
+			var p contracts.MilestoneTagged
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			tag = &p
+		case contracts.EventBranchesDeleted:
+			var p contracts.BranchesDeleted
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			deleted = append(deleted, p.Branches...)
+		}
+	}
+	return tag, deleted, nil
+}
