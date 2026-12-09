@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,6 +33,59 @@ func journal(db *store.DB, gen *ids.Generator, clk clock.Clock) *Supervisor {
 // move, in one transaction.
 func MoveWorkspace(ctx context.Context, db *store.DB, gen *ids.Generator, clk clock.Clock, trigger core.WorkspaceTrigger) error {
 	return journal(db, gen, clk).moveWorkspace(ctx, trigger)
+}
+
+// ErrBudgetRequired means a workspace paused for its budget resumes only with
+// a budget.
+var ErrBudgetRequired = errors.New("the milestone is paused for its budget")
+
+// ErrBudgetTooLow means the new budget does not exceed what the milestone spent.
+var ErrBudgetTooLow = errors.New("the new budget does not exceed what the milestone spent")
+
+// Resumption is the resume of a person: the new budget of the milestone in
+// micro-dollars (0: keep it) and who resumes.
+type Resumption struct {
+	BudgetUSDMicros int64
+	By              string
+}
+
+// ResumeWorkspace resumes a paused workspace (kluzo resume). A new budget
+// must exceed what the milestone spent; it is journaled with who raised it
+// (budget.raised) in the transaction of the resume. A workspace paused for its
+// budget does not resume without one.
+func ResumeWorkspace(ctx context.Context, db *store.DB, gen *ids.Generator, clk clock.Clock, r Resumption) error {
+	s := journal(db, gen, clk)
+	return db.Tx(ctx, func(t *store.Tx) error {
+		spent, limit, err := t.WorkspaceCost()
+		if err != nil {
+			return err
+		}
+		reason, err := t.PauseReason()
+		if err != nil {
+			return err
+		}
+		switch {
+		case reason == core.PauseBudget && r.BudgetUSDMicros == 0:
+			return fmt.Errorf("%w (US$ %.2f spent of US$ %.2f): resume with --budget <usd>, more than the spent", ErrBudgetRequired, config.USD(spent), config.USD(limit))
+		case r.BudgetUSDMicros != 0 && r.BudgetUSDMicros <= spent:
+			return fmt.Errorf("%w: US$ %.2f spent, asked for US$ %.2f", ErrBudgetTooLow, config.USD(spent), config.USD(r.BudgetUSDMicros))
+		}
+		if r.BudgetUSDMicros != 0 {
+			h, err := s.header()
+			if err != nil {
+				return err
+			}
+			body, _ := json.Marshal(contracts.BudgetRaised{FromUSDMicros: limit, USDMicros: r.BudgetUSDMicros, By: r.By}) // plain data
+			if _, err := t.Append(store.Event{Header: h, Kind: contracts.EventBudgetRaised, Payload: body}); err != nil {
+				return err
+			}
+		}
+		h, err := s.header()
+		if err != nil {
+			return err
+		}
+		return s.transitionWorkspace(t, core.TriggerResume, h, "")
+	})
 }
 
 // NewWorkspace is a workspace created from an approved-to-be plan.

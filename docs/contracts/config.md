@@ -94,7 +94,7 @@ security:
 
 budgets:                       # padrão; papéis e milestones podem sobrescrever
   node: { attempts: 3, minutes: 60, usd: 6, idle_minutes: 10 }   # idle_minutes: sessão sem evento do harness por esse tempo grava session.stalled e notifica, sem cancelar (padrão 10; 0 desliga)
-  milestone: { usd: 60, alert_at: 1.1 }   # alerta uma vez quando o custo passa de usd × alert_at; não pausa
+  milestone: { usd: 60, alert_at: 1.1 }   # alerta uma vez quando o custo passa de usd × alert_at; ao atingir usd o workspace pausa com motivo `budget` (abaixo)
 
 worktree:                      # preparo de cada worktree, executado pelo Kluzo antes da sessão
   setup: "bash tools/agentes/preparar-worktree.sh"   # lido da ponta da milestone; env como nos gates (env_allow, caches)
@@ -135,6 +135,8 @@ notify:                        # v0.3
   kind: ntfy
   url_env: KLUZO_NTFY_URL
 ```
+
+**Trava do orçamento da milestone.** O orçamento é o `budget.usd` do plano, ou `budgets.milestone.usd` quando o plano não tem um. Quando o custo da milestone o atinge (`>=`, conferido na transação do `session.finished` que somou o custo), o workspace pausa com motivo `budget` ([state-machine.md](state-machine.md#workspace)): nenhuma sessão nova nem rodada de review começa, as sessões em voo terminam e os gates e as integrações de nós já revisados seguem. O orçamento só sobe com `kluzo resume <milestone> --budget <usd>`, que grava o novo valor no journal (`budget.raised`, com quem e quando). `budgets.milestone.alert_at` só avisa; não pausa. O orçamento diário (`budgets.day`) não existe ainda (v0.3-a).
 
 ## Papéis: `roles/<role>.md`
 

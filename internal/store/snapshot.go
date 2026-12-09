@@ -24,8 +24,10 @@ type WorkspaceRow struct {
 	// created before the ref was kept.
 	MilestoneRef    string
 	BudgetUSDMicros int64
-	CostUSDMicros   int64              // what the sessions of the workspace spent
-	PR              contracts.PROpened // the PR milestone → main, once opened
+	CostUSDMicros   int64 // what the sessions of the workspace spent
+	// PauseReason is why a paused workspace is paused; empty otherwise.
+	PauseReason core.PauseReason
+	PR          contracts.PROpened // the PR milestone → main, once opened
 	// Milestone is the state of the last git.milestone effect: pending until
 	// one is done.
 	Milestone core.MilestoneState
@@ -101,13 +103,13 @@ func (d *DB) Snapshot(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
 	var w WorkspaceRow
 	var state, cursor string
-	var milestone string
+	var milestone, pause string
 	err := d.sql.QueryRowContext(ctx,
-		`SELECT id, state, COALESCE(profile, ''), branch, base_sha, COALESCE(head_sha, ''), COALESCE(budget_usd_micros, 0), cost_usd_micros, COALESCE(flow_cursor, ''), updated_at, COALESCE(milestone_ref, ''), (`+milestoneQuery+`) FROM workspace`).
-		Scan(&w.ID, &state, &w.Profile, &w.Branch, &w.BaseSHA, &w.HeadSHA, &w.BudgetUSDMicros, &w.CostUSDMicros, &cursor, &w.UpdatedAt, &w.MilestoneRef, &milestone)
+		`SELECT id, state, COALESCE(profile, ''), branch, base_sha, COALESCE(head_sha, ''), COALESCE(budget_usd_micros, 0), cost_usd_micros, COALESCE(flow_cursor, ''), updated_at, COALESCE(milestone_ref, ''), COALESCE(pause_reason, ''), (`+milestoneQuery+`) FROM workspace`).
+		Scan(&w.ID, &state, &w.Profile, &w.Branch, &w.BaseSHA, &w.HeadSHA, &w.BudgetUSDMicros, &w.CostUSDMicros, &cursor, &w.UpdatedAt, &w.MilestoneRef, &pause, &milestone)
 	switch {
 	case err == nil:
-		w.State, w.Milestone = core.WorkspaceState(state), core.MilestoneState(milestone)
+		w.State, w.Milestone, w.PauseReason = core.WorkspaceState(state), core.MilestoneState(milestone), core.PauseReason(pause)
 		if cursor != "" {
 			var c closingCursor
 			if err := json.Unmarshal([]byte(cursor), &c); err != nil {

@@ -271,8 +271,11 @@ type StatusOutput struct {
 	Milestone string `json:"milestone"`
 	Workspace string `json:"workspace"`
 	State     string `json:"state"`
-	Branch    string `json:"branch"`
-	BranchOK  string `json:"milestone_branch"` // pending | done | failed
+	// PauseReason is why a paused workspace is paused: budget, pause,
+	// milestone_failed.
+	PauseReason string `json:"pause_reason,omitempty"`
+	Branch      string `json:"branch"`
+	BranchOK    string `json:"milestone_branch"` // pending | done | failed
 	// PlanSource is where the plan was read from when not from the checkout:
 	// the ref, the commit and the hash of the file.
 	PlanSource string       `json:"plan_source,omitempty"`
@@ -447,7 +450,7 @@ func dockerDisk(ctx context.Context, h Host, workspace string, d *StatusDisk) er
 
 func status(milestone string, s store.Snapshot) StatusOutput {
 	w := s.Workspace
-	out := StatusOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State), Branch: w.Branch, BranchOK: string(w.Milestone),
+	out := StatusOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State), PauseReason: string(w.PauseReason), Branch: w.Branch, BranchOK: string(w.Milestone),
 		PR: w.PR.URL, CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros), Nodes: []StatusNode{}}
 	for _, n := range s.Nodes {
 		declared := slices.DeleteFunc(slices.Clone(n.Areas), func(a string) bool { return slices.Contains(n.AreaDeviation, a) })

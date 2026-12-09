@@ -732,3 +732,50 @@ func TestStatusDoesNotMigrateTheJournal(t *testing.T) {
 		t.Errorf("the journal changed (%v)", err)
 	}
 }
+
+// AC2, AC3: kluzo status shows the pause for the budget, and kluzo resume
+// needs --budget then: without it, or with a person who is no operator, the
+// workspace stays paused; with it, the budget is journaled with who raised it.
+func TestResumeAfterTheBudgetPause(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.operators(t, "kenny")
+	if err := (ApprovePlan{Host: e.host}).Execute(ctx, ApprovePlanInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	o, err := open(ctx, e.host.fill(), e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, trigger := range []core.WorkspaceTrigger{core.TriggerStart, core.TriggerBudget} {
+		if err := supervisor.MoveWorkspace(ctx, o.db, e.host.fill().IDs, e.host.Clock, trigger); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = o.db.Close()
+	st, err := Status{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil || st.State != string(core.WorkspacePaused) || st.PauseReason != "budget" {
+		t.Fatalf("status = %+v, %v", st, err)
+	}
+	green := func(context.Context, string) (DoctorOutput, error) { return DoctorOutput{}, nil }
+	resume := func(in MoveWorkspaceInput) (core.WorkspaceState, error) {
+		in.ConfigDir, in.Milestone, in.Move = e.dir, "v0.1", Resume
+		return MoveWorkspace{Host: e.host, Doctor: green}.Execute(ctx, in)
+	}
+	if s, err := resume(MoveWorkspaceInput{}); !errors.Is(err, supervisor.ErrBudgetRequired) || !strings.Contains(err.Error(), "--budget") || s != core.WorkspacePaused {
+		t.Errorf("resume without --budget: %s %v", s, err)
+	}
+	if _, err := resume(MoveWorkspaceInput{BudgetUSD: 5, By: "mallory"}); !errors.Is(err, ErrNotOperator) {
+		t.Errorf("resume by a stranger: %v", err)
+	}
+	if s, err := resume(MoveWorkspaceInput{BudgetUSD: 5}); err != nil || s != core.WorkspaceRunning {
+		t.Fatalf("resume with --budget: %s %v", s, err)
+	}
+	rep, err := Report{Host: e.host}.Execute(ctx, ReportInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil || len(rep.BudgetRaises) != 1 || rep.BudgetRaises[0].By != "kenny" || rep.BudgetRaises[0].USD != 5 || rep.BudgetUSD != 5 {
+		t.Errorf("report = %+v, %v", rep.BudgetRaises, err)
+	}
+}

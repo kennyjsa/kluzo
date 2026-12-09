@@ -29,11 +29,16 @@ const (
 
 // Journal-only kinds the supervisor writes.
 const (
-	EventMergeRebased    = "merge.rebased"
-	EventMergeFreshness  = "merge.freshness"
-	EventEffectFailed    = "effect.failed"
-	EventEffectRetried   = "effect.retried"
-	EventBudgetAlert     = "budget.alert"
+	EventMergeRebased   = "merge.rebased"
+	EventMergeFreshness = "merge.freshness"
+	EventEffectFailed   = "effect.failed"
+	EventEffectRetried  = "effect.retried"
+	EventBudgetAlert    = "budget.alert"
+	// EventBudgetExhausted records the pause of the workspace when the cost
+	// of the milestone reached its budget; EventBudgetRaised, the person who
+	// raised the budget to resume it.
+	EventBudgetExhausted = "budget.exhausted"
+	EventBudgetRaised    = "budget.raised"
 	EventSessionStalled  = "session.stalled"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
@@ -141,6 +146,22 @@ type BudgetAlert struct {
 	Scope          string `json:"scope"`
 	SpentUSDMicros int64  `json:"spent_usd_micros"`
 	LimitUSDMicros int64  `json:"limit_usd_micros"`
+}
+
+// BudgetExhausted is the payload of budget.exhausted: what the milestone
+// spent, its budget, and the issues of the nodes that wait for a session.
+type BudgetExhausted struct {
+	SpentUSDMicros int64    `json:"spent_usd_micros"`
+	LimitUSDMicros int64    `json:"limit_usd_micros"`
+	Stopped        []string `json:"stopped"`
+}
+
+// BudgetRaised is the payload of budget.raised: the budget before and after,
+// and who raised it (a login of tracker.operators).
+type BudgetRaised struct {
+	FromUSDMicros int64  `json:"from_usd_micros"`
+	USDMicros     int64  `json:"usd_micros"`
+	By            string `json:"by"`
 }
 
 // SessionStalled is the payload of session.stalled: the session got no event
