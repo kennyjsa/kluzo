@@ -1,0 +1,48 @@
+version: 1
+plan_version: 1
+milestone: v0.2-i
+
+# Frente de custo (Kenny, 10/12): mapa de código (F31, ADR 0021) e OpenCode (F24) em paralelo.
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 4 nós = US$ 6.
+# O A/B (#82) usa a medição por turno da v0.2-h (#78), que já estará na main.
+budget:
+  usd: 6
+
+tag: v0.2.0-i
+tag_message: "v0.2-i: custo, mapa de código e OpenCode"
+
+nodes:
+  - issue: 80
+    title: Add the CodeMapper port and the kluzo_code tools
+    areas: [mcp, contracts, config]
+    acceptance:
+      - 'port `CodeMapper` em `internal/ports` (`Map`, `Find`, `Refs`, `Update`), com a suíte `ports/contracttest` e um fake.'
+      - 'as ferramentas MCP `kluzo_code_map`, `kluzo_code_find` e `kluzo_code_refs` só aparecem quando `code_map.adapter` é diferente de `none` (o padrão) e o papel as declara em `mcp:`. As respostas vão no envelope de dado não confiável (ADR 0019) e cada chamada gera `mcp.call` no journal.'
+      - 'há um índice por workspace, construído na ponta da branch da milestone e atualizado depois de cada integração.'
+      - '`docs/contracts/mcp.md` e `config.md` descrevem as ferramentas e a chave.'
+  - issue: 81
+    title: Add the first code map adapter for Go
+    areas: [platform]
+    blocks_on: [80]
+    acceptance:
+      - 'comparar 2 candidatos para Go (por exemplo, `gopls` e `cartog`): licença, manutenção, versão fixável, tempo de indexação do repo do Kluzo e atualização incremental. Registrar a escolha na issue antes do código.'
+      - 'o adaptador passa na suíte `ports/contracttest` do `CodeMapper`, e o `kluzo doctor` confere a versão do binário quando o adaptador está ligado.'
+      - 'indexar o repo do Kluzo leva menos de 60 s no runner, e a atualização depois de uma integração leva menos de 10 s.'
+      - 'o binário entra na imagem do runner com versão fixada.'
+  - issue: 82
+    title: Measure the code map with an A/B on reference nodes
+    areas: [app]
+    blocks_on: [81]
+    acceptance:
+      - '`make eval` (ou um comando `kluzo` equivalente) roda o mesmo conjunto de nós de referência, com no mínimo 4 nós reais já entregues, refeitos a partir da base, com e sem `code_map.adapter`.'
+      - 'a saída compara, por nó e no total, o custo, os turnos, o cache lido, as chamadas de ferramenta, o tempo e se passou no review, usando os dados por turno da v0.2-h.'
+      - 'o resultado fica registrado em `docs/research/` com a recomendação: ligar ou não ligar o índice por padrão no repo do Kluzo.'
+  - issue: 83
+    title: Run roles on OpenCode with a configurable provider
+    areas: [runtime-opencode, config]
+    acceptance:
+      - 'adaptador `internal/runtime/opencode` com o contrato `Start`, `Resume`, `Events`, `Result` e `Cancel`, eventos normalizados como os do Claude Code (tokens, custo, turnos e ferramentas) e versão fixada. Passa na suíte `ports/contracttest` do runtime.'
+      - 'o papel escolhe `harness: opencode` e `model: <provedor>/<modelo>` no frontmatter ou no override do plano. O provedor e a credencial vêm de variáveis de ambiente declaradas em `kluzo.yaml`, que o `doctor` confere, sem ler o valor.'
+      - '`runtime.opencode.free_models: deny | allow`, com padrão `deny`. Um modelo grátis só roda com `allow`, e o `doctor` avisa quando `allow` está ligado.'
+      - 'começa por um spike de um nó real pequeno, com o mesmo papel de implementer. O report mostra custo, turnos e resultado ao lado do mesmo tipo de nó no Claude Code.'
+      - 'o `kluzo_result` e as garantias (ambiente sintético, `protected_paths`, conferência pós-sessão) funcionam igual no OpenCode, com testes por stream gravado.'
