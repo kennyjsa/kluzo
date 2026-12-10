@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/config"
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/gates"
 	"github.com/kennyjsa/kluzo/internal/gitops"
@@ -42,7 +43,7 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 	if err != nil {
 		return nil, err
 	}
-	criteria, err := planCriteria(o.place)
+	plan, err := loadedPlan(o.place, created)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 		},
 	}, supervisor.Config{
 		Project: o.project, Workspace: created.ID, Milestone: o.place.Milestone, Repo: o.place.Repo, Remote: integ.Remote,
-		Branch: created.Branch, Dir: o.place.Dir, Downloads: o.place.Downloads, ParentEnv: h.Env, Criteria: criteria, Version: version,
+		Branch: created.Branch, Dir: o.place.Dir, Downloads: o.place.Downloads, ParentEnv: h.Env, Criteria: planCriteria(plan), Tag: plan.Tag, TagMessage: plan.TagMessage, Version: version,
 	})
 	if err != nil {
 		stop()
@@ -116,13 +117,28 @@ func nonce() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// planCriteria are the acceptance criteria of each node, AC1..n in the order
-// of the plan (ADR 0023).
-func planCriteria(pl Place) (map[string][]core.Criterion, error) {
-	plan, err := config.LoadPlan(pl.ConfigDir, pl.Milestone)
+// loadedPlan reads the plan of the workspace: the copy it was created from
+// when it came from a git ref, the file of the checkout otherwise.
+func loadedPlan(pl Place, created contracts.WorkspaceCreated) (*config.Plan, error) {
+	text, err := planCopy(pl, created)
+	if err != nil {
+		return nil, err
+	}
+	var plan *config.Plan
+	if text.source != nil {
+		plan, err = config.ParsePlan(text.file, text.data, pl.Milestone)
+	} else {
+		plan, err = config.LoadPlan(pl.ConfigDir, pl.Milestone)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	return plan, nil
+}
+
+// planCriteria are the acceptance criteria of each node, AC1..n in the order
+// of the plan (ADR 0023).
+func planCriteria(plan *config.Plan) map[string][]core.Criterion {
 	out := map[string][]core.Criterion{}
 	for _, n := range plan.Nodes {
 		for i, text := range n.Acceptance {
@@ -130,7 +146,7 @@ func planCriteria(pl Place) (map[string][]core.Criterion, error) {
 			out[ref] = append(out[ref], core.Criterion{ID: "AC" + strconv.Itoa(i+1), Text: text})
 		}
 	}
-	return out, nil
+	return out
 }
 
 // RunWorkspace runs the workspace of a milestone until it is over or ctx
@@ -173,6 +189,62 @@ func (u RunWorkspace) Execute(ctx context.Context, in RunWorkspaceInput) (core.W
 // Status reads the state of the workspace of a milestone (kluzo status).
 type Status struct{ Host Host }
 
+// ListWorkspaces lists the workspaces of the project on this machine
+// (kluzo status without a milestone). Journals are read without migrating.
+type ListWorkspaces struct{ Host Host }
+
+// WorkspaceItem is a workspace in the list.
+type WorkspaceItem struct {
+	Milestone string         `json:"milestone"`
+	State     string         `json:"state"`
+	CostUSD   float64        `json:"cost_usd"`
+	BudgetUSD float64        `json:"budget_usd,omitempty"`
+	Nodes     map[string]int `json:"nodes"` // by node state
+}
+
+// Execute reads the workspaces of the project, ordered by milestone.
+func (u ListWorkspaces) Execute(ctx context.Context, configDir string) ([]WorkspaceItem, error) {
+	h := u.Host.fill()
+	p, err := project(configDir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := dataRoot(h.Env)
+	if err != nil {
+		return nil, err
+	}
+	all, err := scanWorkspaces(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	own, _, err := projectWorkspaces(h, p, configDir, all)
+	if err != nil {
+		return nil, err
+	}
+	out := []WorkspaceItem{}
+	for _, w := range own {
+		milestone, _ := p.Config.Branches.MilestoneTitle(w.Branch)
+		err := readJournal(ctx, w, func(db *store.DB) error {
+			snap, err := db.Snapshot(ctx)
+			if err != nil {
+				return err
+			}
+			st := status(milestone, snap)
+			item := WorkspaceItem{Milestone: milestone, State: st.State, CostUSD: st.CostUSD, BudgetUSD: st.BudgetUSD, Nodes: map[string]int{}}
+			for _, n := range st.Nodes {
+				item.Nodes[n.State]++
+			}
+			out = append(out, item)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.SortFunc(out, func(a, b WorkspaceItem) int { return strings.Compare(a.Milestone, b.Milestone) })
+	return out, nil
+}
+
 // StatusInput names the workspace.
 type StatusInput struct{ ConfigDir, Milestone string }
 
@@ -196,15 +268,21 @@ type StatusNode struct {
 
 // StatusOutput is the state of a workspace, also the JSON of status --json.
 type StatusOutput struct {
-	Milestone string       `json:"milestone"`
-	Workspace string       `json:"workspace"`
-	State     string       `json:"state"`
-	Branch    string       `json:"branch"`
-	BranchOK  string       `json:"milestone_branch"` // pending | done | failed
-	PR        string       `json:"pr,omitempty"`
-	CostUSD   float64      `json:"cost_usd"`
-	BudgetUSD float64      `json:"budget_usd,omitempty"`
-	Nodes     []StatusNode `json:"nodes"`
+	Milestone string `json:"milestone"`
+	Workspace string `json:"workspace"`
+	State     string `json:"state"`
+	// PauseReason is why a paused workspace is paused: budget, pause,
+	// milestone_failed.
+	PauseReason string `json:"pause_reason,omitempty"`
+	Branch      string `json:"branch"`
+	BranchOK    string `json:"milestone_branch"` // pending | done | failed
+	// PlanSource is where the plan was read from when not from the checkout:
+	// the ref, the commit and the hash of the file.
+	PlanSource string       `json:"plan_source,omitempty"`
+	PR         string       `json:"pr,omitempty"`
+	CostUSD    float64      `json:"cost_usd"`
+	BudgetUSD  float64      `json:"budget_usd,omitempty"`
+	Nodes      []StatusNode `json:"nodes"`
 	// Failed are the effects that gave up, for kluzo effect retry.
 	Failed []StatusEffect `json:"failed_effects"`
 	Disk   StatusDisk     `json:"disk"`
@@ -243,6 +321,13 @@ func (u Status) Execute(ctx context.Context, in StatusInput) (StatusOutput, erro
 // its disk.
 func fullStatus(ctx context.Context, h Host, o *opened, milestone string) (StatusOutput, error) {
 	out := status(milestone, o.snap)
+	created, err := o.created(ctx)
+	if err != nil {
+		return out, err
+	}
+	if created.PlanSource != nil {
+		out.PlanSource = created.PlanSource.String()
+	}
 	failed, err := o.db.FailedEffects(ctx)
 	if err != nil {
 		return out, err
@@ -365,7 +450,7 @@ func dockerDisk(ctx context.Context, h Host, workspace string, d *StatusDisk) er
 
 func status(milestone string, s store.Snapshot) StatusOutput {
 	w := s.Workspace
-	out := StatusOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State), Branch: w.Branch, BranchOK: string(w.Milestone),
+	out := StatusOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State), PauseReason: string(w.PauseReason), Branch: w.Branch, BranchOK: string(w.Milestone),
 		PR: w.PR.URL, CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros), Nodes: []StatusNode{}}
 	for _, n := range s.Nodes {
 		declared := slices.DeleteFunc(slices.Clone(n.Areas), func(a string) bool { return slices.Contains(n.AreaDeviation, a) })

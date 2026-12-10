@@ -67,6 +67,15 @@ func (t *Tx) TransitionWorkspace(trigger core.WorkspaceTrigger, h Header, effect
 	return next, nil
 }
 
+// PauseReason is why the workspace is paused; empty when it is not.
+func (t *Tx) PauseReason() (core.PauseReason, error) {
+	var reason sql.NullString
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT pause_reason FROM workspace`).Scan(&reason); err != nil {
+		return "", fmt.Errorf("read the pause reason: %w", err)
+	}
+	return core.PauseReason(reason.String), nil
+}
+
 // NodeSlot is a node with its issue and state, as a transaction sees it.
 type NodeSlot struct {
 	ID, Issue string

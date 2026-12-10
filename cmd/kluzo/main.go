@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -69,6 +70,16 @@ func code(err error) int {
 		return exitUsage
 	}
 	return exitIntegration
+}
+
+// moveWorkspace pauses or resumes a milestone and prints its new state.
+func moveWorkspace(ctx context.Context, w io.Writer, h app.Host, in app.MoveWorkspaceInput) error {
+	state, err := app.MoveWorkspace{Host: h}.Execute(ctx, in)
+	if err != nil {
+		return err
+	}
+	printf(w, "workspace %s: %s\n", in.Milestone, state)
+	return nil
 }
 
 // byFlag adds --by to a command of a human decision: who decides, a login of
@@ -167,8 +178,9 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		Use: "plan <milestone>", Short: "create the workspace of a milestone from .kluzo/plans/<milestone>.yaml", Args: args(1),
 	}
 	ref := planCmd.Flags().String("ref", "", "the number of the milestone in the tracker, when more than one has its title")
+	planRef := planCmd.Flags().String("plan-ref", "", "a branch or a full commit id of the repository of the tracker to read the plan file from, instead of the checkout")
 	planCmd.RunE = func(cmd *cobra.Command, a []string) error {
-		out, err := app.PlanWorkspace{Host: host()}.Execute(cmd.Context(), app.PlanWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Ref: *ref})
+		out, err := app.PlanWorkspace{Host: host()}.Execute(cmd.Context(), app.PlanWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Ref: *ref, PlanRef: *planRef})
 		if err != nil {
 			return err
 		}
@@ -205,11 +217,27 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	})
 
 	statusCmd := &cobra.Command{
-		Use: "status <milestone>", Short: "state of the milestone and its nodes", Args: args(1),
+		Use: "status [milestone]", Short: "state of the milestone and its nodes; without one, the workspaces of the project", Args: cobra.MaximumNArgs(1),
 	}
 	asJSON := statusCmd.Flags().Bool("json", false, "print JSON, for scripts")
 	follow := statusCmd.Flags().Bool("follow", false, "print the status again at each new event, until the workspace is over or Ctrl-C (with --json: one object per line)")
 	statusCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if len(a) == 0 {
+			if *follow {
+				return usageError{errors.New("--follow needs a milestone")}
+			}
+			items, err := app.ListWorkspaces{Host: host()}.Execute(cmd.Context(), *dir)
+			if err != nil {
+				return err
+			}
+			if *asJSON {
+				enc := json.NewEncoder(stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(items)
+			}
+			printWorkspaces(stdout, items)
+			return nil
+		}
 		if *follow {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -248,25 +276,23 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(reportCmd)
 
-	for _, m := range []struct {
-		use, short string
-		move       app.Move
-	}{
-		{"pause <milestone>", "pause the milestone: no new session, gate or integration", app.Pause},
-		{"resume <milestone>", "resume a paused milestone (kluzo doctor must be green)", app.Resume},
-	} {
-		root.AddCommand(&cobra.Command{
-			Use: m.use, Short: m.short, Args: args(1),
-			RunE: func(cmd *cobra.Command, a []string) error {
-				state, err := app.MoveWorkspace{Host: host()}.Execute(cmd.Context(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: m.move})
-				if err != nil {
-					return err
-				}
-				printf(stdout, "workspace %s: %s\n", a[0], state)
-				return nil
-			},
-		})
+	pause := &cobra.Command{
+		Use: "pause <milestone>", Short: "pause the milestone: no new session, gate or integration", Args: args(1),
 	}
+	pause.RunE = func(cmd *cobra.Command, a []string) error {
+		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Pause})
+	}
+	root.AddCommand(pause)
+	resume := &cobra.Command{
+		Use: "resume <milestone>", Short: "resume a paused milestone (kluzo doctor must be green)", Args: args(1),
+		Long: "Resume a paused milestone. A milestone paused for its budget (see kluzo status) resumes only with --budget, a new budget above what it spent; the increase is journaled with who made it.",
+	}
+	budget := resume.Flags().Float64("budget", 0, "the new budget of the milestone in US$, more than it spent (required after a pause for the budget)")
+	resumeBy := byFlag(resume)
+	resume.RunE = func(cmd *cobra.Command, a []string) error {
+		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Resume, BudgetUSD: *budget, By: *resumeBy})
+	}
+	root.AddCommand(resume)
 	cleanCmd := &cobra.Command{
 		Use: "clean", Short: "remove what Kluzo left on this machine (lists only, unless --yes)", Args: args(0),
 	}
@@ -301,8 +327,19 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 				printf(stdout, "no proposals\n")
 			}
 			for _, p := range items {
-				printf(stdout, "%s  %-9s %-7s #%-5s %s  %s\n", p.ID, p.State, p.Kind, p.Issue, p.Milestone, strings.Join(p.Changes, "; "))
+				printf(stdout, "%s  %-9s %-7s #%-5s %s  %s %s  %s\n", p.ID, p.State, p.Kind, p.Issue, p.Milestone, p.Rule, p.At, strings.Join(p.Changes, "; "))
 			}
+			return nil
+		},
+	})
+	proposal.AddCommand(&cobra.Command{
+		Use: "show <id>", Short: "show a proposal: the rule, file and line of each change, with the lines around it", Args: args(1),
+		RunE: func(cmd *cobra.Command, a []string) error {
+			pr, err := app.ShowProposal{Host: host()}.Execute(cmd.Context(), *dir, a[0])
+			if err != nil {
+				return err
+			}
+			printProposal(stdout, pr)
 			return nil
 		},
 	})
@@ -483,10 +520,53 @@ func printPlan(stdout, stderr io.Writer, out app.PlanWorkspaceOutput) {
 	printf(stdout, "workspace of %s created with %d node(s) in %s\nReview the plan, then run `kluzo approve %s`.\n", out.Milestone, out.Nodes, out.Dir, out.Milestone)
 }
 
+// printWorkspaces prints the workspaces of the project, one per line.
+func printWorkspaces(w io.Writer, items []app.WorkspaceItem) {
+	if len(items) == 0 {
+		printf(w, "no workspaces\n")
+	}
+	for _, it := range items {
+		cost := fmt.Sprintf("US$ %.2f", it.CostUSD)
+		if it.BudgetUSD > 0 {
+			cost += fmt.Sprintf(" of US$ %.2f", it.BudgetUSD)
+		}
+		states := make([]string, 0, len(it.Nodes))
+		for s, n := range it.Nodes {
+			states = append(states, fmt.Sprintf("%s %d", s, n))
+		}
+		slices.Sort(states)
+		printf(w, "%s  %-10s %s  nodes: %s\n", it.Milestone, it.State, cost, strings.Join(states, ", "))
+	}
+}
+
+// printProposal prints a proposal in full for a person.
+func printProposal(w io.Writer, p app.ShownProposal) {
+	printf(w, "proposal %s: %s\nmilestone %s, node #%s %s\n", p.ID, p.State, p.Milestone, p.Issue, p.Title)
+	if p.DecidedBy != "" {
+		printf(w, "decided by %s at %s\n", p.DecidedBy, p.DecidedAt)
+	}
+	if p.WorktreeCleaned {
+		printf(w, "the worktree of the node was cleaned: no lines to show\n")
+	}
+	for _, c := range p.Changes {
+		printf(w, "\nrule: %s\nat: %s\nreason: %s\n", c.Rule, c.At, c.Reason)
+		for _, l := range c.Snippet {
+			printf(w, "  %s\n", l)
+		}
+	}
+}
+
 // printStatus prints the status for a person.
 func printStatus(w io.Writer, s app.StatusOutput) {
-	printf(w, "milestone %s (%s): %s\n", s.Milestone, s.Workspace, s.State)
+	printf(w, "milestone %s (%s): %s", s.Milestone, s.Workspace, s.State)
+	if s.PauseReason != "" {
+		printf(w, " (%s)", s.PauseReason)
+	}
+	printf(w, "\n")
 	printf(w, "branch %s: %s\n", s.Branch, s.BranchOK)
+	if s.PlanSource != "" {
+		printf(w, "plan: %s\n", s.PlanSource)
+	}
 	if s.PR != "" {
 		printf(w, "PR: %s\n", s.PR)
 	}
@@ -533,6 +613,12 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	if r.BudgetUSD > 0 {
 		printf(w, " of US$ %.2f", r.BudgetUSD)
 	}
+	for _, b := range r.BudgetRaises {
+		printf(w, "\nbudget raised by %s at %s: US$ %.2f -> US$ %.2f", b.By, b.At, b.FromUSD, b.USD)
+	}
+	if len(r.BudgetRaises) > 0 {
+		printf(w, "\noriginal budget US$ %.2f", r.OriginalBudgetUSD)
+	}
 	printf(w, "\nnodes:")
 	for _, c := range r.NodesByState {
 		printf(w, " %s %d", c.State, c.Nodes)
@@ -564,6 +650,18 @@ func printReport(w io.Writer, r app.ReportOutput) {
 		}
 	}
 	printCost(w, r.Cost)
+	if len(r.Syncs) > 0 {
+		printf(w, "\nmain synced into the milestone:\n")
+	}
+	for _, s := range r.Syncs {
+		printf(w, "  %s\n", s.Line())
+	}
+	if r.Tag != nil {
+		printf(w, "\ntag %s on %s\n", r.Tag.Tag, r.Tag.SHA)
+	}
+	if len(r.DeletedBranches) > 0 {
+		printf(w, "\nbranches deleted from the remote: %s\n", strings.Join(r.DeletedBranches, ", "))
+	}
 	if len(r.Gates) > 0 {
 		printf(w, "\ngates:\n")
 	}

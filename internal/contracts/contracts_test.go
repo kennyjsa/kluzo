@@ -78,6 +78,10 @@ func TestEventsMatchContract(t *testing.T) {
 		EventAreaDeviation:       AreaDeviation{},
 		EventTestReplaced:        TestReplaced{},
 		EventNodeFlow:            NodeFlow{},
+		EventMilestoneSynced:     MilestoneSynced{},
+		EventMilestoneSyncFailed: MilestoneSyncFailed{},
+		EventMilestoneTagged:     MilestoneTagged{},
+		EventBranchesDeleted:     BranchesDeleted{},
 		EventEffectFailed:        EffectFailed{},
 		EventEffectRetried:       EffectRetried{},
 	}

@@ -72,14 +72,8 @@ func RunSCM(t *testing.T, env Env) {
 		if got, err := scm.PR(ctx, pr.Ref); err != nil || got.Body != "updated body" {
 			t.Errorf("PR after update = %+v, %v", got, err)
 		}
-		if merged, err := scm.IsMerged(ctx, pr.Ref); err != nil || merged {
-			t.Errorf("IsMerged before = %v, %v", merged, err)
-		}
 		env.Merge(t, pr.Ref)
-		if merged, err := scm.IsMerged(ctx, pr.Ref); err != nil || !merged {
-			t.Errorf("IsMerged after = %v, %v", merged, err)
-		}
-		if got, err := scm.PR(ctx, pr.Ref); err != nil || !got.Merged || got.State != "closed" {
+		if got, err := scm.PR(ctx, pr.Ref); err != nil || !got.Merged || got.State != "closed" || got.MergeSHA == "" {
 			t.Errorf("PR after merge = %+v, %v", got, err)
 		}
 		if again, err := scm.OpenPR(ctx, in, env.Prefix+"/pr/1"); err != nil || again.Ref != pr.Ref {

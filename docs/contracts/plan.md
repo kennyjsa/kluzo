@@ -12,6 +12,9 @@ approved_by: kennyjsa
 approved_at: 2026-11-05T14:02:11.000Z
 profile: default
 
+tag: v2.0.0                     # opcional: tag anotada no merge commit da milestone na main
+tag_message: Agenda 2.0         # opcional: mensagem da tag (padrão: o nome da tag)
+
 budget:
   usd: 38
 
@@ -59,6 +62,8 @@ new_issues: []                  # issues criadas na aprovação, já com número
 ```
 
 Regras:
+- `tag` e `tag_message` são opcionais (`tag_message` exige `tag`). O `kluzo plan` valida que `tag` é um nome de tag git válido e que o remoto do tracker ainda não tem uma tag com esse nome; os dois casos são problema do plano.
+- **Fechamento:** ao detectar o merge da milestone na `main`, com `tag` no plano, o Kluzo cria a tag anotada no merge commit e a envia ao remoto, pelo git com o token do bot (efeito `git.tag_milestone`). Tag já existente no mesmo commit conta como feita; em outro commit é erro e notificação, sem sobrescrever. No mesmo momento, o `cleanup.workspace` apaga do remoto a branch da milestone e as branches de nó que restarem (só as do workspace; a do PR de plano fica); branch ausente conta como feita. Sem `tag`, só a limpeza acontece. Os dois efeitos são idempotentes pelo outbox e entram nos eventos `milestone.tagged` e `milestone.branches_deleted` e no `kluzo report`.
 - Todo nó tem ao menos um critério em `acceptance`. Os ids `AC1..n` seguem a ordem da lista e ficam estáveis enquanto o `plan_version` não mudar. Na v0.1, o plano escrito à mão copia os critérios da issue; a partir da v0.3, o planner os extrai.
 - Toda issue **aberta** da milestone no tracker deve estar no plano, ou ser marcada como fora com `excluded: true`. Isso impede que uma issue seja esquecida. Uma issue fechada fica fora do plano sem precisar ser listada; um nó do plano que aponta para uma issue fechada é erro.
 - Dependência de uma issue fechada conta como satisfeita, e a aresta é ignorada. Dependência de uma issue aberta marcada `excluded` é erro: ela nunca seria integrada.
@@ -74,3 +79,13 @@ Regras:
 - As arestas `conflict` não são escritas no plano. Elas são derivadas das áreas (ADR 0011).
 - O grafo de `blocks` + `contract` não pode ter ciclos.
 - O caminho crítico é calculado pela soma das estimativas de tempo, ou pela contagem de nós quando não há estimativa. Ele é recalculado a cada transição.
+
+## Ler o plano de uma ref
+
+`kluzo plan <milestone> --plan-ref <ref>` lê `.kluzo/plans/<milestone>.yaml` de `<ref>` em vez do checkout, para que o plano chegue ao runner sem esperar o merge na `main`. `<ref>` é uma branch ou um SHA completo do repositório do tracker do projeto; o git do Kluzo busca a ref do remoto (com o token do bot), sem mover branch nem tocar o checkout. A configuração do projeto (`.kluzo/kluzo.yaml` e os papéis) continua vindo do checkout. Sem `--plan-ref`, nada muda. (A opção `--ref` já escolhe a milestone entre títulos repetidos.)
+
+- Ref inexistente ou sem o arquivo do plano sai com 2 e uma mensagem que nomeia a ref e o remoto; nenhum workspace é criado.
+- O `workspace.created` grava `plan_source`: `ref`, `sha` (o commit a que a ref resolveu) e `hash` (sha256 do arquivo). O Kluzo guarda uma cópia do arquivo em `plan.yaml` no workspace.
+- `kluzo approve` e `kluzo run` leem essa cópia, depois de conferir o hash do journal; uma cópia alterada não é aprovada. Se a ref andar depois do `plan`, o run usa o que foi planejado e aprovado.
+- Um novo `kluzo plan --plan-ref` só é possível num workspace novo (a regra de workspace existente não muda) e exige novo `kluzo approve`.
+- `kluzo status` e o corpo do PR milestone → `main` mostram a origem: `<ref> @ <sha12> (sha256 <hash12>)`.

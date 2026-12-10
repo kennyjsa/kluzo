@@ -38,17 +38,28 @@ const (
 
 // ReportOutput is the JSON of kluzo report --json (F29).
 type ReportOutput struct {
-	Milestone       string        `json:"milestone"`
-	Workspace       string        `json:"workspace"`
-	State           string        `json:"state"`
-	StartedAt       string        `json:"started_at"`
-	EndedAt         string        `json:"ended_at"`
-	DurationSeconds int64         `json:"duration_seconds"`
-	CostUSD         float64       `json:"cost_usd"`
-	BudgetUSD       float64       `json:"budget_usd"`
-	NodesByState    []ReportCount `json:"nodes_by_state"`
-	Nodes           []ReportNode  `json:"nodes"`
-	Gates           []ReportGate  `json:"gates"`
+	Milestone       string  `json:"milestone"`
+	Workspace       string  `json:"workspace"`
+	State           string  `json:"state"`
+	StartedAt       string  `json:"started_at"`
+	EndedAt         string  `json:"ended_at"`
+	DurationSeconds int64   `json:"duration_seconds"`
+	CostUSD         float64 `json:"cost_usd"`
+	BudgetUSD       float64 `json:"budget_usd"`
+	// OriginalBudgetUSD is the budget of the plan; BudgetRaises each increase
+	// that came with a resume, oldest first.
+	OriginalBudgetUSD float64             `json:"original_budget_usd"`
+	BudgetRaises      []ReportBudgetRaise `json:"budget_raises"`
+	NodesByState      []ReportCount       `json:"nodes_by_state"`
+	Nodes             []ReportNode        `json:"nodes"`
+	Gates             []ReportGate        `json:"gates"`
+	// Syncs are the times main entered the milestone branch, oldest first.
+	Syncs []contracts.MilestoneSynced `json:"syncs"`
+	// Tag is the tag put on the merge commit of the milestone; absent when
+	// the plan has none or it is not done.
+	Tag *contracts.MilestoneTagged `json:"tag,omitempty"`
+	// DeletedBranches are the branches the closing deleted from the remote.
+	DeletedBranches []string `json:"deleted_branches"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
@@ -56,6 +67,14 @@ type ReportOutput struct {
 	// journal; absent otherwise.
 	MigratedFrom int `json:"migrated_from,omitempty"`
 	MigratedTo   int `json:"migrated_to,omitempty"`
+}
+
+// ReportBudgetRaise is an increase of the budget of the milestone.
+type ReportBudgetRaise struct {
+	At      string  `json:"at"`
+	By      string  `json:"by"`
+	FromUSD float64 `json:"from_usd"`
+	USD     float64 `json:"usd"`
 }
 
 // ReportCount is the number of nodes in a state.
@@ -172,7 +191,8 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	w := snap.Workspace
 	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
 		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
-		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}}
+		OriginalBudgetUSD: config.USD(w.BudgetUSDMicros), BudgetRaises: []ReportBudgetRaise{},
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}}
 	var start, end time.Time
 	if len(events) > 0 {
 		start, end = events[0].TS, events[len(events)-1].TS
@@ -182,6 +202,19 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 			start = e.TS
 			break
 		}
+	}
+	for _, e := range events {
+		if e.Kind != contracts.EventBudgetRaised {
+			continue
+		}
+		var p contracts.BudgetRaised
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return out, fmt.Errorf("event %s: %w", e.ID, err)
+		}
+		if len(out.BudgetRaises) == 0 {
+			out.OriginalBudgetUSD = config.USD(p.FromUSDMicros)
+		}
+		out.BudgetRaises = append(out.BudgetRaises, ReportBudgetRaise{At: formatReportTS(e.TS), By: p.By, FromUSD: config.USD(p.FromUSDMicros), USD: config.USD(p.USDMicros)})
 	}
 	out.StartedAt, out.EndedAt, out.DurationSeconds = formatReportTS(start), formatReportTS(end), int64(end.Sub(start).Seconds())
 
@@ -206,6 +239,18 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
 		return out, err
 	}
+	if out.Syncs, err = store.MilestoneSyncs(events); err != nil {
+		return out, err
+	}
+	if out.Syncs == nil {
+		out.Syncs = []contracts.MilestoneSynced{}
+	}
+	tag, deleted, err := store.MilestoneClosing(events)
+	if err != nil {
+		return out, err
+	}
+	out.Tag = tag
+	out.DeletedBranches = append(out.DeletedBranches, deleted...)
 	return out, addCost(&out, snap, events)
 }
 

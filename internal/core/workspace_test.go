@@ -22,6 +22,8 @@ func TestNextWorkspace(t *testing.T) {
 		{WorkspaceApproved, TriggerMilestoneFailed, WorkspacePaused, false},
 		{WorkspaceRunning, TriggerMilestoneFailed, WorkspacePaused, false},
 		{WorkspaceRunning, TriggerPause, WorkspacePaused, false},
+		{WorkspaceRunning, TriggerBudget, WorkspacePaused, false},
+		{WorkspacePaused, TriggerBudget, WorkspacePaused, true},
 		{WorkspacePaused, TriggerResume, WorkspaceRunning, false},
 		{WorkspaceRunning, TriggerAllIntegrated, WorkspaceClosing, false},
 		{WorkspaceClosing, TriggerClosingDone, WorkspaceReadyToMerge, false},
@@ -70,6 +72,7 @@ func TestWorkspaceEffects(t *testing.T) {
 		{WorkspacePaused, WorkspaceRunning, TriggerResume, MilestonePending, ""},
 		{WorkspaceApproved, WorkspaceRunning, TriggerStart, MilestoneDone, ""},
 		{WorkspaceRunning, WorkspacePaused, TriggerPause, MilestoneDone, ""},
+		{WorkspaceRunning, WorkspacePaused, TriggerBudget, MilestoneDone, ""},
 		{WorkspaceClosing, WorkspaceReadyToMerge, TriggerClosingDone, MilestoneDone, ""},
 		{WorkspaceMerged, WorkspaceArchived, TriggerArchive, MilestoneDone, ""},
 	} {
@@ -107,8 +110,8 @@ func TestMilestoneGate(t *testing.T) {
 		if got != tt.trigger || ok != (tt.trigger != "") {
 			t.Errorf("%s, milestone %s: trigger %q %v, want %q", tt.ws, tt.m, got, ok, tt.trigger)
 		}
-		if d := Dispatching(tt.ws, tt.m); d != tt.dispatch {
-			t.Errorf("%s, milestone %s: dispatching %v", tt.ws, tt.m, d)
+		if d := WorkOf(tt.ws, tt.m, ""); (d == WorkAll) != tt.dispatch {
+			t.Errorf("%s, milestone %s: work %v", tt.ws, tt.m, d)
 		}
 		if ok {
 			if _, err := NextWorkspace(tt.ws, got); err != nil {
@@ -156,6 +159,85 @@ func TestWorkspaceEffectsCloseMilestone(t *testing.T) {
 		}
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: effects = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// A merged workspace tags the merge commit when the plan has a tag, before the
+// cleanup, whether or not the milestone closes; without a tag only the cleanup
+// of the branches happens (a cancelled workspace never tags).
+func TestWorkspaceEffectsTag(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		to    WorkspaceState
+		tag   string
+		nodes []NodeState
+		want  []EffectKind
+	}{
+		{"tag", WorkspaceMerged, "v1.0.0", []NodeState{NodeIntegrated}, []EffectKind{EffectTagMilestone, EffectCloseMilestone, EffectCleanupWorkspace}},
+		{"tag with a cancelled node", WorkspaceMerged, "v1.0.0", []NodeState{NodeIntegrated, NodeCancelled}, []EffectKind{EffectTagMilestone, EffectCleanupWorkspace}},
+		{"no tag", WorkspaceMerged, "", []NodeState{NodeIntegrated}, []EffectKind{EffectCloseMilestone, EffectCleanupWorkspace}},
+		{"cancelled", WorkspaceCancelled, "v1.0.0", []NodeState{NodeIntegrated}, []EffectKind{EffectCleanupWorkspace}},
+	} {
+		effects := WorkspaceEffects(WorkspaceMove{From: WorkspaceReadyToMerge, To: tt.to, Trigger: TriggerMergedToMain, Milestone: MilestoneDone,
+			Nodes: tt.nodes, Tag: tt.tag, TagMessage: "Release", MergeSHA: "abc"})
+		var got []EffectKind
+		for _, e := range effects {
+			got = append(got, e.Kind)
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: effects = %v, want %v", tt.name, got, tt.want)
+		}
+		if tt.tag != "" && tt.to == WorkspaceMerged {
+			if e := effects[0]; e.Title != "v1.0.0" || e.Body != "Release" || e.Ref != "abc" || e.Key != "tag" {
+				t.Errorf("%s: tag effect = %+v", tt.name, e)
+			}
+		}
+	}
+}
+
+// A milestone paused for its budget starts no session and no review round,
+// and its gates and integration go on; a person's pause stops all of it.
+func TestWorkOfBudgetPause(t *testing.T) {
+	for _, tt := range []struct {
+		ws      WorkspaceState
+		m       MilestoneState
+		reason  PauseReason
+		work    Work
+		session bool
+		gates   bool
+		keeps   bool
+	}{
+		{WorkspaceRunning, MilestoneDone, "", WorkAll, true, true, true},
+		{WorkspacePaused, MilestoneDone, PauseBudget, WorkFinish, false, true, true},
+		{WorkspacePaused, MilestoneDone, PauseReason(TriggerPause), WorkNone, false, false, false},
+		{WorkspacePaused, MilestoneFailed, PauseBudget, WorkNone, false, false, true},
+		{WorkspaceClosing, MilestoneDone, "", WorkNone, false, false, false},
+	} {
+		w := WorkOf(tt.ws, tt.m, tt.reason)
+		if w != tt.work {
+			t.Errorf("%s/%s/%q: work %v, want %v", tt.ws, tt.m, tt.reason, w, tt.work)
+		}
+		if w.Allows(EffectSession) != tt.session || w.Allows(EffectGates) != tt.gates || w.Allows(EffectMerge) != tt.gates || w.Allows(EffectRebase) != tt.gates {
+			t.Errorf("%s/%s/%q: allows session %v gates %v", tt.ws, tt.m, tt.reason, w.Allows(EffectSession), w.Allows(EffectGates))
+		}
+		if !w.Allows(EffectNotify) {
+			t.Errorf("%s/%s/%q: a notification is held", tt.ws, tt.m, tt.reason)
+		}
+		if k := KeepsSessions(tt.ws, tt.reason); k != tt.keeps {
+			t.Errorf("%s/%q: keeps sessions %v, want %v", tt.ws, tt.reason, k, tt.keeps)
+		}
+	}
+}
+
+// The budget is reached at the limit, not before; no budget never is.
+func TestBudgetReached(t *testing.T) {
+	for _, tt := range []struct {
+		spent, limit int64
+		want         bool
+	}{{99, 100, false}, {100, 100, true}, {101, 100, true}, {500, 0, false}} {
+		if got := BudgetReached(tt.spent, tt.limit); got != tt.want {
+			t.Errorf("BudgetReached(%d, %d) = %v", tt.spent, tt.limit, got)
 		}
 	}
 }

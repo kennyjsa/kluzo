@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -158,6 +157,10 @@ type Place struct {
 	Milestone string // the title of the milestone
 }
 
+// PlanCopy is the copy of the plan kept in the workspace when kluzo plan read
+// it from a git ref.
+func (p Place) PlanCopy() string { return filepath.Join(p.Dir, "plan.yaml") }
+
 // DB is the journal of the workspace.
 func (p Place) DB() string { return supervisor.Layout{Dir: p.Dir}.DB() }
 
@@ -255,15 +258,11 @@ func openWith(ctx context.Context, h Host, configDir, milestone string, openDB f
 
 // created reads the workspace.created of the workspace.
 func (o *opened) created(ctx context.Context) (contracts.WorkspaceCreated, error) {
-	var c contracts.WorkspaceCreated
-	evs, err := o.db.Events(ctx, 0, 1)
-	if err != nil {
-		return c, err
+	c, err := o.db.Created(ctx)
+	if errors.Is(err, store.ErrNoCreated) {
+		err = fmt.Errorf("%w: %w", ErrNoWorkspace, err)
 	}
-	if len(evs) == 0 || evs[0].Kind != contracts.EventWorkspaceCreated {
-		return c, fmt.Errorf("%w: the journal does not start with workspace.created", ErrNoWorkspace)
-	}
-	return c, json.Unmarshal(evs[0].Payload, &c)
+	return c, err
 }
 
 // requireDoctor fails with ErrDoctor unless kluzo doctor is green, before
@@ -313,6 +312,11 @@ type MoveWorkspaceInput struct {
 	ConfigDir string
 	Milestone string
 	Move      Move
+	// BudgetUSD is the new budget of the milestone, with a resume; 0 keeps
+	// it. A workspace paused for its budget resumes only with one.
+	BudgetUSD float64
+	// By is who resumes, a login of tracker.operators; empty: the only operator.
+	By string
 }
 
 // Execute applies the trigger. A resume first needs a green doctor.
@@ -331,11 +335,20 @@ func (u MoveWorkspace) Execute(ctx context.Context, in MoveWorkspaceInput) (core
 		return o.snap.Workspace.State, fmt.Errorf("the workspace is %s: %w", o.snap.Workspace.State, err)
 	}
 	if in.Move == Resume {
+		by := ""
+		if in.BudgetUSD != 0 {
+			var err error
+			if by, err = operator(o.project, in.By); err != nil {
+				return o.snap.Workspace.State, err
+			}
+		}
 		if err := requireDoctor(ctx, h, u.Doctor, in.ConfigDir, "resuming"); err != nil {
 			return o.snap.Workspace.State, err
 		}
-	}
-	if err := supervisor.MoveWorkspace(ctx, o.db, h.IDs, h.Clock, trigger); err != nil {
+		if err := supervisor.ResumeWorkspace(ctx, o.db, h.IDs, h.Clock, supervisor.Resumption{BudgetUSDMicros: config.USDMicros(in.BudgetUSD), By: by}); err != nil {
+			return o.snap.Workspace.State, err
+		}
+	} else if err := supervisor.MoveWorkspace(ctx, o.db, h.IDs, h.Clock, trigger); err != nil {
 		return o.snap.Workspace.State, err
 	}
 	snap, err := o.db.Snapshot(ctx)

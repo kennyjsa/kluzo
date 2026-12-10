@@ -47,6 +47,10 @@ func reportJournal() []store.Event {
 		add(2+i, contracts.EventNodeAdded, n, "", contracts.NodeAdded{IssueRef: string(rune('1' + i)), Title: "Node " + n, Areas: []string{"app"}})
 	}
 	add(10, contracts.EventPlanApproved, "", "", contracts.PlanApproved{PlanVersion: 1, By: "ana"})
+	add(15, contracts.EventMilestoneSynced, "", "", contracts.MilestoneSynced{BeforeSHA: "b1b1b1b2", AfterSHA: "a2a2a2a3", MainSHA: "c3c3c3c4"})
+	add(16, contracts.EventMilestoneTagged, "", "", contracts.MilestoneTagged{Tag: "v1.0.0", SHA: "d4d4d4d5"})
+	add(17, contracts.EventBranchesDeleted, "", "", contracts.BranchesDeleted{Branches: []string{"issue/1-a", "milestone/v1"}})
+	add(18, contracts.EventBudgetRaised, "", "", contracts.BudgetRaised{FromUSDMicros: 10_000_000, USDMicros: 20_000_000, By: "ana"})
 	tr(20, "n1", "planned", "ready", "deps_satisfied", 0, 0, "", "")
 	tr(30, "n1", "ready", "running", "dispatched", 1, 0, "", "")
 	tr(130, "n1", "running", "in_review", "implementer_done", 1, 0, "", "")
@@ -263,7 +267,7 @@ func TestReportReadsAnOlderJournalThroughACopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Workspace != "ws_1" || len(out.Nodes) != 3 || out.MigratedFrom != 7 || out.MigratedTo != 8 {
+	if out.Workspace != "ws_1" || len(out.Nodes) != 3 || out.MigratedFrom != 7 || out.MigratedTo != 9 {
 		t.Errorf("report = %+v", out)
 	}
 	b, err := os.ReadFile(path)
@@ -311,7 +315,7 @@ func TestReportRefusesANewerJournal(t *testing.T) {
 	e := newWorkspaceEnv(t)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	oldJournal(t, e, 8)
+	oldJournal(t, e, 9)
 	p, _ := project(e.dir)
 	pl, _ := place(e.host.Env, p, e.dir, "v1")
 	storetest.AddMigration(t, pl.DB(), 99)
@@ -319,7 +323,7 @@ func TestReportRefusesANewerJournal(t *testing.T) {
 	if !errors.Is(err, store.ErrFutureSchema) || !errors.Is(err, store.ErrSchema) {
 		t.Fatalf("err = %v", err)
 	}
-	if want := "database schema differs from this binary: database schema is newer than this binary: database at version 99, binary at 8"; !strings.HasSuffix(err.Error(), want) {
+	if want := "database schema differs from this binary: database schema is newer than this binary: database at version 99, binary at 9"; !strings.HasSuffix(err.Error(), want) {
 		t.Errorf("message = %q", err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {

@@ -1,6 +1,9 @@
 package contracts
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // Journal event kinds the store projects (docs/contracts/events.md). The other
 // kinds (session, tool, gate…) go to the journal untouched until a projection
@@ -26,11 +29,16 @@ const (
 
 // Journal-only kinds the supervisor writes.
 const (
-	EventMergeRebased    = "merge.rebased"
-	EventMergeFreshness  = "merge.freshness"
-	EventEffectFailed    = "effect.failed"
-	EventEffectRetried   = "effect.retried"
-	EventBudgetAlert     = "budget.alert"
+	EventMergeRebased   = "merge.rebased"
+	EventMergeFreshness = "merge.freshness"
+	EventEffectFailed   = "effect.failed"
+	EventEffectRetried  = "effect.retried"
+	EventBudgetAlert    = "budget.alert"
+	// EventBudgetExhausted records the pause of the workspace when the cost
+	// of the milestone reached its budget; EventBudgetRaised, the person who
+	// raised the budget to resume it.
+	EventBudgetExhausted = "budget.exhausted"
+	EventBudgetRaised    = "budget.raised"
 	EventSessionStalled  = "session.stalled"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
@@ -38,7 +46,63 @@ const (
 	// EventTestReplaced records the tests an attempt renamed or rewrote in a
 	// test file it kept, and those that moved to another (ADR 0027).
 	EventTestReplaced = "guard.test_replaced"
+	// EventMilestoneSynced records main merged into the milestone branch
+	// between two integrations, and EventMilestoneSyncFailed the sync that
+	// paused the workspace (ADR 0003).
+	EventMilestoneSynced     = "milestone.synced"
+	EventMilestoneSyncFailed = "milestone.sync_failed"
+	// EventMilestoneTagged records the annotated tag of the plan on the merge
+	// commit of the milestone, and EventBranchesDeleted the branches the
+	// closing deleted from the remote.
+	EventMilestoneTagged = "milestone.tagged"
+	EventBranchesDeleted = "milestone.branches_deleted"
 )
+
+// MilestoneTagged is the payload of milestone.tagged: the tag is on the remote,
+// at the commit sha (the merge commit of the milestone on main).
+type MilestoneTagged struct {
+	Tag string `json:"tag"`
+	SHA string `json:"sha"`
+}
+
+// BranchesDeleted is the payload of milestone.branches_deleted: the branches
+// of the workspace this closing deleted from the remote; one already absent is
+// not listed.
+type BranchesDeleted struct {
+	Branches []string `json:"branches"`
+}
+
+// Causes of milestone.sync_failed.
+const (
+	SyncConflict = "conflict"
+	SyncGates    = "gates"
+)
+
+// MilestoneSynced is the payload of milestone.synced: the milestone branch
+// went from before_sha to after_sha, the merge commit of main_sha.
+type MilestoneSynced struct {
+	BeforeSHA string `json:"before_sha"`
+	AfterSHA  string `json:"after_sha"`
+	MainSHA   string `json:"main_sha"`
+}
+
+// Line says the sync for a person: the main commit and the branch before and
+// after, each by its first 7 characters.
+func (s MilestoneSynced) Line() string {
+	sha7 := func(sha string) string { return sha[:min(len(sha), 7)] }
+	return "sync main " + sha7(s.MainSHA) + ": milestone " + sha7(s.BeforeSHA) + " -> " + sha7(s.AfterSHA)
+}
+
+// MilestoneSyncFailed is the payload of milestone.sync_failed: main_sha could
+// not be merged (cause SyncConflict, with the files in conflict) or the gates
+// were red after the merge (cause SyncGates, with the gates in detail). The
+// milestone branch was not touched.
+type MilestoneSyncFailed struct {
+	MainSHA string   `json:"main_sha"`
+	Cause   string   `json:"cause"`
+	Files   []string `json:"files,omitempty"`
+	Detail  string   `json:"detail,omitempty"`
+}
 
 // PlanApproved is the payload of plan.approved.
 type PlanApproved struct {
@@ -84,6 +148,22 @@ type BudgetAlert struct {
 	LimitUSDMicros int64  `json:"limit_usd_micros"`
 }
 
+// BudgetExhausted is the payload of budget.exhausted: what the milestone
+// spent, its budget, and the issues of the nodes that wait for a session.
+type BudgetExhausted struct {
+	SpentUSDMicros int64    `json:"spent_usd_micros"`
+	LimitUSDMicros int64    `json:"limit_usd_micros"`
+	Stopped        []string `json:"stopped"`
+}
+
+// BudgetRaised is the payload of budget.raised: the budget before and after,
+// and who raised it (a login of tracker.operators).
+type BudgetRaised struct {
+	FromUSDMicros int64  `json:"from_usd_micros"`
+	USDMicros     int64  `json:"usd_micros"`
+	By            string `json:"by"`
+}
+
 // SessionStalled is the payload of session.stalled: the session got no event
 // from the harness for IdleMS; LastKind is the kind of the last one.
 type SessionStalled struct {
@@ -102,6 +182,23 @@ type WorkspaceCreated struct {
 	// MilestoneRef is the milestone in the tracker (its number on GitHub),
 	// which the approval reads the plan's graph from again.
 	MilestoneRef string `json:"milestone_ref,omitempty"`
+	// PlanSource says where the plan came from when kluzo plan read it from a
+	// git ref; nil when it came from the checkout.
+	PlanSource *PlanSource `json:"plan_source,omitempty"`
+}
+
+// PlanSource is the origin of a plan read from a git ref: the ref asked for,
+// the commit it resolved to and the sha256 of the plan file, which kluzo
+// approve checks against the copy kept in the workspace.
+type PlanSource struct {
+	Ref  string `json:"ref"`
+	SHA  string `json:"sha"`
+	Hash string `json:"hash"`
+}
+
+// String is the origin in one line, for kluzo status and the PR.
+func (s PlanSource) String() string {
+	return fmt.Sprintf("%s @ %s (sha256 %s)", s.Ref, s.SHA[:min(len(s.SHA), 12)], s.Hash[:min(len(s.Hash), 12)])
 }
 
 // WorkspaceTransition is the payload of workspace.transition.

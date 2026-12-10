@@ -7,6 +7,15 @@
   "duration_seconds": 540,
   "cost_usd": 2.5,
   "budget_usd": 10,
+  "original_budget_usd": 10,
+  "budget_raises": [
+    {
+      "at": "2026-11-08T12:00:18Z",
+      "by": "ana",
+      "from_usd": 10,
+      "usd": 20
+    }
+  ],
   "nodes_by_state": [
     {
       "state": "planned",
@@ -196,6 +205,21 @@
       "failures": 0,
       "avg_seconds": 0
     }
+  ],
+  "syncs": [
+    {
+      "before_sha": "b1b1b1b2",
+      "after_sha": "a2a2a2a3",
+      "main_sha": "c3c3c3c4"
+    }
+  ],
+  "tag": {
+    "tag": "v1.0.0",
+    "sha": "d4d4d4d5"
+  },
+  "deleted_branches": [
+    "issue/1-a",
+    "milestone/v1"
   ],
   "cost": {
     "by_role": [

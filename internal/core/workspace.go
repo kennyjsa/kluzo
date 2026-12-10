@@ -57,14 +57,16 @@ const (
 	// local and the remote milestone branch diverged).
 	TriggerMilestoneFailed WorkspaceTrigger = "milestone_failed"
 	TriggerPause           WorkspaceTrigger = "pause"
-	TriggerResume          WorkspaceTrigger = "resume"
-	TriggerAllIntegrated   WorkspaceTrigger = "all_integrated"
-	TriggerClosingDone     WorkspaceTrigger = "closing_done"
-	TriggerE2EFailed       WorkspaceTrigger = "e2e_failed"
-	TriggerMergedToMain    WorkspaceTrigger = "merged_to_main"
-	TriggerArchive         WorkspaceTrigger = "archive"
-	TriggerCancelAll       WorkspaceTrigger = "cancel"
-	TriggerFatal           WorkspaceTrigger = "fatal"
+	// TriggerBudget: the cost of the milestone reached its budget.
+	TriggerBudget        WorkspaceTrigger = "budget"
+	TriggerResume        WorkspaceTrigger = "resume"
+	TriggerAllIntegrated WorkspaceTrigger = "all_integrated"
+	TriggerClosingDone   WorkspaceTrigger = "closing_done"
+	TriggerE2EFailed     WorkspaceTrigger = "e2e_failed"
+	TriggerMergedToMain  WorkspaceTrigger = "merged_to_main"
+	TriggerArchive       WorkspaceTrigger = "archive"
+	TriggerCancelAll     WorkspaceTrigger = "cancel"
+	TriggerFatal         WorkspaceTrigger = "fatal"
 )
 
 type workspaceEdge struct {
@@ -85,6 +87,7 @@ var workspaceTable = []workspaceEdge{
 	{WorkspaceApproved, TriggerMilestoneFailed, WorkspacePaused},
 	{WorkspaceRunning, TriggerMilestoneFailed, WorkspacePaused},
 	{WorkspaceRunning, TriggerPause, WorkspacePaused},
+	{WorkspaceRunning, TriggerBudget, WorkspacePaused},
 	{WorkspacePaused, TriggerResume, WorkspaceRunning},
 	{WorkspaceRunning, TriggerAllIntegrated, WorkspaceClosing},
 	{WorkspaceClosing, TriggerClosingDone, WorkspaceReadyToMerge},
@@ -123,6 +126,9 @@ const (
 	EffectCommitPlan       EffectKind = "git.plan"
 	EffectOpenPR           EffectKind = "scm.open_pr"
 	EffectCleanupWorkspace EffectKind = "cleanup.workspace"
+	// EffectTagMilestone creates the annotated tag of the plan on the merge
+	// commit of the milestone and sends it to the remote.
+	EffectTagMilestone EffectKind = "git.tag_milestone"
 	// EffectCloseMilestone closes the milestone of the tracker once the merge
 	// on main delivered every node.
 	EffectCloseMilestone EffectKind = "tracker.close_milestone"
@@ -156,11 +162,73 @@ func MilestoneTrigger(ws WorkspaceState, m MilestoneState) (WorkspaceTrigger, bo
 	return "", false
 }
 
-// Dispatching reports whether the scheduler may dispatch work on nodes:
-// sessions, gates and the integration only run in a running workspace whose
-// milestone branch is ready.
-func Dispatching(ws WorkspaceState, m MilestoneState) bool {
-	return ws == WorkspaceRunning && m == MilestoneDone
+// PauseReason is why a workspace is paused: the trigger that paused it.
+type PauseReason string
+
+// PauseBudget is the pause of a milestone whose cost reached its budget.
+const PauseBudget PauseReason = PauseReason(TriggerBudget)
+
+// Work is the work on nodes the scheduler may start.
+type Work int
+
+// The work a workspace allows.
+const (
+	// WorkNone: nothing starts (not running, or the milestone branch is not ready).
+	WorkNone Work = iota
+	// WorkFinish: the milestone is paused for its budget; no session starts,
+	// but the gates and the integration of the nodes already reviewed go on.
+	WorkFinish
+	// WorkAll: a running workspace whose milestone branch is ready.
+	WorkAll
+)
+
+// WorkOf is the work the scheduler may start: sessions, gates and the
+// integration only run in a running workspace whose milestone branch is
+// ready; a workspace paused for its budget keeps the gates and the
+// integration.
+func WorkOf(ws WorkspaceState, m MilestoneState, reason PauseReason) Work {
+	switch {
+	case m != MilestoneDone:
+		return WorkNone
+	case ws == WorkspaceRunning:
+		return WorkAll
+	case ws == WorkspacePaused && reason == PauseBudget:
+		return WorkFinish
+	}
+	return WorkNone
+}
+
+// Allows reports whether the work lets an effect of kind k start. Only a
+// session needs WorkAll; the gates and the integration need WorkFinish.
+func (w Work) Allows(k EffectKind) bool {
+	switch k {
+	case EffectSession:
+		return w == WorkAll
+	case EffectGates, EffectRebase, EffectMerge:
+		return w >= WorkFinish
+	}
+	return true
+}
+
+// KeepsSessions reports whether the sessions already running go on: in a
+// running workspace and in one paused for its budget.
+func KeepsSessions(ws WorkspaceState, reason PauseReason) bool {
+	return ws == WorkspaceRunning || ws == WorkspacePaused && reason == PauseBudget
+}
+
+// BudgetReached reports whether the cost reached the budget of the
+// milestone; a milestone without a budget never does.
+func BudgetReached(spent, limit int64) bool { return limit > 0 && spent >= limit }
+
+// StoppedByBudget reports whether a node in state s waits for a session that
+// the pause for the budget holds back; a node in the gates or the
+// integration goes on.
+func StoppedByBudget(s NodeState) bool {
+	switch s {
+	case NodePlanned, NodeReady, NodeRunning, NodeInReview:
+		return true
+	}
+	return false
 }
 
 // WorkspaceMove is a workspace transition, with the state of the milestone
@@ -170,6 +238,9 @@ type WorkspaceMove struct {
 	Trigger   WorkspaceTrigger
 	Milestone MilestoneState
 	Nodes     []NodeState // the nodes of the workspace when it moves
+	// Tag and TagMessage are the tag of the plan, and MergeSHA the commit the
+	// merge on main made: a merged workspace tags it when Tag is set.
+	Tag, TagMessage, MergeSHA string
 }
 
 // WorkspaceEffects are the effects of a workspace transition: the creation
@@ -178,7 +249,8 @@ type WorkspaceMove struct {
 // milestone → main (v0.1: no E2E and no report), and a workspace merged or
 // cancelled is cleaned up (ADR 0025). A merged workspace whose nodes are all
 // integrated also closes the milestone in the tracker; with a cancelled node
-// the milestone keeps an open issue and stays open.
+// the milestone keeps an open issue and stays open. A merged workspace whose
+// plan has a tag also tags the merge commit, before the cleanup.
 func WorkspaceEffects(m WorkspaceMove) []Effect {
 	switch {
 	case m.From == WorkspaceNone:
@@ -190,12 +262,24 @@ func WorkspaceEffects(m WorkspaceMove) []Effect {
 			Body: "The local and the remote milestone branch diverged. Reconcile them, then resume: the branch is checked again before any node is dispatched."}}
 	case m.To == WorkspaceClosing:
 		return []Effect{{Kind: EffectOpenPR, Key: "pr"}}
-	case m.To == WorkspaceMerged && !slices.Contains(m.Nodes, NodeCancelled) && AllIntegrated(m.Nodes):
-		return []Effect{{Kind: EffectCloseMilestone, Key: "close_milestone"}, {Kind: EffectCleanupWorkspace, Key: "cleanup"}}
-	case m.To == WorkspaceMerged, m.To == WorkspaceCancelled:
+	case m.To == WorkspaceMerged:
+		return mergedEffects(m)
+	case m.To == WorkspaceCancelled:
 		return []Effect{{Kind: EffectCleanupWorkspace, Key: "cleanup"}}
 	}
 	return nil
+}
+
+// mergedEffects are the effects of the merge of the milestone on main.
+func mergedEffects(m WorkspaceMove) []Effect {
+	var out []Effect
+	if m.Tag != "" {
+		out = append(out, Effect{Kind: EffectTagMilestone, Key: "tag", Title: m.Tag, Body: m.TagMessage, Ref: m.MergeSHA})
+	}
+	if !slices.Contains(m.Nodes, NodeCancelled) && AllIntegrated(m.Nodes) {
+		out = append(out, Effect{Kind: EffectCloseMilestone, Key: "close_milestone"})
+	}
+	return append(out, Effect{Kind: EffectCleanupWorkspace, Key: "cleanup"})
 }
 
 // AllIntegrated reports whether the workspace can close: every node

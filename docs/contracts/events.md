@@ -27,7 +27,7 @@ Um único formato de evento serve para três coisas:
 
 | `kind` | Payload |
 |---|---|
-| `workspace.created` | `{id, branch, base_sha, profile?, budget_usd_micros?, milestone_ref?}` (dados iniciais; o estado nasce vazio e a transição `create` o leva a `refining`) |
+| `workspace.created` | `{id, branch, base_sha, profile?, budget_usd_micros?, milestone_ref?, plan_source?}` (`plan_source` = `{ref, sha, hash}` quando o plano veio de `kluzo plan --plan-ref`; dados iniciais; o estado nasce vazio e a transição `create` o leva a `refining`) |
 | `workspace.transition` | `{from, to, reason}` |
 | `node.added` | `{issue_ref, title, areas, budget}` (o nó nasce `planned`; o id vai no `node` do envelope) |
 | `node.transition` | `{from, to, reason, attempt, round, blocked_reason?, detail?}` (`detail`: o motivo para uma pessoa; sempre presente na ida para `blocked` ou `failed` — o finding ou critério, a causa da sessão com o trecho do erro, o gate, a adulteração — e no cancelamento, com quem cancelou e o motivo anterior) |
@@ -41,13 +41,18 @@ Um único formato de evento serve para três coisas:
 | `merge.freshness` | `{reviewed_sha, tip_sha, rerun: bool}` |
 | `merge.done` | `{merge_sha}` |
 | `pr.opened` | `{ref, url}` (PR/MR `milestone → main`; projetado em `workspace.flow_cursor`, de onde o supervisor observa o merge humano) |
-| `main.synced` | `{main_sha, merge_sha}` |
+| `milestone.tagged` | `{tag, sha}` (a tag anotada do plano está no remoto, em `sha`, o merge commit da milestone na `main`; gravado junto com a conclusão do efeito `git.tag_milestone`, e listado pelo `kluzo report`) |
+| `milestone.branches_deleted` | `{branches}` (as branches do workspace — a da milestone e as de nó — que o fechamento apagou do remoto; uma que já não existia não entra; gravado junto com a conclusão do efeito `cleanup.workspace` de um workspace `merged`, e listado pelo `kluzo report`) |
+| `milestone.synced` | `{before_sha, after_sha, main_sha}` (a `main` do remoto entrou na milestone entre duas integrações, ADR 0003: `after_sha` é o merge commit `sync main <sha7>` sobre `before_sha`, `main_sha` a ponta da `main`; gravado depois do push da milestone e dos gates verdes, e listado pelo `kluzo report` e pelo PR da milestone) |
+| `milestone.sync_failed` | `{main_sha, cause: conflict\|gates, files?, detail?}` (a sincronia pausou o workspace sem tocar a milestone: `files` são os arquivos em conflito do merge, `detail` os gates vermelhos; gravado na transação da pausa, com a notificação) |
 | `decision.recorded` | `{decision_id, author, title}` |
 | `question.asked` / `question.answered` | `{question_id, blocking?, by?}` |
 | `proposal.created` / `proposal.decided` | `{proposal_id, kind, state?, blocking?, payload?, by?}` (`kind` inclui `lesson`, ADR 0022; `payload` só no `created`, e para `change` é `{changes: [{path, reason, sha256}]}`, com o SHA-256 do conteúdo do caminho no head da rodada, vazio quando apagado; `by` só no `decided`, com `state` `approved` ou `rejected`) |
 | `pattern.detected` | `{pattern_id, kind: finding\|gate_failure\|question, occurrences: [node], sample}` |
 | `effect.failed` | `{effect_id, kind, attempts, last_error}` |
 | `effect.retried` | `{effect_id, kind, by}` (humano devolveu o efeito a `pending`) |
+| `budget.exhausted` | `{spent_usd_micros, limit_usd_micros, stopped: [issue]}` (gravado com a notificação e a transição `running → paused` de motivo `budget`, na transação do `session.finished` que atingiu o orçamento; `stopped` são os nós `planned`, `ready`, `running` e `in_review`, que esperam uma sessão) |
+| `budget.raised` | `{from_usd_micros, usd_micros, by}` (gravado por `kluzo resume --budget`, antes da transição de retomada; projeta o novo orçamento do workspace; `by` é um login de `tracker.operators`) |
 | `budget.alert` | `{scope: node\|milestone, spent_usd_micros, limit_usd_micros}` (`milestone`: gravado uma vez, com notificação, quando o custo do workspace passa de `limit × budgets.milestone.alert_at`, na transação do `session.finished` que o fez passar) |
 | `tracker.sync_failed` | `{op, error, retry_in}` |
 

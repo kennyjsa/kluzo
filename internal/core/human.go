@@ -13,10 +13,24 @@ import (
 // protected path, a test deleted or disabled. Hash is the SHA-256 of the
 // content of Path at the head of the round ("" when it was deleted): an
 // approved change is an exception for that path with that content.
+//
+// Rule and Line say which rule of the check found it and at which line of
+// Path (0 when the rule reads no line); a journal written before they existed
+// has neither.
 type ProposalChange struct {
 	Path   string `json:"path"`
+	Rule   string `json:"rule,omitempty"`
+	Line   int    `json:"line,omitempty"`
 	Reason string `json:"reason"`
 	Hash   string `json:"sha256"`
+}
+
+// Location is Path, with ":Line" when the rule read a line.
+func (c ProposalChange) Location() string {
+	if c.Line == 0 {
+		return c.Path
+	}
+	return fmt.Sprintf("%s:%d", c.Path, c.Line)
 }
 
 // reasons are the reasons of the changes, in order.

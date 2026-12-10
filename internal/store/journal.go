@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // tsLayout is the journal timestamp format: UTC, millisecond precision
@@ -126,6 +129,22 @@ func (d *DB) Events(ctx context.Context, after int64, limit int) ([]Event, error
 	return queryEvents(ctx, d.sql, after, limit, "")
 }
 
+// ErrNoCreated means the journal does not start with workspace.created.
+var ErrNoCreated = errors.New("the journal does not start with workspace.created")
+
+// Created reads the workspace.created that opens the journal.
+func (d *DB) Created(ctx context.Context) (contracts.WorkspaceCreated, error) {
+	var c contracts.WorkspaceCreated
+	evs, err := d.Events(ctx, 0, 1)
+	if err != nil {
+		return c, err
+	}
+	if len(evs) == 0 || evs[0].Kind != contracts.EventWorkspaceCreated {
+		return c, ErrNoCreated
+	}
+	return c, json.Unmarshal(evs[0].Payload, &c)
+}
+
 // NodeEvents returns the journal entries of one node, in order.
 func (d *DB) NodeEvents(ctx context.Context, node string) ([]Event, error) {
 	return queryEvents(ctx, d.sql, 0, 0, node)
@@ -139,4 +158,44 @@ func (d *DB) LastSeq(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("read last seq: %w", err)
 	}
 	return seq, nil
+}
+
+// MilestoneSyncs lists the syncs of main into the milestone branch the events
+// record, oldest first.
+func MilestoneSyncs(events []Event) ([]contracts.MilestoneSynced, error) {
+	var out []contracts.MilestoneSynced
+	for _, e := range events {
+		if e.Kind != contracts.EventMilestoneSynced {
+			continue
+		}
+		var p contracts.MilestoneSynced
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("event %s: %w", e.ID, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// MilestoneClosing is what the closing of a merged milestone did, read from
+// the events: the tag put on the merge commit (nil when the plan has none, or
+// the tag is not done) and the branches deleted from the remote.
+func MilestoneClosing(events []Event) (tag *contracts.MilestoneTagged, deleted []string, err error) {
+	for _, e := range events {
+		switch e.Kind {
+		case contracts.EventMilestoneTagged:
+			var p contracts.MilestoneTagged
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			tag = &p
+		case contracts.EventBranchesDeleted:
+			var p contracts.BranchesDeleted
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			deleted = append(deleted, p.Branches...)
+		}
+	}
+	return tag, deleted, nil
 }

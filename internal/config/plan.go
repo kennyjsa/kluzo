@@ -19,15 +19,19 @@ const PlansDir = "plans"
 // Plan is .kluzo/plans/<milestone>.yaml, the approved graph of a milestone
 // (docs/contracts/plan.md).
 type Plan struct {
-	Version     int        `yaml:"version"`
-	PlanVersion int        `yaml:"plan_version"`
-	Milestone   string     `yaml:"milestone"`
-	ApprovedBy  string     `yaml:"approved_by"`
-	ApprovedAt  time.Time  `yaml:"approved_at"`
-	Profile     string     `yaml:"profile"`
-	Budget      PlanBudget `yaml:"budget"`
-	Nodes       []PlanNode `yaml:"nodes"`
-	NewIssues   []int      `yaml:"new_issues"`
+	Version     int       `yaml:"version"`
+	PlanVersion int       `yaml:"plan_version"`
+	Milestone   string    `yaml:"milestone"`
+	ApprovedBy  string    `yaml:"approved_by"`
+	ApprovedAt  time.Time `yaml:"approved_at"`
+	Profile     string    `yaml:"profile"`
+	// Tag is the annotated tag put on the merge commit of the milestone on
+	// main (optional); TagMessage is its message (default: the tag name).
+	Tag        string     `yaml:"tag"`
+	TagMessage string     `yaml:"tag_message"`
+	Budget     PlanBudget `yaml:"budget"`
+	Nodes      []PlanNode `yaml:"nodes"`
+	NewIssues  []int      `yaml:"new_issues"`
 
 	file      string
 	src       *source
@@ -80,28 +84,44 @@ func PlanPath(dir, milestone string) string {
 	return filepath.Join(dir, PlansDir, milestone+".yaml")
 }
 
+// CheckPlanName checks that the milestone title can name a plan file in dir.
+func CheckPlanName(dir, milestone string) error {
+	if milestone == "" || milestone != filepath.Base(milestone) || strings.ContainsAny(milestone, `/\`) || milestone == ".." {
+		return Errors{{File: filepath.Join(dir, PlansDir), Msg: fmt.Sprintf("milestone %q cannot name a plan file", milestone)}}
+	}
+	return nil
+}
+
 // LoadPlan reads and validates the plan of the milestone (its title in the
 // tracker) in dir. The returned error is an Errors value listing every problem
 // found, with file and line, or nil.
 func LoadPlan(dir, milestone string) (*Plan, error) {
 	l := &loader{dir: dir}
-	if milestone == "" || milestone != filepath.Base(milestone) || strings.ContainsAny(milestone, `/\`) || milestone == ".." {
-		return nil, Errors{{File: l.path(PlansDir), Msg: fmt.Sprintf("milestone %q cannot name a plan file", milestone)}}
+	if err := CheckPlanName(dir, milestone); err != nil {
+		return nil, err
 	}
 	file := PlanPath(dir, milestone)
 	data, ok := l.read(file)
 	if !ok {
 		return nil, l.errs.sorted().orNil()
 	}
+	return ParsePlan(file, []byte(data), milestone)
+}
+
+// ParsePlan decodes and validates the plan of the milestone from its text, as
+// LoadPlan does for the file in the checkout; file names the plan in the
+// errors (a ref and path when the text came from git).
+func ParsePlan(file string, data []byte, milestone string) (*Plan, error) {
+	var errs Errors
 	p := &Plan{file: file}
-	src, errs := decode(file, []byte(data), 0, p)
-	if errs != nil {
-		return nil, errs
+	src, derrs := decode(file, data, 0, p)
+	if derrs != nil {
+		return nil, derrs
 	}
-	p.validate(src.report(&l.errs), milestone)
+	p.validate(src.report(&errs), milestone)
 	p.src = src
 	p.index(src)
-	if err := l.errs.sorted().orNil(); err != nil {
+	if err := errs.sorted().orNil(); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -206,6 +226,12 @@ func (p *Plan) validate(r report, name string) {
 	}
 	if p.Budget.USD < 0 {
 		r.add("budget.usd", "must not be negative")
+	}
+	switch {
+	case p.Tag != strings.TrimSpace(p.Tag):
+		r.add("tag", "must not start or end with spaces")
+	case p.Tag == "" && p.TagMessage != "":
+		r.add("tag_message", "needs a tag")
 	}
 	if len(p.Nodes) == 0 {
 		r.add("nodes", "a plan needs at least one node")

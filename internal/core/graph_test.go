@@ -249,3 +249,35 @@ func TestBlockedHoldsAreasNotSlot(t *testing.T) {
 		})
 	}
 }
+
+// HoldsSlot is the one definition of the work slot, and HoldsMergeQueue is the
+// merge queue rule apart from it (ADR 0028, D5).
+func TestHoldsSlot(t *testing.T) {
+	tests := []struct {
+		state NodeState
+		slot  bool
+		queue bool
+	}{
+		{NodePlanned, false, false},
+		{NodeReady, false, false},
+		{NodeRunning, true, false},
+		{NodeInReview, true, false},
+		{NodeGating, true, false},
+		{NodeQueued, true, false},
+		{NodeIntegrating, true, true},
+		{NodeIntegrated, false, false},
+		{NodeBlocked, false, false},
+		{NodeFailed, false, false},
+		{NodeCancelled, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.state), func(t *testing.T) {
+			if got := HoldsSlot(tt.state); got != tt.slot {
+				t.Errorf("HoldsSlot = %v, want %v", got, tt.slot)
+			}
+			if got := HoldsMergeQueue(tt.state); got != tt.queue {
+				t.Errorf("HoldsMergeQueue = %v, want %v", got, tt.queue)
+			}
+		})
+	}
+}

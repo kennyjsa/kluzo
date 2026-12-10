@@ -62,6 +62,8 @@ Continuam no caminho do item 2 do ADR 0020, sem mudança:
 - arquivo de teste apagado sem par completo;
 - marcador de skip adicionado.
 
+O marcador de skip é lido assim: em arquivo `_test.go`, por **árvore sintática** (`go/parser` sobre o arquivo no head). Só conta chamada real de `Skip`, `SkipNow` ou `Skipf` sobre `*testing.T`, `*testing.B` ou `*testing.F` (parâmetro do teste ou do subteste `t.Run`), numa linha adicionada na rodada; texto em string e comentário não conta, e a violação traz a linha da chamada. O `Skip` cujo `if` imediato tem condição `testing.Short()` (ou `testing.Short() && …`) não é violação. Se o arquivo não compila no parser, ele volta ao marcador. As demais linguagens são lidas **por marcador**, linha a linha.
+
 Nada muda em `protected_paths`, nos gates congelados nem nas supressões.
 
 ### Registro

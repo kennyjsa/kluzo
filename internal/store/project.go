@@ -20,6 +20,8 @@ func (t *Tx) project(e Event) error {
 		return t.projectWorkspaceCreated(e)
 	case contracts.EventWorkspaceTransition:
 		return t.projectWorkspaceTransition(e)
+	case contracts.EventBudgetRaised:
+		return t.projectBudgetRaised(e)
 	case contracts.EventNodeAdded:
 		return t.projectNodeAdded(e)
 	case contracts.EventNodeTransition:
@@ -73,8 +75,21 @@ func (t *Tx) projectWorkspaceTransition(e Event) error {
 	if err := decodePayload(e, &p); err != nil {
 		return err
 	}
-	res, err := t.tx.ExecContext(t.ctx, `UPDATE workspace SET state = ?, updated_at = ? WHERE state = ?`, p.To, formatTS(e.TS), p.From)
+	reason := ""
+	if core.WorkspaceState(p.To) == core.WorkspacePaused {
+		reason = p.Reason
+	}
+	res, err := t.tx.ExecContext(t.ctx, `UPDATE workspace SET state = ?, pause_reason = NULLIF(?, ''), updated_at = ? WHERE state = ?`, p.To, reason, formatTS(e.TS), p.From)
 	return expectOne(res, err, fmt.Sprintf("workspace is not in state %q", p.From))
+}
+
+func (t *Tx) projectBudgetRaised(e Event) error {
+	var p contracts.BudgetRaised
+	if err := decodePayload(e, &p); err != nil {
+		return err
+	}
+	_, err := t.tx.ExecContext(t.ctx, `UPDATE workspace SET budget_usd_micros = ?, updated_at = ?`, p.USDMicros, formatTS(e.TS))
+	return err
 }
 
 func (t *Tx) projectNodeAdded(e Event) error {

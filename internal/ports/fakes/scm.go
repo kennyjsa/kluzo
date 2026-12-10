@@ -40,14 +40,21 @@ func (s *SCM) Commit(branch string) (string, error) {
 }
 
 // Merge marks the PR as merged, as the human does on the tracker.
-func (s *SCM) Merge(prRef string) error {
+func (s *SCM) Merge(prRef string) error { return s.MergeAs(prRef, "") }
+
+// MergeAs marks the PR as merged at the merge commit sha, a new commit when
+// sha is empty.
+func (s *SCM) MergeAs(prRef, sha string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, err := s.find(prRef)
 	if err != nil {
 		return err
 	}
-	p.State, p.Merged = "closed", true
+	if sha == "" {
+		sha = s.newCommit()
+	}
+	p.State, p.Merged, p.MergeSHA = "closed", true, sha
 	return nil
 }
 
@@ -124,17 +131,6 @@ func (s *SCM) PR(_ context.Context, ref string) (ports.PR, error) {
 		return ports.PR{}, err
 	}
 	return s.snapshot(p), nil
-}
-
-// IsMerged implements ports.SCM.
-func (s *SCM) IsMerged(_ context.Context, prRef string) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p, err := s.find(prRef)
-	if err != nil {
-		return false, err
-	}
-	return p.Merged, nil
 }
 
 func (s *SCM) newCommit() string {

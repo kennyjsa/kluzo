@@ -50,10 +50,13 @@ func (e *env) remoteNodeBranch() bool {
 
 // pushToMilestone commits files to the milestone branch of the remote from
 // another clone, as a person would, and returns the commit.
-func (e *env) pushToMilestone(files map[string]string) string {
+func (e *env) pushToMilestone(files map[string]string) string { return e.pushTo("milestone/v1", files) }
+
+// pushTo commits files to a branch of the remote from another clone.
+func (e *env) pushTo(branch string, files map[string]string) string {
 	e.t.Helper()
 	clone := filepath.Join(e.t.TempDir(), "clone")
-	e.git(filepath.Dir(clone), "clone", "-q", "-b", "milestone/v1", e.bare(), clone)
+	e.git(filepath.Dir(clone), "clone", "-q", "-b", branch, e.bare(), clone)
 	for name, content := range files {
 		path := filepath.Join(clone, name)
 		_ = os.MkdirAll(filepath.Dir(path), 0o755)
@@ -63,7 +66,7 @@ func (e *env) pushToMilestone(files map[string]string) string {
 	}
 	e.git(clone, "add", "-A")
 	e.git(clone, "-c", "user.name=p", "-c", "user.email=p@p", "commit", "-q", "-m", "a person's change")
-	e.git(clone, "push", "-q", "origin", "milestone/v1")
+	e.git(clone, "push", "-q", "origin", branch)
 	return e.git(clone, "rev-parse", "HEAD")
 }
 
