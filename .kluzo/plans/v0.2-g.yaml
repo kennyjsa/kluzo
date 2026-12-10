@@ -1,0 +1,63 @@
+version: 1
+plan_version: 1
+milestone: v0.2-g
+
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 5 nós = US$ 7,5, arredondado.
+# Teto de nó: US$ 2 (.kluzo/kluzo.yaml).
+budget:
+  usd: 8
+
+# #51 (v0.2-f): tag anotada no merge commit da milestone e limpeza das branches.
+tag: v0.2.0-g
+tag_message: "v0.2-g: triagem (F14)"
+
+nodes:
+  - issue: 55
+    title: Record a failure signature on every return
+    areas: [core, app, store, contracts]
+    acceptance:
+      - 'toda volta por falha (sessão, gate, review na última rodada, integração) grava uma `signature`: `cause`, etapa (papel ou gate), nome do gate quando houver e um hash curto da primeira linha de erro normalizada (sem números de linha, caminhos temporários, SHAs, durações e ids).'
+      - 'a normalização é uma função pura em `internal/core`, com testes por tabela cobrindo saída de `go test`, `go vet`, `golangci-lint`, erro de sessão e timeout.'
+      - '`kluzo report` ganha a seção "falhas por assinatura" (contagem, nós, primeira e última ocorrência); a saída JSON traz o mesmo.'
+      - 'journals antigos sem assinatura continuam abrindo; o report mostra `n/d`.'
+      - '`docs/contracts/events.md` descreve o campo.'
+  - issue: 56
+    title: Add a fallback model per role
+    areas: [config, supervisor]
+    acceptance:
+      - 'o papel (frontmatter em `.kluzo/roles/*.md` e sobrescrita em `kluzo.yaml`) ganha `fallback.model` opcional; validação no `config`.'
+      - '`switch_model` faz a próxima sessão do nó, naquele papel, usar o `fallback.model` até o fim da tentativa; o journal grava a troca e o `kluzo report` mostra custo por modelo como hoje.'
+      - 'sem `fallback.model`, `switch_model` vira `block` com o motivo "sem modelo reserva".'
+      - 'testes em `internal/config` e `internal/supervisor` com harness falso.'
+      - '`docs/contracts/config.md` e o contrato de papéis descrevem o campo.'
+  - issue: 57
+    title: Decide failures with a rule table before a human
+    areas: [config, core, supervisor]
+    blocks_on: [55]
+    acceptance:
+      - '`triage.rules` em `.kluzo/kluzo.yaml`: lista ordenada de regras com `match` (cause, etapa, gate, assinatura) e `action` (`retry`, `return_to_implementer`, `switch_model`, `block`), mais `max` (vezes por nó). A primeira que casa decide. Padrões embutidos documentados; o projeto pode sobrescrever.'
+      - 'padrões embutidos mínimos: gate vermelho → `return_to_implementer` com a saída do gate (como hoje); `runtime` e `rate_limit` depois dos retries do adaptador → `retry` uma vez; `max_turns` e `no_result` → `retry` uma vez, depois `switch_model` se houver fallback, depois `block`; mesma assinatura 2 vezes seguidas no nó → `block`.'
+      - 'auth, credenciais, host e orçamento continuam fora da tabela (pausa ou `blocked (budget)` como hoje).'
+      - 'cada decisão grava evento com a regra que casou; `kluzo report` mostra a decisão em cada volta.'
+      - 'nó travado nunca segura nó sem dependência dele (aceite da F14), com teste no supervisor.'
+      - 'testes por tabela em `internal/core` e validação em `internal/config`; `docs/contracts/config.md` e `state-machine.md` descrevem a tabela.'
+  - issue: 58
+    title: Run the triage role for failures no rule covers
+    areas: [prompt, supervisor, core]
+    blocks_on: [57, 56]
+    acceptance:
+      - 'quando nenhuma regra da tabela casa, o Kluzo abre uma sessão do papel `triage` (só leitura, `kluzo_result`) com o histórico do nó: voltas com assinatura, últimas saídas de gate (cortadas), findings abertos e a issue.'
+      - 'ações aceitas nesta fatia: `retry`, `switch_model`, `escalate`. `switch_harness` e `split` são recusadas como saída inválida. `escalate` leva a `blocked (triage)` com `params.question` na notificação e no comentário da issue.'
+      - 'no máximo uma sessão de triagem por tentativa; a segunda falha ambígua na mesma tentativa vai direto ao humano.'
+      - 'a nota da triagem chega ao implementer na sessão seguinte (seção `Triage note` já existente em `internal/prompt/task.go`).'
+      - 'o texto do papel `triage` é o de `.kluzo/roles/triage.md` no checkout (veio no PR de plano da fatia); a issue não muda esse arquivo.'
+      - 'testes em `internal/supervisor` e `internal/core` com harness falso: cada ação, saída inválida, limite por tentativa e crash durante a sessão de triagem.'
+  - issue: 59
+    title: Do not deadlock a blocked node and a queued node that share an area
+    areas: [supervisor, core]
+    acceptance:
+      - 'o `retry` de um nó `blocked` não é recusado por um nó `queued` que está esperando justamente as áreas desse nó; a regra de conflito do retry ignora nós que só esperam a fila de merge.'
+      - 'o supervisor detecta impasse (nenhum nó pode avançar, há `queued` e `blocked` com área em comum) e notifica com os nós e as áreas, em vez de ficar parado em silêncio.'
+      - 'as áreas que um nó `blocked` toma são as do plano mais os desvios do diff atual, e o `kluzo status` mostra isso para nó bloqueado também.'
+      - 'teste em `internal/supervisor` reproduzindo o caso da v0.2-f (blocked com desvio + queued com área em comum): o retry é aceito e não há impasse; com a correção desligada, o aviso de impasse sai.'
+      - '`docs/contracts/state-machine.md` descreve a regra.'
