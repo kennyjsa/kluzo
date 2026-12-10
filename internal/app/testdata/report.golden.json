@@ -88,7 +88,13 @@
           "gates": [
             "test"
           ],
-          "detail": "gates failed: test"
+          "detail": "gates failed: test",
+          "signature": {
+            "cause": "gate_failed",
+            "stage": "gate",
+            "gate": "test",
+            "hash": "a38e0b9a"
+          }
         },
         {
           "at": "2026-11-08T12:07:30Z",
@@ -179,10 +185,30 @@
       "time_in_state": [
         {
           "state": "planned",
-          "seconds": 546
+          "seconds": 297
+        },
+        {
+          "state": "running",
+          "seconds": 249
         }
       ],
-      "returns": [],
+      "returns": [
+        {
+          "at": "2026-11-08T12:05:01Z",
+          "from": "gating",
+          "to": "running",
+          "kind": "gate",
+          "attempt": 1,
+          "round": 1,
+          "detail": "gates failed: test",
+          "signature": {
+            "cause": "gate_failed",
+            "stage": "gate",
+            "gate": "test",
+            "hash": "a38e0b9a"
+          }
+        }
+      ],
       "cost": {
         "sessions": 0,
         "cost_usd": 0,
@@ -349,5 +375,22 @@
         "cache_rate": null
       }
     ]
-  }
+  },
+  "failures_by_signature": [
+    {
+      "signature": {
+        "cause": "gate_failed",
+        "stage": "gate",
+        "gate": "test",
+        "hash": "a38e0b9a"
+      },
+      "count": 2,
+      "nodes": [
+        "1",
+        "3"
+      ],
+      "first": "2026-11-08T12:05:00Z",
+      "last": "2026-11-08T12:05:01Z"
+    }
+  ]
 }

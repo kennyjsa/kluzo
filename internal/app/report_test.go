@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/store/storetest"
 )
@@ -59,7 +61,12 @@ func reportJournal() []store.Event {
 	tr(280, "n1", "in_review", "gating", "review_approved", 1, 1, "", "")
 	add(281, contracts.EventGateStarted, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1"})
 	add(291, contracts.EventGateFinished, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1", State: "failed"})
-	tr(300, "n1", "gating", "running", "gate_failed", 1, 1, "", "gates failed: test")
+	// The return by the gate carries its signature; the others of the fixture
+	// are from a journal before the signatures.
+	add(300, contracts.EventNodeTransition, "n1", "", contracts.NodeTransition{From: "gating", To: "running", Reason: "gate_failed", Attempt: 1, Round: 1, Detail: "gates failed: test",
+		Signature: core.NewSignature("gate_failed", "gate", "test", "--- FAIL: TestX (0.12s)")})
+	add(301, contracts.EventNodeTransition, "n3", "", contracts.NodeTransition{From: "gating", To: "running", Reason: "gate_failed", Attempt: 1, Round: 1, Detail: "gates failed: test",
+		Signature: core.NewSignature("gate_failed", "gate", "test", "--- FAIL: TestX (9.9s)")})
 	tr(400, "n1", "running", "in_review", "implementer_done", 1, 1, "", "")
 	tr(420, "n1", "in_review", "gating", "review_approved", 1, 2, "", "")
 	add(421, contracts.EventGateStarted, "n1", "", contracts.GateRun{Gate: "test", SHA: "s2"})
@@ -132,6 +139,25 @@ func TestReportGolden(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("report:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// AC3, AC4: the failures are grouped by signature; a return of a journal
+// before the signatures has none and is not counted.
+func TestReportFailuresBySignature(t *testing.T) {
+	out, err := buildReport("v1", reportSnapshot(), reportJournal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := core.NewSignature("gate_failed", "gate", "test", "--- FAIL: TestX (1s)")
+	want := []ReportFailure{{Signature: *sig, Count: 2, Nodes: []string{"1", "3"}, First: "2026-11-08T12:05:00Z", Last: "2026-11-08T12:05:01Z"}}
+	if !reflect.DeepEqual(out.Failures, want) {
+		t.Errorf("failures = %+v, want %+v", out.Failures, want)
+	}
+	for _, r := range out.Nodes[0].Returns {
+		if r.Kind == ReturnReview && r.Signature != nil {
+			t.Errorf("a return without signature got one: %+v", r)
+		}
 	}
 }
 

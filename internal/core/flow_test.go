@@ -754,3 +754,48 @@ func TestFlowHumanExits(t *testing.T) {
 		t.Errorf("unblock before the dispatch: %+v %v %v", d.Next.Node, kindsOf(d), err)
 	}
 }
+
+func TestFlowFailureSignatures(t *testing.T) {
+	failedGate := gates(3, ports.GateFailed)
+	failedGate.Results[0].Summary = "x/y.go:45:2: boom (1.2s)"
+	conflict := &IntegrationFailure{ConflictFiles: []string{"a.go"}}
+	tests := []struct {
+		name   string
+		inputs []Input
+		cause  string
+		stage  string
+		gate   string
+		text   string
+	}{
+		{"session", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "boom 7"}}, "runtime", "implementer", "", "boom 7"},
+		{"timeout", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateTimeout, Detail: "after 30m0s"}}, "timeout", "implementer", "", "after 30m0s"},
+		{"gate", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, true), failedGate}, "gate_failed", "gate", "a", "x/y.go:45:2: boom (1.2s)"},
+		{"integration", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, true), gates(3, ports.GatePassed), QueueTurn{}, Rebased{Conflict: conflict}},
+			"rebase_conflict", StageIntegration, "", "rebase conflict in a.go"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ds := play(t, tt.inputs...)
+			var got *contracts.FailureSignature
+			for _, d := range ds {
+				for _, m := range d.Moves {
+					if m.Event.Signature != nil {
+						got = m.Event.Signature
+					}
+				}
+			}
+			want := NewSignature(tt.cause, tt.stage, tt.gate, tt.text)
+			if got == nil || *got != *want {
+				t.Fatalf("signature %+v, want %+v", got, want)
+			}
+		})
+	}
+	_, ds := play(t, Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, true))
+	for _, d := range ds {
+		for _, m := range d.Moves {
+			if m.Event.Signature != nil {
+				t.Errorf("a move that is not a failure has a signature: %+v", m)
+			}
+		}
+	}
+}
