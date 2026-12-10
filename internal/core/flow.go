@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -349,6 +350,9 @@ type decider struct {
 	d    Decision
 	flow Flow
 	lim  Limits
+	// failure is the signature the next move carries: set by the code that
+	// found the failure, taken by move.
+	failure *contracts.FailureSignature
 }
 
 func (d *decider) run() *Run   { return &d.d.Next.Run }
@@ -362,6 +366,10 @@ func (d *decider) move(ev NodeEvent, lim Limits, detail string) error {
 		return err
 	}
 	d.d.Next.Node = next
+	if ev.Signature == nil {
+		ev.Signature = d.failure
+	}
+	d.failure = nil
 	d.d.Moves = append(d.d.Moves, Move{Event: ev, Limits: lim, To: next.State, Detail: detail})
 	n := len(d.d.Moves)
 	d.effect(Effect{Kind: EffectLabel, Key: fmt.Sprintf("label-%d", n), Label: next.State.Label()})
@@ -442,6 +450,7 @@ func (d *decider) session(in SessionDone) error {
 	st := d.flow.Steps[r.Step]
 	switch {
 	case in.Tampered:
+		d.failure = NewSignature("tampered", st.Role, "", in.Detail)
 		return d.fail("the session changed the repository outside its branch: " + in.Detail)
 	case in.State != ports.StateFinished || len(in.Raw) == 0:
 		return d.failed(st, in)
@@ -489,6 +498,11 @@ func (d *decider) failed(st FlowStep, in SessionDone) error {
 	if in.Detail != "" {
 		detail += ": " + in.Detail
 	}
+	sigCause, text := string(cause), in.Detail
+	if in.State == ports.StateTimeout {
+		sigCause, text = "timeout", cmp.Or(in.Detail, "timed out")
+	}
+	d.failure = NewSignature(sigCause, st.Role, "", cmp.Or(text, detail))
 	switch cause {
 	case ports.CauseAuth, ports.CauseHostCredentials, ports.CauseHostCheck:
 		d.d.Workspace = TriggerPause
@@ -550,6 +564,7 @@ func (d *decider) reviewed(st FlowStep, in SessionDone) error {
 		r.Step, r.Rejected, r.RoundBase = st.OnReject, true, r.Head
 		return d.start()
 	default:
+		d.failure = NewSignature("review_rounds", st.Role, "", openWork(res, r.Findings))
 		return d.block(BlockedTriage, fmt.Sprintf("the review rounds are over (max %d): %s", st.MaxRounds, openWork(res, r.Findings)))
 	}
 }
@@ -568,6 +583,7 @@ func (d *decider) gates(in GatesDone) error {
 		return d.advance(r.Step + 1)
 	}
 	detail := "gates failed: " + gateNames(failed)
+	d.failure = gateSignature("gate_failed", "gate", failed)
 	if st.Fast {
 		lim := d.lim
 		lim.MaxFastRetries = st.MaxRetries
@@ -578,6 +594,7 @@ func (d *decider) gates(in GatesDone) error {
 		if next.State == NodeBlocked {
 			return d.block(BlockedTriage, fmt.Sprintf("%s; the fast gates failed %d times", detail, next.FastGateFailures))
 		}
+		d.failure = nil // a fast retry is not a return
 		d.d.Next.Node = next
 	} else {
 		err := d.move(NodeEvent{Trigger: TriggerGateFailed}, d.lim, detail)
@@ -618,6 +635,7 @@ func (d *decider) rebased(in Rebased) error {
 		return err
 	}
 	if in.Conflict != nil {
+		d.failure = NewSignature("rebase_conflict", StageIntegration, "", "rebase conflict in "+strings.Join(in.Conflict.ConflictFiles, ", "))
 		return d.integrationFailed(in.Conflict, nil, "rebase conflict in "+strings.Join(in.Conflict.ConflictFiles, ", "))
 	}
 	r := d.run()
@@ -639,6 +657,7 @@ func (d *decider) freshGates(in GatesDone) error {
 	}
 	failed := slices.DeleteFunc(slices.Clone(in.Results), func(g ports.GateResult) bool { return g.State == ports.GatePassed })
 	if len(failed) > 0 {
+		d.failure = gateSignature("freshness_gates", StageIntegration, failed)
 		return d.integrationFailed(&IntegrationFailure{Freshness: in.Changed}, failed, "freshness gates failed: "+gateNames(failed))
 	}
 	d.effect(Effect{Kind: EffectMerge, Key: "merge"})

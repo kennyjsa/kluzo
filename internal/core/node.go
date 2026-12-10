@@ -1,6 +1,10 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
+)
 
 // NodeState is the state of a node (docs/contracts/state-machine.md#nó).
 type NodeState string
@@ -102,6 +106,8 @@ type Limits struct {
 type NodeEvent struct {
 	Trigger NodeTrigger
 	Reason  BlockedReason // only for TriggerBlock
+	// Signature is the failure behind a return, journaled with the move.
+	Signature *contracts.FailureSignature
 }
 
 // nodeEdge is one allowed transition.

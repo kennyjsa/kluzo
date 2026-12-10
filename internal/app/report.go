@@ -62,11 +62,24 @@ type ReportOutput struct {
 	DeletedBranches []string `json:"deleted_branches"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
+	// Failures are the failures by signature, the most frequent first.
+	Failures []ReportFailure `json:"failures_by_signature"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
 	// the binary when the report was read from a migrated copy of an older
 	// journal; absent otherwise.
 	MigratedFrom int `json:"migrated_from,omitempty"`
 	MigratedTo   int `json:"migrated_to,omitempty"`
+}
+
+// ReportFailure is one failure signature: how many returns have it, in which
+// nodes, and when it first and last happened. The returns of a journal written
+// before the signatures have none and are not counted.
+type ReportFailure struct {
+	Signature contracts.FailureSignature `json:"signature"`
+	Count     int                        `json:"count"`
+	Nodes     []string                   `json:"nodes"`
+	First     string                     `json:"first"`
+	Last      string                     `json:"last"`
 }
 
 // ReportBudgetRaise is an increase of the budget of the milestone.
@@ -125,6 +138,9 @@ type ReportReturn struct {
 	// Reason is the blocked reason of a block.
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Signature is the failure behind the return; absent in a journal that
+	// has no signatures (the report shows n/d).
+	Signature *contracts.FailureSignature `json:"signature,omitempty"`
 }
 
 // ReportGate is what the runs of a gate show.
@@ -192,7 +208,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
 		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
 		OriginalBudgetUSD: config.USD(w.BudgetUSDMicros), BudgetRaises: []ReportBudgetRaise{},
-		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}}
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}, Failures: []ReportFailure{}}
 	var start, end time.Time
 	if len(events) > 0 {
 		start, end = events[0].TS, events[len(events)-1].TS
@@ -235,6 +251,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 		out.Nodes = append(out.Nodes, rn)
 	}
 	sort.SliceStable(out.Nodes, func(i, j int) bool { return issueLess(out.Nodes[i].Issue, out.Nodes[j].Issue) })
+	out.Failures = failureReport(out.Nodes)
 	var err error
 	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
 		return out, err
@@ -340,7 +357,7 @@ func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNod
 // classify says why a transition is a return: a move back to running, or a
 // block. Other transitions are the normal flow.
 func classify(at time.Time, p contracts.NodeTransition, cause string, gates []string) (ReportReturn, bool) {
-	r := ReportReturn{At: formatReportTS(at), From: p.From, To: p.To, Attempt: p.Attempt, Round: p.Round, Detail: p.Detail}
+	r := ReportReturn{At: formatReportTS(at), From: p.From, To: p.To, Attempt: p.Attempt, Round: p.Round, Detail: p.Detail, Signature: p.Signature}
 	switch {
 	case p.To == string(core.NodeBlocked):
 		r.Reason, r.Cause = p.BlockedReason, cause
@@ -367,6 +384,35 @@ func classify(at time.Time, p contracts.NodeTransition, cause string, gates []st
 		return r, false
 	}
 	return r, true
+}
+
+// failureReport groups the returns that have a signature, the most frequent
+// group first. The nodes are in report order and the returns in journal
+// order, so the first and last occurrences are the first and last seen.
+func failureReport(nodes []ReportNode) []ReportFailure {
+	out := []ReportFailure{}
+	at := map[contracts.FailureSignature]int{}
+	for _, n := range nodes {
+		for _, r := range n.Returns {
+			if r.Signature == nil {
+				continue
+			}
+			i, ok := at[*r.Signature]
+			if !ok {
+				i = len(out)
+				at[*r.Signature] = i
+				out = append(out, ReportFailure{Signature: *r.Signature, Nodes: []string{}, First: r.At, Last: r.At})
+			}
+			f := &out[i]
+			f.Count++
+			if !contains(f.Nodes, n.Issue) {
+				f.Nodes = append(f.Nodes, n.Issue)
+			}
+			f.First, f.Last = min(f.First, r.At), max(f.Last, r.At)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	return out
 }
 
 func contains(list []string, s string) bool {

@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kennyjsa/kluzo/internal/app"
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -646,10 +647,14 @@ func printReport(w io.Writer, r app.ReportOutput) {
 					printf(w, " | %s", x)
 				}
 			}
+			if v.Kind != app.ReturnPause {
+				printf(w, " | signature %s", signatureText(v.Signature))
+			}
 			printf(w, "\n")
 		}
 	}
 	printCost(w, r.Cost)
+	printFailures(w, r.Failures)
 	if len(r.Syncs) > 0 {
 		printf(w, "\nmain synced into the milestone:\n")
 	}
@@ -667,6 +672,26 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	}
 	for _, g := range r.Gates {
 		printf(w, "  %-20s %d run(s), %d failure(s), %.1fs on average\n", g.Gate, g.Runs, g.Failures, g.AvgSeconds)
+	}
+}
+
+// signatureText is a failure signature in one token; n/d when the journal
+// has none.
+func signatureText(s *contracts.FailureSignature) string {
+	if s == nil {
+		return "n/d"
+	}
+	return strings.Join(slices.DeleteFunc([]string{s.Cause, s.Stage, s.Gate, s.Hash}, func(x string) bool { return x == "" }), "/")
+}
+
+// printFailures prints the failures by signature part of the report.
+func printFailures(w io.Writer, list []app.ReportFailure) {
+	if len(list) == 0 {
+		return
+	}
+	printf(w, "\nfailures by signature:\n")
+	for _, f := range list {
+		printf(w, "  %-40s %dx, nodes #%s, first %s, last %s\n", signatureText(&f.Signature), f.Count, strings.Join(f.Nodes, ", #"), f.First, f.Last)
 	}
 }
 

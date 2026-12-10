@@ -37,7 +37,7 @@ func (t *Tx) TransitionNode(nodeID string, ev core.NodeEvent, lim core.Limits, d
 		Header: h, Kind: contracts.EventNodeTransition, NodeID: nodeID,
 		Payload: jsonOf(contracts.NodeTransition{
 			From: string(cur.State), To: string(next.State), Reason: string(ev.Trigger),
-			Attempt: next.Attempt, Round: next.Round, BlockedReason: string(next.BlockedReason), Detail: detail,
+			Attempt: next.Attempt, Round: next.Round, BlockedReason: string(next.BlockedReason), Detail: detail, Signature: ev.Signature,
 		}),
 	}, effects...)
 	if err != nil {
