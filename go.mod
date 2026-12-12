@@ -2,7 +2,7 @@ module github.com/kennyjsa/kluzo
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/bradleyfalzon/ghinstallation/v2 v2.19.0
