@@ -21,6 +21,7 @@ Protótipo navegável da interface web do Kluzo. Usa dados fictícios de uma mil
 | Card de nó · estados e zoom | `NoCard.dc.html` | F17 |
 | Nó · execução ao vivo | `No.dc.html` | F11, F19 |
 | Times por flow | `Times.dc.html` | F05, F20 |
+| Times · grafo por papel | `TimeGrafo.dc.html` | F34 |
 | Plano · revisão e aprovação | `Plano.dc.html` | F09 |
 | Entrevista · PO | `Entrevista.dc.html` | F07 |
 | Escalação | `Escalacao.dc.html` | F16 |
