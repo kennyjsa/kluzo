@@ -34,26 +34,65 @@ a{color:#5EEAD4}a:hover{color:#99F6E4}
 </div>
 </div>
 <div style="margin: 0 16px 8px; font-size: 12px; color: #A3ACBA">{{status}}</div>
-<main style="flex: 1; overflow-y: auto; margin: 0 12px 10px; background: #12151B; border: 1px solid #2A313D; border-radius: 16px; padding: 12px">
-<sc-for list="{{items}}" as="it" hint-placeholder-count="6">
-<div style="display: {{it.roleShow}}; flex-direction: column; align-items: center">
-<button type="button" onClick="{{it.pick}}" aria-label="{{it.name}}: {{it.count}}" style="width: 100%; text-align: left; box-sizing: border-box; background: {{it.bg}}; border: {{it.border}}; border-radius: 14px; padding: {{it.pad}}; display: flex; flex-direction: column; gap: 6px; color: #E7EAF0; font-family: Inter, sans-serif; cursor: {{it.cursor}}">
-<span style="display: {{it.hdr}}; align-items: center; justify-content: space-between"><span style="display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 4px; background: {{it.dot}}"></span>{{it.name}}</span><span style="font-size: 11px; font-weight: 600; color: {{it.dot}}">{{it.state}}</span></span>
-<span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: {{it.hcolor}}">{{it.harness}}</span>
-<span style="display: {{it.hdr}}; justify-content: space-between; font-size: 12px; color: #A3ACBA"><span>{{it.count}}</span><span>{{it.cost}}</span></span>
-</button>
+<main style="{{canvasStyle}}">
+<div style="position: absolute; top: 8px; left: 8px; z-index: 3; display: flex; padding: 2px; gap: 2px; border-radius: 9px; border: 1px solid #2A313D; background: #161A21">
+<button type="button" onClick="{{viewPapeis}}" style="height: 28px; padding: 0 8px; border-radius: 7px; border: none; background: {{vp.bg}}; color: {{vp.fg}}; font: 600 11px Inter, sans-serif">Papéis</button>
+<button type="button" onClick="{{viewModelos}}" style="height: 28px; padding: 0 8px; border-radius: 7px; border: none; background: {{vm.bg}}; color: {{vm.fg}}; font: 600 11px Inter, sans-serif">Modelos</button>
 </div>
+<div style="position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 6px">
+<button type="button" onClick="{{toggleFull}}" style="height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid #2A313D; background: #161A21; color: #E7EAF0; font: 500 12px Inter, sans-serif">{{fullLabel}}</button>
+<div style="display: flex; align-items: center; height: 32px; border-radius: 9px; border: 1px solid #2A313D; background: #161A21; font: 500 12px Inter, sans-serif">
+<button type="button" onClick="{{zoomIn}}" aria-label="Aproximar" style="width: 30px; height: 30px; border: none; background: none; color: #E7EAF0; font-size: 16px">+</button>
+<button type="button" onClick="{{zoomOut}}" aria-label="Afastar" style="width: 30px; height: 30px; border: none; background: none; color: #E7EAF0; font-size: 16px">−</button>
+<span style="padding: 0 8px 0 4px; color: #A3ACBA">{{zoomLabel}}</span>
+</div>
+</div>
+<div style="position: absolute; inset: 0; overflow: auto; background-color: #0E1014; background-image: linear-gradient(#1A1F27 1px, transparent 1px), linear-gradient(90deg, #1A1F27 1px, transparent 1px); background-size: 24px 24px">
+<div style="{{wrapStyle}}">
+<div style="{{worldStyle}}">
+<sc-for list="{{cols}}" as="c" hint-placeholder-count="5">
+<button type="button" onClick="{{c.pick}}" style="{{c.style}}">{{c.name}}</button>
 </sc-for>
+<svg width="{{w}}" height="{{h}}" style="position: absolute; left: 0; top: 0; overflow: visible; fill: none; pointer-events: none">
+<defs>
+<marker id="tg-arrow-g" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 Z" fill="#6B7584"/></marker>
+<marker id="tg-arrow-o" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0 L6 3 L0 6 Z" fill="#FB923C"/></marker>
+</defs>
+<sc-for list="{{edges}}" as="e" hint-placeholder-count="8">
+<path d="{{e.d}}" style="{{e.style}}" marker-end="{{e.marker}}"></path>
+</sc-for>
+</svg>
+<sc-for list="{{edgeLabels}}" as="l" hint-placeholder-count="3">
+<span style="{{l.style}}">{{l.text}}</span>
+</sc-for>
+<sc-for list="{{cards}}" as="k" hint-placeholder-count="7">
+<a href="No.dc.html" style="{{k.style}}">
+<span style="display: flex; justify-content: space-between; font-size: 10px; color: #A3ACBA"><span>{{k.num}}</span><span style="font-weight: 700; color: {{k.color}}">{{k.badge}}</span></span>
+<span style="font-size: 13px; font-weight: 600; line-height: 16px">{{k.title}}</span>
+<span style="font-size: 10px; color: #A3ACBA; line-height: 13px; white-space: pre-line">{{k.sub}}</span>
+<span style="display: {{k.barShow}}; align-items: center; gap: 6px"><span style="flex: 1; height: 4px; border-radius: 2px; background: #2A313D"><span style="display: block; width: {{k.pct}}; height: 4px; border-radius: 2px; background: {{k.color}}"></span></span><span style="font-size: 10px; color: #A3ACBA">{{k.rounds}}</span></span>
+<span style="font-size: 10px; font-weight: 600; color: #E7EAF0">{{k.cost}}</span>
+<span style="display: {{k.noteShow}}; font-size: 10px; font-weight: 600; white-space: pre-line; color: {{k.noteColor}}; border-top: 1px solid #2A313D; padding-top: 4px">{{k.note}}</span>
+</a>
+</sc-for>
+</div>
+</div>
+</div>
+<div style="position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; width: 320px; padding: 6px 10px; box-sizing: border-box; background: rgba(22,26,33,0.94); border: 1px solid #2A313D; border-radius: 12px; font-size: 10px; color: #A3ACBA">
+<sc-for list="{{legend}}" as="g" hint-placeholder-count="7">
+<span style="display: flex; align-items: center; gap: 4px"><span style="width: 8px; height: 8px; border-radius: 4px; background: {{g.color}}"></span>{{g.name}}</span>
+</sc-for>
+</div>
 </main>
-<div style="display: {{sheetShow}}; position: absolute; left: 0; right: 0; bottom: 0; height: 430px; box-sizing: border-box; background: #161A21; border-top: 1px solid #3A4352; border-radius: 20px 20px 0 0; padding: 8px 16px 16px; flex-direction: column; gap: 8px; box-shadow: 0 -12px 32px rgba(0,0,0,0.5)">
+<div style="display: {{sheetShow}}; position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; height: 400px; box-sizing: border-box; background: #161A21; border-top: 1px solid #3A4352; border-radius: 20px 20px 0 0; padding: 8px 16px 16px; flex-direction: column; gap: 8px; box-shadow: 0 -12px 32px rgba(0,0,0,0.5)">
 <div style="align-self: center; width: 40px; height: 4px; border-radius: 2px; background: #3A4352"></div>
 <div style="display: flex; align-items: center; justify-content: space-between"><span style="font-size: 16px; font-weight: 700">{{sheet.title}}</span><button type="button" onClick="{{close}}" aria-label="Fechar" style="height: 32px; padding: 0 12px; border-radius: 9px; border: 1px solid #2A313D; background: #12151B; color: #E7EAF0; font: 500 12px Inter, sans-serif">Fechar</button></div>
 <span style="font-size: 12px; color: #A3ACBA">{{sheet.sub}}</span>
 <div style="flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px">
 <sc-for list="{{sheet.works}}" as="w" hint-placeholder-count="3">
 <a href="No.dc.html" style="display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; background: #12151B; border: 1px solid #2A313D; border-radius: 12px; text-decoration: none; color: #E7EAF0">
-<span style="display: flex; justify-content: space-between; font-size: 13px; font-weight: 600"><span>{{w.title}}</span><span style="font-size: 11px; color: {{w.dot}}">{{w.state}}</span></span>
-<span style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #A3ACBA"><span>{{w.harness}}</span><span>{{w.cost}}</span></span>
+<span style="display: flex; justify-content: space-between; font-size: 13px; font-weight: 600"><span>{{w.title}}</span><span style="font-size: 11px; color: {{w.color}}">{{w.badge}}</span></span>
+<span style="display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #A3ACBA"><span>{{w.sub}}</span><span>{{w.cost}}</span></span>
 </a>
 </sc-for>
 </div>
@@ -70,65 +109,123 @@ a{color:#5EEAD4}a:hover{color:#99F6E4}
 class Component extends DCLogic {
 constructor(props) {
 super(props);
-this.state = { flow: 1, sel: 'implementer' };
+this.state = { flow: 1, zoom: 0.5, full: false, sel: null, view: 'papeis' };
 }
 renderVals() {
-var blue = '#60A5FA', green = '#34D399', gray = '#6B7584', orange = '#FB923C', teal = '#5EEAD4';
-// Papéis e arestas vêm dos flows em .kluzo/flows; os dados abaixo são fictícios (Agiclin v2.0).
-// Cada item: role (nó do grafo) ou edge (handoff com rótulo dos passos que não são papel).
+var C = { run: '#38BDF8', block: '#FB923C', review: '#A78BFA', done: '#34D399', idle: '#6B7584' };
+var CW = 148, CH = 98, X0 = 12, DX = 190, Y0 = 44;
+// Papéis (colunas) e arestas vêm dos flows em .kluzo/flows. Cada card é uma atividade (nó de trabalho)
+// na coluna do papel em que ela está agora. Linha cheia = avançou; tracejada laranja = retrocedeu (on_reject).
+// st: run | queue | block | review | done. Dados fictícios (Agiclin v2.0).
 var data = [
-{ name: 'Upstream', status: '5 papéis · concluído, aprovado em 05/11', cost: 'US$ 4,30', items: [
-{ k: 'role', id: 'business', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · sonnet', count: '1 entrevista', cost: 'US$ 0,60', works: [{ title: 'Entrevista · 9 perguntas', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · sonnet', cost: 'US$ 0,60' }] },
-{ k: 'edge', id: 'e1', label: 'entrevista aprovada · 1' },
-{ k: 'role', id: 'po', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · sonnet', count: '8 issues', cost: 'US$ 0,80', works: [{ title: '8 issues refinadas', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · sonnet', cost: 'US$ 0,80' }] },
-{ k: 'edge', id: 'e2', label: 'issues · 8' },
-{ k: 'role', id: 'requirements', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · sonnet', count: '8 issues', cost: 'US$ 0,60', works: [{ title: 'Critérios de aceite em 8/8', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · sonnet', cost: 'US$ 0,60' }] },
-{ k: 'edge', id: 'e3', label: 'critérios · 8' },
-{ k: 'role', id: 'architect', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · opus', count: '1 ADR', cost: 'US$ 1,10', works: [{ title: 'ADR 0012 · contrato OpenAPI', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · opus', cost: 'US$ 1,10' }] },
-{ k: 'edge', id: 'e4', label: 'ADR · 1' },
-{ k: 'role', id: 'planner ⇄ critic', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · opus / sonnet', count: '2 rodadas', cost: 'US$ 1,20', works: [{ title: 'Plano da milestone · 3 lacunas tratadas', dot: green, state: 'CONCLUÍDO', harness: 'claude-code · opus / sonnet', cost: 'US$ 1,20' }] }
-]},
-{ name: 'Node', status: '4 papéis · 3 nós ativos, 1 bloqueado', cost: 'US$ 17,10', items: [
-{ k: 'role', id: 'implementer', dot: blue, state: '2 RODANDO', harness: 'claude-code · sonnet + advisor opus', count: '5 atividades', cost: 'US$ 12,30', works: [
-{ title: '#42 API de agendamentos', dot: blue, state: '● RODANDO', harness: 'claude-code · sonnet', cost: 'US$ 5,10' },
-{ title: '#44 Tela de agenda', dot: blue, state: '● RODANDO', harness: 'opencode · openrouter/modelo-gratis', cost: 'US$ 0,00' },
-{ title: '#45 Migração de horários', dot: gray, state: '◌ NA FILA', harness: 'claude-code · sonnet', cost: '—' },
-{ title: '#43 Notificações · voltou do reviewer (rodada 2 de 2)', dot: orange, state: '↩ RETROCEDEU', harness: 'claude-code · sonnet', cost: 'US$ 3,20' },
-{ title: '#41 Modelo de dados · foi para reviewer', dot: green, state: '→ AVANÇOU', harness: 'claude-code · sonnet', cost: 'US$ 3,90' }] },
-{ k: 'edge', id: 'e5', label: 'build, lint · 2 passaram · 1 na fila' },
-{ k: 'role', id: 'reviewer', dot: orange, state: '1 BLOQUEADO', harness: 'claude-code · opus', count: '1 nó', cost: 'US$ 3,60', works: [
-{ title: '#46 Permissões · aguarda sua resposta', dot: orange, state: '■ BLOQUEADO', harness: 'claude-code · opus', cost: 'US$ 3,60' },
-{ title: '#41 Modelo de dados · em revisão', dot: blue, state: '● RODANDO', harness: 'claude-code · opus', cost: 'US$ 0,00' },
-{ title: '#40 Base de testes · integrado', dot: green, state: '→ AVANÇOU', harness: 'claude-code · opus', cost: 'US$ 0,00' }] },
-{ k: 'edge', id: 'e6', label: 'rejeitado ↺ implementer · 1 de 2 rodadas', back: true },
-{ k: 'edge', id: 'e7', label: 'test · merge na milestone · 1' },
-{ k: 'role', id: 'qa', dot: gray, state: 'OCIOSO', harness: 'opencode · modelo econômico', count: 'próximo: #42', cost: 'US$ 0,70', works: [{ title: '#42 depois do review', dot: gray, state: '◌ NA FILA', harness: 'opencode · modelo econômico', cost: '—' }] }
-]},
-{ name: 'Closing', status: '2 papéis · aguardando todos os nós', cost: 'est. US$ 3', items: [
-{ k: 'role', id: 'gate e2e', dot: gray, state: 'AGUARDA', harness: 'pipeline gitlab', count: '1 gate', cost: '—', works: [{ title: 'E2E na branch milestone/v2.0', dot: gray, state: 'AGUARDA', harness: 'pipeline gitlab', cost: '—' }] },
-{ k: 'edge', id: 'e8', label: 'milestone integrada · 0 de 8' },
-{ k: 'role', id: 'reporter', dot: gray, state: 'AGUARDA', harness: 'claude-code · sonnet', count: '1 relatório', cost: 'est. US$ 1', works: [{ title: 'Relatório do MR milestone → main', dot: gray, state: 'AGUARDA', harness: 'claude-code · sonnet', cost: 'est. US$ 1' }] }
-]}
+{ name: 'Upstream', status: '5 papéis · concluído, aprovado em 05/11', cost: 'US$ 4,30',
+cols: ['business', 'po', 'requirements', 'architect', 'planner ⇄ critic'],
+cards: [
+{ id: 'a1', col: 0, y: 0, num: 'entrevista', title: '9 perguntas', sub: 'business · claude · sonnet', st: 'done', badge: '✓ CONCLUÍDO', cost: 'US$ 0,60' },
+{ id: 'a2', col: 1, y: 0, num: '8 issues', title: 'Issues refinadas', sub: 'po · claude · sonnet', st: 'done', badge: '✓ CONCLUÍDO', cost: 'US$ 0,80' },
+{ id: 'a3', col: 2, y: 0, num: '8/8', title: 'Critérios de aceite', sub: 'requirements · claude · sonnet', st: 'done', badge: '✓ CONCLUÍDO', cost: 'US$ 0,60' },
+{ id: 'a4', col: 3, y: 0, num: 'ADR 0012', title: 'Contrato OpenAPI', sub: 'architect · claude · opus', st: 'done', badge: '✓ CONCLUÍDO', cost: 'US$ 1,10' },
+{ id: 'a5', col: 4, y: 0, num: 'plano', title: '3 lacunas tratadas', sub: 'planner · opus / critic · sonnet', st: 'done', badge: '✓ CONCLUÍDO', cost: 'US$ 1,20', rounds: 2, of: 2 }],
+edges: [['a1', 'a2'], ['a2', 'a3'], ['a3', 'a4'], ['a4', 'a5']] },
+{ name: 'Node', status: '4 papéis · 3 rodando, 1 bloqueado', cost: 'US$ 17,10',
+cols: ['triage', 'implementer', 'reviewer', 'qa · integrated'],
+cards: [
+{ id: 'n40', col: 0, y: 1, num: '#40', title: 'Triagem inicial', sub: 'triage · claude · haiku', st: 'queue', badge: 'OCIOSO', cost: 'US$ 0,50', note: 'Pronto para demandas', noteColor: '#A3ACBA' },
+{ id: 'n42', col: 1, y: 0, num: '#42', title: 'API de agendamentos', sub: 'impl · claude · sonnet', st: 'run', badge: '● RODANDO', cost: 'US$ 5,10', rounds: 1, of: 3 },
+{ id: 'n44', col: 1, y: 2, num: '#44', title: 'Tela de agenda', sub: 'impl · opencode · openrouter/grátis', st: 'run', badge: '● RODANDO', cost: 'US$ 0,00', rounds: 2, of: 3 },
+{ id: 'n43', col: 2, y: 0, num: '#43', title: 'Notificações', sub: 'rev · claude · opus', st: 'block', badge: '⚠ BLOQUEADO', cost: 'US$ 3,20', note: 'rejeitado ↺ implementer · 1 de 2\n⚠ precisa de você', noteColor: '#FB923C', need: true },
+{ id: 'n45', col: 2, y: 2, num: '#45', title: 'Validação API', sub: 'rev · claude · opus', st: 'review', badge: '↻ REVIEW', cost: 'US$ 1,40', note: 'avançou de implementer', noteColor: '#A78BFA' },
+{ id: 'n41', col: 3, y: 0, num: '#41', title: 'Testes E2E', sub: 'qa · opencode · modelo econômico', st: 'queue', badge: '◌ NA FILA', cost: 'US$ 0,70', note: 'esperando #42', noteColor: '#A3ACBA', dashed: true },
+{ id: 'n39', col: 3, y: 2, num: '#39', title: 'Schema de agenda', sub: 'merge · 1 tentativa', st: 'done', badge: '✓ INTEGRADO', cost: 'US$ 1,10' }],
+edges: [['n40', 'n42'], ['n40', 'n44'], ['n42', 'n43', 'revisar'], ['n44', 'n45', 'revisar'], ['n43', 'n41'], ['n45', 'n39', 'merge'], ['n43', 'n42', 'rejeitado ↺', 'back']] },
+{ name: 'Closing', status: '2 papéis · aguardando todos os nós', cost: 'est. US$ 3',
+cols: ['gate e2e', 'reporter'],
+cards: [
+{ id: 'c1', col: 0, y: 0, num: '0 de 8 integrados', title: 'E2E na milestone/v2.0', sub: 'pipeline gitlab', st: 'queue', badge: '◌ AGUARDA', cost: '—', dashed: true },
+{ id: 'c2', col: 1, y: 0, num: 'MR milestone → main', title: 'Relatório de fechamento', sub: 'reporter · claude · sonnet', st: 'queue', badge: '◌ AGUARDA', cost: 'est. US$ 1', dashed: true }],
+edges: [['c1', 'c2']] }
 ];
-var self = this, cur = data[this.state.flow], sel = null;
+var models = { status: 'Modelos do time · o Opus aconselha, o Sonnet constrói, o Jev decide o fork e o Haiku executa', cost: 'US$ 17,10',
+cols: ['advisor', 'sessão principal', 'camada de fork', 'subagentes'],
+cards: [
+{ id: 'm1', col: 0, y: 1, num: 'ADVISOR', title: 'Opus 5.5', sub: '2 chamadas\n213k tokens lidos\núltimo conselho: errado', st: 'review', badge: '◌ ESPERA', cost: 'US$ 3,60', note: 'só fala antes de um plano', noteColor: '#A78BFA' },
+{ id: 'm2', col: 1, y: 0, num: 'PRINCIPAL', title: 'Sonnet 5.5', sub: 'edita e roda os testes\nesforço alto · #42, #44', st: 'run', badge: '● RODANDO', cost: 'US$ 12,30', rounds: 1, of: 3 },
+{ id: 'm3', col: 1, y: 2, w: 176, num: 'FORK · 1.377', title: 'Jev', sub: 'qual arquivo   0,94 sharp\nqual ferramenta   0,86 sharp\nretry ou stop   0,64 split', st: 'run', badge: '● AO VIVO', cost: 'US$ 0,04', note: 'sharp → roda em código · split → Sonnet', noteColor: '#A3ACBA' },
+{ id: 'm4', col: 2, y: 0, num: 'SUBAGENTE 1', title: 'Haiku 5.5', sub: 'explorar o repositório', st: 'run', badge: '● RODANDO', cost: 'US$ 0,12' },
+{ id: 'm5', col: 2, y: 2, num: 'SUBAGENTE 2', title: 'Haiku 5.5', sub: 'rodar a suíte de testes', st: 'run', badge: '● RODANDO', cost: 'US$ 0,09' },
+{ id: 'm6', col: 2, y: 4, num: 'SUBAGENTE 3', title: 'Haiku 5.5', sub: 'triagem das lacunas', st: 'queue', badge: '◌ NA FILA', cost: '—', dashed: true }],
+edges: [['m1', 'm2', 'aconselha'], ['m2', 'm3', 'forks'], ['m3', 'm4', 'delegar'], ['m3', 'm5'], ['m3', 'm6'], ['m3', 'm2', 'split ↺', 'back']] };
+var self = this, cur = this.state.view === 'modelos' ? models : data[this.state.flow], z = this.state.zoom, full = this.state.full;
+var ROW = 128;
+var pos = {};
+var cards = cur.cards.map(function (k) {
+var x = X0 + k.col * DX, y = Y0 + k.y * (ROW / 2) * 1 + (k.y ? 0 : 0);
+y = Y0 + k.y * 80;
+pos[k.id] = { x: x, y: y, w: k.w || CW };
+var col = C[k.st === 'queue' ? 'idle' : k.st];
+var hot = k.st === 'run' || k.st === 'block' || k.st === 'review';
+var bg = k.st === 'block' ? '#2A1A0F' : k.st === 'review' ? '#1D1733' : k.st === 'done' ? '#0F2A21' : k.st === 'run' ? '#0F2433' : '#161A21';
+return { style: 'position: absolute; left: ' + x + 'px; top: ' + y + 'px; width: ' + (k.w || CW) + 'px; box-sizing: border-box; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; border-radius: 12px; text-decoration: none; color: #E7EAF0; background: ' + bg + '; border: ' + (k.dashed ? '1.5px dashed ' : '1.5px solid ') + col + (hot ? '; box-shadow: 0 0 14px ' + col + '55' : ''),
+num: k.num, badge: k.badge, color: col, title: k.title, sub: k.sub, cost: k.cost,
+barShow: k.rounds ? 'flex' : 'none', pct: k.rounds ? Math.round(100 * k.rounds / k.of) + '%' : '0%', rounds: k.rounds ? k.rounds + '/' + k.of : '',
+noteShow: k.note ? 'block' : 'none', note: k.note || '', noteColor: k.noteColor || '#A3ACBA' };
+});
+var H = 0, W = 0;
+Object.keys(pos).forEach(function (id) { H = Math.max(H, pos[id].y + 140); W = Math.max(W, pos[id].x + pos[id].w + 16); });
+var edges = [], labels = [];
+cur.edges.forEach(function (e) {
+var a = pos[e[0]], b = pos[e[1]], back = e[3] === 'back', d, lx, ly;
+if (back && a.x === b.x) {
+var rx = a.x - 14, sy = a.y + 60, ty = b.y + 60;
+d = 'M ' + a.x + ' ' + sy + ' H ' + (rx + 8) + ' Q ' + rx + ' ' + sy + ' ' + rx + ' ' + (sy - 8) + ' V ' + (ty + 8) + ' Q ' + rx + ' ' + ty + ' ' + (rx + 8) + ' ' + ty + ' H ' + (b.x - 2);
+lx = rx; ly = (sy + ty) / 2;
+} else if (back) {
+var ax = a.x + CW / 2 + 20, bx = b.x + CW / 2, ay = a.y + 100, my = ay + 22;
+d = 'M ' + ax + ' ' + (ay - 2) + ' V ' + (my - 8) + ' Q ' + ax + ' ' + my + ' ' + (ax - 8) + ' ' + my + ' H ' + (bx + 8) + ' Q ' + bx + ' ' + my + ' ' + bx + ' ' + (my - 8) + ' V ' + (ay + 2);
+lx = (ax + bx) / 2; ly = my;
+} else if (a.x === b.x) {
+var vx = a.x + a.w / 2;
+d = 'M ' + vx + ' ' + (a.y + 104) + ' V ' + (b.y - 2);
+lx = vx; ly = (a.y + 104 + b.y) / 2;
+} else {
+var x1 = a.x + a.w, y1 = a.y + 40, x2 = b.x, y2 = b.y + 40, m = (x1 + x2) / 2;
+d = 'M ' + x1 + ' ' + y1 + ' C ' + m + ' ' + y1 + ', ' + m + ' ' + y2 + ', ' + (x2 - 2) + ' ' + y2;
+lx = m; ly = (y1 + y2) / 2;
+}
+edges.push({ d: d, marker: back ? 'url(#tg-arrow-o)' : 'url(#tg-arrow-g)', style: 'fill: none; stroke-width: 1.6; stroke: ' + (back ? '#FB923C' : '#6B7584') + (back ? '; stroke-dasharray: 5 4' : '') });
+if (e[2]) labels.push({ text: e[2], style: 'position: absolute; left: ' + (lx - 34) + 'px; top: ' + (ly - 8) + 'px; width: 68px; text-align: center; font-size: 10px; line-height: 16px; background: #0E1014; ' + (back ? 'color: #FB923C; font-weight: 700; border: 1px solid #FB923C; border-radius: 8px' : 'color: #A3ACBA') });
+});
+H += 36;
+var cols = cur.cols.map(function (n, i) {
+var inCol = cur.cards.filter(function (k) { return k.col === i; });
+return { name: n, style: 'position: absolute; left: ' + (X0 + i * DX) + 'px; top: 12px; height: 24px; padding: 0; border: none; background: none; color: #E7EAF0; font: 600 12px Inter, sans-serif; cursor: pointer',
+pick: function () { self.setState({ sel: i }); } };
+});
 var flows = data.map(function (d, i) {
 var on = i === self.state.flow;
 return { name: d.name, bg: on ? '#2A313D' : 'transparent', fg: on ? '#E7EAF0' : '#A3ACBA', pick: function () { self.setState({ flow: i, sel: null }); } };
 });
-var items = cur.items.map(function (it) {
-if (it.k === 'edge') {
-return { roleShow: 'flex', name: '', pick: function () {}, border: 'none', bg: 'transparent', pad: '2px 12px', cursor: 'default', hdr: 'none', dot: 'transparent', state: '', harness: '│ ↓ ' + it.label, hcolor: it.back ? '#FB923C' : '#5EEAD4', count: '', cost: '' };
+var legend = [['executando', C.run], ['na fila', C.idle], ['bloqueado', C.block], ['review', C.review], ['integrado', C.done], ['retrocedeu ↺', C.block]].map(function (g) { return { name: g[0], color: g[1] }; });
+var sel = this.state.sel, sheet = { title: '', sub: '', works: [] };
+if (sel !== null) {
+var list = cur.cards.filter(function (k) { return k.col === sel; });
+sheet = { title: cur.cols[sel], sub: list.length + ' atividades · toque para abrir o nó', works: list.map(function (k) { return { title: k.num + ' · ' + k.title, badge: k.badge, color: C[k.st === 'queue' ? 'idle' : k.st], sub: k.sub, cost: k.cost }; }) };
 }
-var on = self.state.sel === it.id;
-if (on) sel = it;
-// harness fora do padrão (roteador) fica destacado
-var routed = /opencode/.test(it.harness);
-return { roleShow: 'flex', name: it.id, pick: function () { self.setState({ sel: it.id }); }, border: on ? '1px solid #5EEAD4' : '1px solid #2A313D', bg: '#161A21', pad: '10px 12px', cursor: 'pointer', hdr: 'flex', dot: it.dot, state: it.state, harness: it.harness, hcolor: routed ? '#FBBF24' : '#A3ACBA', count: it.count, cost: it.cost };
-});
+var isM = this.state.view === 'modelos';
+var vp = { bg: isM ? 'transparent' : '#2A313D', fg: isM ? '#A3ACBA' : '#E7EAF0' }, vm = { bg: isM ? '#2A313D' : 'transparent', fg: isM ? '#E7EAF0' : '#A3ACBA' };
+var zs = [0.4, 0.5, 0.75, 1, 1.25], zi = zs.indexOf(z);
 return {
-flows: flows, items: items, status: cur.status, cost: cur.cost,
-sheetShow: sel ? 'flex' : 'none',
-sheet: sel ? { title: sel.id, sub: 'Legenda: ● rodando · ◌ na fila · → avançou · ↩ retrocedeu · ' + sel.count + ' · ' + sel.harness + ' · ' + sel.cost, works: sel.works } : { title: '', sub: '', works: [] },
+vp: vp, vm: vm, viewPapeis: function () { self.setState({ view: 'papeis', sel: null }); }, viewModelos: function () { self.setState({ view: 'modelos', sel: null }); },
+flows: flows, cols: cols, cards: cards, edges: edges, edgeLabels: labels, legend: legend,
+status: cur.status, cost: cur.cost, w: W, h: H,
+canvasStyle: full ? 'position: absolute; left: 0; top: 0; right: 0; bottom: 0; z-index: 5; background: #0E1014; overflow: hidden' : 'position: relative; flex: 1; margin: 0 12px 10px; background: #0E1014; border: 1px solid #2A313D; border-radius: 16px; overflow: hidden',
+wrapStyle: 'position: relative; width: ' + Math.round(W * z) + 'px; height: ' + Math.round(H * z + 60) + 'px; min-width: 100%; padding-top: 44px; box-sizing: content-box',
+worldStyle: 'position: absolute; left: 0; top: 44px; width: ' + W + 'px; height: ' + H + 'px; transform: scale(' + z + '); transform-origin: 0 0',
+zoomLabel: Math.round(z * 100) + '%', fullLabel: full ? '✕ Sair' : '⛶ Tela cheia',
+zoomIn: function () { self.setState({ zoom: zs[Math.min(zs.length - 1, zi + 1)] }); },
+zoomOut: function () { self.setState({ zoom: zs[Math.max(0, zi - 1)] }); },
+toggleFull: function () { self.setState({ full: !full }); },
+sheetShow: sel !== null ? 'flex' : 'none', sheet: sheet,
 close: function () { self.setState({ sel: null }); }
 };
 }
