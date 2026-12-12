@@ -51,3 +51,4 @@ Toda feature com tela precisa funcionar em 390, 768 e 1280 px de largura, sem ro
 | F31 | [Mapa de código](F31-mapa-de-codigo.md) | Plataforma | `kluzo_changes` v0.2; `CodeMapper` v0.3 | planejada |
 | F32 | [Memória do projeto](F32-memoria-do-projeto.md) | Plataforma | v0.4 | planejada |
 | F33 | [Contexto adicional e vários repositórios](F33-contexto-adicional.md) | Plataforma | referências e contexto externo v0.2; multi-repo candidata; parte 1 implementada; partes 2 e 3 pendentes | em andamento |
+| F34 | [Visão Time (grafo por papel)](F34-visao-time.md) | Visualização do progresso | v0.4 | planejada |
