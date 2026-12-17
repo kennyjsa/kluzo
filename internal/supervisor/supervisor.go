@@ -109,6 +109,8 @@ type Supervisor struct {
 	flow core.Flow
 	// polled is when the merge on main was last observed.
 	polled time.Time
+	// impasse is the body of the last impasse notified; empty when none.
+	impasse string
 
 	mu sync.Mutex
 	// flying are the effects running in a goroutine; its size is the
@@ -452,7 +454,28 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot, work cor
 	if next := g.NextToDispatch(s.maxParallel()); len(next) > 0 {
 		return true, s.decide(ctx, byRef(next[0]), core.Dispatch{}, nil)
 	}
+	s.warnImpasse(ctx, g)
 	return false, nil
+}
+
+// warnImpasse notifies, once per impasse, that queued and blocked nodes wait
+// for each other's areas, naming the nodes and the areas, so the loop is never
+// still without saying why.
+func (s *Supervisor) warnImpasse(ctx context.Context, g core.Graph) {
+	im, ok := g.Deadlock(s.maxParallel())
+	if !ok {
+		s.impasse = ""
+		return
+	}
+	body := fmt.Sprintf("queued #%s wait for blocked #%s over the areas %s: kluzo node retry or unblock the blocked one",
+		strings.Join(im.Queued, ", #"), strings.Join(im.Blocked, ", #"), strings.Join(im.Areas, ", "))
+	if body == s.impasse {
+		return
+	}
+	s.impasse = body
+	if err := s.d.Notifier.Notify(ctx, ports.Notification{Title: "Workspace stuck: nodes wait for each other", Body: body, Priority: ports.PriorityHigh, Group: s.cfg.Workspace}); err != nil {
+		s.d.Log.Warn("notify failed", "err", err)
+	}
 }
 
 // nodeStates lists the state of each node, however the caller holds them.
