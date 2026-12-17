@@ -455,6 +455,7 @@ type call struct {
 	counter int
 	prompt  string
 	budget  int64
+	model   string
 }
 
 // script is a ports.Runtime that plays the steps in order, through the real
@@ -520,7 +521,7 @@ func (s *script) Resume(ctx context.Context, ref string, spec ports.SessionSpec)
 func (s *script) begin(ctx context.Context, spec ports.SessionSpec, ref string, resume bool) (ports.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, call{role: spec.Role.Name, resume: resume, counter: spec.Counter, prompt: spec.Prompt, budget: spec.MaxBudgetUSDMicros})
+	s.calls = append(s.calls, call{role: spec.Role.Name, resume: resume, counter: spec.Counter, prompt: spec.Prompt, budget: spec.MaxBudgetUSDMicros, model: spec.Role.Model})
 	st, ok := s.byRole[spec.Role.Name]
 	switch {
 	case len(s.steps) > 0:

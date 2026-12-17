@@ -15,8 +15,8 @@ budget: { minutes: -1, usd: 4 }
 max_turns: -5
 prompt_limits: { findings: -1 }
 fallback:
-  - { model: opus }
-  - { harness: opencode, model: openrouter/qwen3-coder }
+  model: opus
+  # same harness as the role
 ---
 You implement the node described in the task. Work test-first, and finish
 by calling kluzo_result. Record choices with kluzo_decision.

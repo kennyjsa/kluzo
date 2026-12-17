@@ -34,7 +34,7 @@ func TestLoadValid(t *testing.T) {
 	}
 
 	impl := p.Roles["implementer"]
-	wantFallback := []Override{{Model: "opus"}, {Harness: OpenCode, Model: "openrouter/qwen3-coder"}}
+	wantFallback := Fallback{Model: "opus"}
 	if diff := cmp.Diff(wantFallback, impl.Fallback); diff != "" {
 		t.Errorf("fallback mismatch (-want +got):\n%s", diff)
 	}
