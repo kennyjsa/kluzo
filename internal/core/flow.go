@@ -132,6 +132,24 @@ type Run struct {
 	// Integration is why the implementer is back after a failed integration:
 	// a rebase conflict or red freshness gates.
 	Integration *IntegrationFailure `json:",omitempty"`
+	// Switched is the model switch_model moved a role to; it holds until the
+	// attempt ends.
+	Switched *ModelSwitch `json:",omitempty"`
+}
+
+// ModelSwitch is the fallback model a role uses for the rest of the attempt.
+type ModelSwitch struct {
+	Role  string
+	Model string
+}
+
+// ModelFor is the model a role runs with: the one it was switched to in this
+// attempt, else its own.
+func (r Run) ModelFor(role, own string) string {
+	if r.Switched != nil && r.Switched.Role == role {
+		return r.Switched.Model
+	}
+	return own
 }
 
 // IntegrationFailure is a rebase conflict or a freshness gate that failed.
@@ -220,6 +238,15 @@ type TipMoved struct{}
 // and the branch pushed.
 type Merged struct{ SHA string }
 
+// SwitchModel is the triage action switch_model: Role's next sessions of the
+// node run on Model, its fallback, until the attempt ends. An empty Model is
+// a role with no fallback: the node blocks.
+type SwitchModel struct{ Role, Model string }
+
+// NoFallbackDetail is why a switch_model with no fallback model blocks.
+const NoFallbackDetail = "sem modelo reserva"
+
+func (SwitchModel) isInput()  {}
 func (Ready) isInput()        {}
 func (Dispatch) isInput()     {}
 func (SessionDone) isInput()  {}
@@ -318,6 +345,8 @@ func Apply(s NodeFlow, in Input, f Flow, lim Limits) (Decision, error) {
 		err = d.session(in)
 	case SessionRetry:
 		err = d.retry(in)
+	case SwitchModel:
+		err = d.switchModel(in)
 	case GatesDone:
 		err = d.gates(in)
 	case QueueTurn:
@@ -391,6 +420,14 @@ func (d *decider) block(reason BlockedReason, detail string) error {
 	return nil
 }
 
+func (d *decider) switchModel(in SwitchModel) error {
+	if in.Model == "" {
+		return d.block(BlockedTriage, NoFallbackDetail)
+	}
+	d.run().Switched = &ModelSwitch{Role: in.Role, Model: in.Model}
+	return nil
+}
+
 func (d *decider) dispatch() error {
 	if err := d.move(NodeEvent{Trigger: TriggerDispatched}, d.lim, ""); err != nil {
 		return err
@@ -404,7 +441,7 @@ func (d *decider) dispatch() error {
 func (d *decider) newAttempt(gates []ports.GateResult, cause *IntegrationFailure) error {
 	r := d.run()
 	r.Step, r.Implementer, r.Fresh, r.Rejected, r.Ready, r.Tip = 0, nil, true, false, false, ""
-	r.GateFailures, r.Integration = gates, cause
+	r.GateFailures, r.Integration, r.Switched = gates, cause, nil
 	return d.start()
 }
 
@@ -604,7 +641,7 @@ func (d *decider) gates(in GatesDone) error {
 		if err != nil {
 			return err
 		}
-		r.Implementer, r.Fresh, r.Rejected = nil, true, false
+		r.Implementer, r.Fresh, r.Rejected, r.Switched = nil, true, false, nil
 	}
 	r.Step, r.GateFailures = st.OnFail, failed
 	return d.start()

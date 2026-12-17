@@ -255,10 +255,7 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 	if err != nil {
 		return ports.Result{}, nil, err
 	}
-	model := role.Model
-	if model == "" {
-		model = s.cfg.Project.Config.Defaults.Model
-	}
+	model := r.ModelFor(role.Name, s.roleModel(role))
 	pr, err := prompt.Build(in, s.d.Nonce)
 	if err != nil {
 		return ports.Result{}, nil, err

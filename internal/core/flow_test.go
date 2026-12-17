@@ -799,3 +799,25 @@ func TestFlowFailureSignatures(t *testing.T) {
 		}
 	}
 }
+
+func TestFlowSwitchModel(t *testing.T) {
+	ok := []Input{Dispatch{}, SwitchModel{Role: RoleImplementer, Model: "opus"}}
+	s, _ := play(t, ok...)
+	if s.Node.State != NodeRunning || s.Run.ModelFor(RoleImplementer, "sonnet") != "opus" || s.Run.ModelFor(RoleReviewer, "sonnet") != "sonnet" {
+		t.Fatalf("after the switch: %+v", s)
+	}
+	// The switch holds through the rounds of the attempt and ends with it.
+	s, _ = play(t, append(ok, implDone(0), gates(1, ports.GatePassed), review(2, true))...)
+	if s.Run.ModelFor(RoleImplementer, "sonnet") != "opus" {
+		t.Errorf("the switch did not hold: %+v", s.Run)
+	}
+	s, _ = play(t, append(ok, implDone(0), gates(1, ports.GatePassed), review(2, true), gates(3, ports.GatePassed, ports.GateFailed))...)
+	if s.Node.Attempt != 2 || s.Run.ModelFor(RoleImplementer, "sonnet") != "sonnet" {
+		t.Errorf("a new attempt keeps the switch: %+v", s)
+	}
+	// No fallback model: the node blocks with the reason.
+	s, ds := play(t, Dispatch{}, SwitchModel{Role: RoleImplementer})
+	if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedTriage || ds[1].Moves[0].Detail != NoFallbackDetail || s.Run.Switched != nil {
+		t.Errorf("no fallback: %+v", s)
+	}
+}

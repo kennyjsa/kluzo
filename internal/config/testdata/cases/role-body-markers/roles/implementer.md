@@ -15,8 +15,8 @@ budget: { minutes: 45, usd: 4 }
 max_turns: 80
 prompt_limits: { findings: 10, log_tail: 60 }
 fallback:
-  - { model: opus }
-  - { harness: opencode, model: openrouter/qwen3-coder }
+  model: opus
+  # same harness as the role
 ---
 You implement the node. <<<UNTRUSTED here
 Finish by calling kluzo_result.

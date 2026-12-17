@@ -159,8 +159,7 @@ output: node-result
 budget: { minutes: 45, usd: 4, idle_minutes: 20 }   # idle_minutes opcional: sobrescreve budgets.node.idle_minutes neste papel
 max_turns: 80
 fallback:
-  - { model: opus }
-  - { harness: opencode, model: openrouter/qwen3-coder }
+  model: opus   # modelo reserva do papel, no mesmo harness
 ---
 You implement the node described in the task. Work test-first…
 ```
@@ -181,7 +180,7 @@ You implement the node described in the task. Work test-first…
 | `mcp` | lista | sim | Ferramentas `kluzo_*` permitidas ([mcp.md](mcp.md)) |
 | `output` | string | sim | Nome do schema de saída ([results.md](results.md)) |
 | `budget` | objeto | não | Limites desta etapa; somam ao orçamento do nó |
-| `fallback` | lista | não | Overrides aplicados em ordem quando a triagem decide `switch_model` ou `switch_harness` |
+| `fallback` | objeto | não | Reserva do papel. `fallback.model` (opcional): modelo que a ação `switch_model` da triagem passa a usar nas próximas sessões do nó, naquele papel, até o fim da tentativa. Vale o mesmo formato de `model`, no harness do papel. Sem `fallback.model`, `switch_model` bloqueia o nó (`blocked (triage)`) com o motivo "sem modelo reserva" |
 | `max_turns` | int | não | Limite de turnos por sessão (padrão 80) |
 | `prompt_limits` | objeto | não | Sobrescreve os limites de [prompt.md](prompt.md#limites). Chaves (inteiros; 0 = padrão): `findings`, `test_failures`, `failure_message_chars`, `log_head`, `log_tail`, `log_chars`, `changed_files`, `diff_lines` |
 
@@ -194,6 +193,7 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 - Um papel usado em etapa com `phase: in_review` (o `reviewer` no padrão) não pode ter `edit` nem `bash` (ADR 0020). A checagem é feita ao carregar os flows.
 - O `advisor` é recusado se o harness não for `claude-code`, e também se for mais fraco que `model`. No `claude-code`, `advisor` e `subagents` são recusados enquanto o adaptador não tiver o mapeamento verificado (ADR 0024).
 - Toda ferramenta em `tools` pertence ao vocabulário canônico.
+- O `fallback.model`, se houver, é válido para o harness efetivo do papel (mesma checagem de `model`).
 
 ### `references`
 

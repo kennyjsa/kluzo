@@ -40,6 +40,9 @@ const (
 	EventBudgetExhausted = "budget.exhausted"
 	EventBudgetRaised    = "budget.raised"
 	EventSessionStalled  = "session.stalled"
+	// EventModelSwitched records switch_model: the role of a node moved to
+	// its fallback model for the rest of the attempt.
+	EventModelSwitched   = "model.switched"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
 	EventPlanApproved    = "plan.approved"
@@ -169,6 +172,13 @@ type BudgetRaised struct {
 type SessionStalled struct {
 	IdleMS   int64  `json:"idle_ms"`
 	LastKind string `json:"last_kind"`
+}
+
+// ModelSwitched is the payload of model.switched.
+type ModelSwitched struct {
+	Role string `json:"role"`
+	From string `json:"from"`
+	To   string `json:"to"`
 }
 
 // WorkspaceCreated is the payload of workspace.created: the facts the

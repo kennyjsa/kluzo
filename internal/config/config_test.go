@@ -165,9 +165,7 @@ func TestLoadErrors(t *testing.T) {
 			{"roles/implementer.md", 7, "advisor", "weaker than model"},
 		}},
 		{"role-bad-fallback", []want{
-			{"roles/implementer.md", 8, "fallback[0]", "set harness, model or both"},
-			{"roles/implementer.md", 9, "fallback[1].model", "not valid for claude-code"},
-			{"roles/implementer.md", 10, "fallback[2].model", "provider/model"},
+			{"roles/implementer.md", 8, "fallback.model", "not valid for claude-code"},
 		}},
 		// roles: rules of config.md and prompt.md
 		{"role-no-kluzo-result", []want{{"roles/implementer.md", 6, "mcp", "must include kluzo_result"}}},
