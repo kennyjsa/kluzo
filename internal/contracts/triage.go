@@ -12,6 +12,14 @@ const (
 	TriageBlock             TriageAction = "block"                 // a person decides
 )
 
+// TriageEscalate is what the triage role decides when a person must answer;
+// it is not an action of a rule of the table.
+const TriageEscalate TriageAction = "escalate"
+
+// TriageRole is the name of the role, and of the rule in triage.decided, that
+// decides a failure no rule of the table covers.
+const TriageRole = "triage"
+
 // TriageActions lists the actions a rule may take.
 func TriageActions() []string {
 	return []string{string(TriageRetry), string(TriageReturnImplementer), string(TriageSwitchModel), string(TriageBlock)}

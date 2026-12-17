@@ -180,6 +180,7 @@ func nodeFlow(p *config.Project) (core.Flow, error) {
 	for _, r := range p.Config.Triage.Rules {
 		out.Triage = append(out.Triage, core.TriageRule{Name: r.Name, Action: r.Action, Max: r.Max, Match: core.TriageMatch(r.Match)})
 	}
+	out.AskTriage = p.Roles[contracts.TriageRole] != nil
 	out.Fallbacks = map[string]string{}
 	for name, ro := range p.Roles {
 		if ro.Fallback.Model != "" {
@@ -289,7 +290,9 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 
 // longEffect reports whether an effect runs in a goroutine: a session or
 // gates, which take minutes (ADR 0028, D2).
-func longEffect(k core.EffectKind) bool { return k == core.EffectSession || k == core.EffectGates }
+func longEffect(k core.EffectKind) bool {
+	return k == core.EffectSession || k == core.EffectTriage || k == core.EffectGates
+}
 
 // maxParallel is how many nodes work at once, and how many sessions and
 // gates run at once: scheduler.max_parallel, at least 1.
@@ -742,6 +745,15 @@ func (s *Supervisor) execute(ctx context.Context, f store.Effect) error {
 		}
 		if st := new(stopped); errors.As(err, &st) {
 			log.Info("session cancelled", "workspace_state", st.state)
+			return s.stoppedSession(ctx, f, st.state)
+		}
+	case core.EffectTriage:
+		err = s.triageSession(ctx, f, n, p)
+		if err == nil {
+			return nil // the session stored its own outcome
+		}
+		if st := new(stopped); errors.As(err, &st) {
+			log.Info("triage session cancelled", "workspace_state", st.state)
 			return s.stoppedSession(ctx, f, st.state)
 		}
 	case core.EffectGates:

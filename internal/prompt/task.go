@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -43,6 +44,8 @@ type Task struct {
 	Why *Why
 	// Previous is set on a new session from attempt 2.
 	Previous *PreviousAttempt
+	// History is the record of the node the triage role reads.
+	History *History
 
 	// Reviewer only.
 	PreviousFindings  []Finding // from round 2: the open findings
@@ -134,6 +137,22 @@ type TriageCause struct {
 	Params  map[string]string
 }
 
+// History is what the triage role gets about a node that failed: every
+// return with its signature, the last gate outputs and the open findings.
+type History struct {
+	Returns  []Return
+	Gates    []GateFailure
+	Findings []Finding
+}
+
+// Return is one return of the node by failure, the last one being the failure
+// the triage decides.
+type Return struct {
+	Attempt, Round int
+	Signature      contracts.FailureSignature
+	Detail         string
+}
+
 // PreviousAttempt carries the facts of an earlier attempt, from the journal.
 type PreviousAttempt struct {
 	Attempt int
@@ -156,7 +175,7 @@ type DiffFile struct {
 // do not apply are omitted.
 var sectionOrder = []string{
 	"## Task", "## Issue", "## Acceptance criteria", "## Verify", "## Neighbors", "## Decisions so far",
-	"## Why you are here again", "## Previous attempt (facts)", "## Previous findings",
+	"## Why you are here again", "## Previous attempt (facts)", "## History of the node", "## Previous findings",
 	"## Implementer report", "## Tests replaced", "## Round diff", "## Instructions", "## Deliver",
 }
 
@@ -180,7 +199,7 @@ func (r *renderer) renderTask() string {
 	bodies := map[string]func() string{
 		"## Task": r.header, "## Issue": r.issue, "## Acceptance criteria": r.criteria,
 		"## Verify": r.verify, "## Neighbors": r.neighbors, "## Decisions so far": r.decisions,
-		"## Why you are here again": r.why, "## Previous attempt (facts)": r.previous,
+		"## Why you are here again": r.why, "## Previous attempt (facts)": r.previous, "## History of the node": r.history,
 		"## Previous findings": r.previousFindings, "## Implementer report": r.report, "## Tests replaced": r.replaced,
 		"## Round diff": r.roundDiff, "## Instructions": r.instructions, "## Deliver": r.deliver,
 	}
@@ -415,6 +434,26 @@ func (r *renderer) previous() string {
 	return fmt.Sprintf("Attempt %d, from the journal:\n", p.Attempt) + r.wrap("journal", "previous-attempt", "", strings.Join(lines, "\n"))
 }
 
+func (r *renderer) history() string {
+	h := r.in.Task.History
+	if h == nil {
+		return ""
+	}
+	lines := make([]string, len(h.Returns))
+	for i, e := range h.Returns {
+		lines[i] = fmt.Sprintf("- attempt %d round %d: cause %s, stage %s, gate %s, signature %s: %s",
+			e.Attempt, e.Round, e.Signature.Cause, e.Signature.Stage, cmp.Or(e.Signature.Gate, "-"), e.Signature.Hash, e.Detail)
+	}
+	parts := []string{"Returns of the node, the last one is the failure to decide:\n" + r.wrap("journal", "returns", "", strings.Join(lines, "\n"))}
+	if len(h.Gates) > 0 {
+		parts = append(parts, "Last gate outputs:\n"+r.gates(h.Gates))
+	}
+	if len(h.Findings) > 0 {
+		parts = append(parts, "Open findings:\n"+r.findings(h.Findings, "review", false))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 func (r *renderer) previousFindings() string {
 	fs := r.in.Task.PreviousFindings
 	if len(fs) == 0 {
@@ -492,6 +531,8 @@ func (r *renderer) instructions() string {
 	switch r.in.Role.Name {
 	case "implementer":
 		lines = append(lines, "Implement the node, covering every acceptance criterion with its id.")
+	case contracts.TriageRole:
+		lines = append(lines, "Decide the failure with retry, switch_model or escalate; the last return of the history is the one to decide.")
 	case "reviewer":
 		lines = append(lines, "Review the change against every acceptance criterion with its id. Report facts; Kluzo derives the verdict.")
 	default:
