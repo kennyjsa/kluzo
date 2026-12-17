@@ -6,7 +6,7 @@ Cada peça da stack, com o motivo da escolha. As versões exatas ficam fixadas e
 
 | Peça | Escolha | Motivo |
 |---|---|---|
-| Linguagem | Go: `go.mod` exige a mais antiga das duas versões suportadas pelo time do Go (hoje 1.26) e fixa o toolchain exato (`toolchain go1.26.11`), usado em build, testes e dist, local e no CI (ADR 0026). Patch novo entra como correção quando o `make vuln` acusa; a versão menor sobe quando a mais antiga sai de suporte | ADR 0005, ADR 0026. Binário único, concorrência simples, ecossistema das referências (koryph, belay, Pinard) |
+| Linguagem | Go: `go.mod` exige a mais antiga das duas versões suportadas pelo time do Go (hoje 1.26) e fixa o toolchain exato (`toolchain go1.26.12`), usado em build, testes e dist, local e no CI (ADR 0026). Patch novo entra como correção quando o `make vuln` acusa; a versão menor sobe quando a mais antiga sai de suporte | ADR 0005, ADR 0026. Binário único, concorrência simples, ecossistema das referências (koryph, belay, Pinard) |
 | CLI | `github.com/spf13/cobra` v1.10 (desde o item 10a da v0.1; Apache-2.0; traz só `spf13/pflag`, BSD-3, e `inconshreveable/mousetrap`, Apache-2.0, este só no Windows) | Padrão de fato para CLIs em Go, com completions e ajuda; só compensa quando houver vários comandos |
 | Logs | `log/slog` (stdlib) | Estruturado, sem dependência |
 | SQLite | `modernc.org/sqlite` | Sem cgo, então o cross-compile é simples (ADR 0014) |

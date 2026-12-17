@@ -1,6 +1,6 @@
 # 0020. Garantias aplicadas em código, não pedidas no prompt
 
-- Status: aceito (item 2 alterado pelo 0027)
+- Status: aceito (item 2 alterado pelo 0027 e pelo 0031: a detecção de teste removido ou desativado é opcional por projeto)
 - Data: 2026-11-07
 - Origem: validação adversária da investigação 1 ([docs/research/prompt-assembly.md](../../docs/research/prompt-assembly.md))
 

@@ -36,7 +36,7 @@ Projetos
       │                   ├── Visão geral
       │                   ├── Progresso: [Grafo | Kanban | Estrutura]
       │                   ├── Plano
-      │                   ├── Times (por flow, em execução)
+      │                   ├── Times: [Lista | Grafo] (por flow, em execução)
       │                   ├── Fila de merge
       │                   ├── Decisões
       │                   ├── Custos

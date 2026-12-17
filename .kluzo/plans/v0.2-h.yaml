@@ -1,0 +1,64 @@
+version: 1
+plan_version: 1
+milestone: v0.2-h
+
+# Frente de custo (Kenny, 10/12): meta de -50% no custo por nó (≈ US$ 1,25 → ≈ 0,62).
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 6 nós = US$ 9.
+# Teto de nó: US$ 2 (.kluzo/kluzo.yaml).
+budget:
+  usd: 9
+
+tag: v0.2.0-h
+tag_message: "v0.2-h: custo, medir e cortar desperdício"
+
+nodes:
+  - issue: 65
+    title: Count turns and cost of the whole session
+    areas: [runtime-claudecode]
+    acceptance:
+      - 'achar a causa do `turns: 1`. Hipótese: a sessão terminou sem o evento final do stream, ou foi retomada, e `num_turns` vem do último segmento. Corrigir para contar os turnos de toda a sessão.'
+      - 'achar a causa da diferença entre log e journal (hipótese: sessão retomada ou reenviada cujo custo não é gravado) e gravar todo custo pago no journal.'
+      - 'testes em `internal/runtime/claudecode` com streams gravados: sessão sem evento final, sessão retomada, sessão com `no_result`.'
+  - issue: 78
+    title: Show cost and context per turn in kluzo report
+    areas: [runtime-claudecode, app, store]
+    blocks_on: [65]
+    acceptance:
+      - 'o journal grava, por turno de sessão, os tokens de entrada, de cache lido, de cache gravado e de saída, e as ferramentas chamadas no turno (nome e tamanho da resposta), a partir do stream do harness.'
+      - 'o `kluzo report` ganha, por sessão: o custo médio por turno, o contexto no primeiro e no último turno, as 5 ferramentas que mais trouxeram bytes de resposta e os turnos gastos com leitura e busca (Read/Grep/Glob) contra edição e testes. O `--json` traz os mesmos campos, só acrescentados.'
+      - 'o report da milestone soma por papel e mostra o custo por nó contra a meta (`budget.node_target_usd` opcional no plano). Sem meta, mostra só o valor.'
+      - 'journals antigos sem esses dados continuam abrindo, com `n/d`.'
+      - 'testes em `internal/runtime/claudecode` com streams gravados e em `internal/app` com golden do report.'
+  - issue: 77
+    title: Stop losing finished nodes to kluzo_result format errors
+    areas: [mcp, prompt]
+    acceptance:
+      - 'a mensagem de erro do `kluzo_result` traz o formato esperado com um exemplo válido (por exemplo `internal/config/config_test.go:TestFallbackModel`) e os campos aceitos em `gaps`.'
+      - 'o prompt do implementer (seção de entrega) mostra um `node-result` mínimo válido com `gaps` e evidência no formato aceito. Isso conta como texto do papel ou do contrato, não como heurística nova.'
+      - 'a sessão não fecha enquanto restar orçamento de chamadas de correção. Uma recusa por formato não conta como o fim da sessão. Documentar quantas correções são aceitas.'
+      - 'o contrato (`docs/contracts/results.md`) decide se `rationale` em `gaps` é aceito ou não, e o schema e o texto ficam coerentes.'
+      - 'teste em `internal/mcp` com os dois payloads reais recusados (v0.2-f #49 e v0.2-g #56): a resposta de erro traz o exemplo, e uma terceira chamada corrigida é aceita.'
+  - issue: 64
+    title: Map each acceptance criterion to its test in the node result
+    areas: [mcp, prompt, contracts]
+    acceptance:
+      - 'o `node-result` do implementer traz, para cada critério (`AC1..n`), o teste que o prova (`pacote.TestNome`) ou `none` com motivo. O formato está em `docs/contracts/results.md`.'
+      - 'um resultado com critério sem teste e sem motivo é recusado pelo `kluzo_result` com uma mensagem que nomeia o critério, para o implementer corrigir na mesma sessão.'
+      - 'o prompt do reviewer recebe esse mapa e confere se cada teste existe.'
+      - 'testes em `internal/contracts` e `internal/mcp` (validação) e em `internal/prompt`.'
+  - issue: 62
+    title: Order the reviewer prompt for cache reuse
+    areas: [prompt]
+    acceptance:
+      - 'o prompt do reviewer põe primeiro as partes estáveis (papel, regras, skills, AGENTS.md) e por último as partes da rodada (diff, critérios, relatório do implementer), para a parte estável virar prefixo de cache.'
+      - 'medir antes e depois numa fatia real: o `kluzo report` mostra o tamanho médio do prompt e o `cache_rate` do reviewer. A meta é cache ≥ 90% sem perder conteúdo exigido pelo papel.'
+      - 'testes em `internal/prompt` cobrindo a ordem dos segmentos e o manifesto com os tamanhos.'
+  - issue: 79
+    title: Suggest a model per node with a cheap router role
+    areas: [supervisor, core, config]
+    acceptance:
+      - 'papel novo `router` (padrão embutido em `internal/config/defaults/roles/router.md`, só leitura, `kluzo_result` com saída `route-result`), rodado uma vez por nó no despacho, com `model: haiku`. Ele recebe a issue, os critérios, as áreas e o tamanho estimado e devolve `{implementer: {harness, model}, reviewer: {harness, model}, confidence, reason}`.'
+      - '`routing.mode: off | suggest` em `kluzo.yaml`, com padrão `off`. Com `suggest`, a sugestão vai para o journal (`node.routed`) e o nó roda com o modelo do plano, como hoje.'
+      - 'o `kluzo report` compara a sugestão com o resultado real do nó (passou de primeira, rodadas, custo) e mostra o custo do próprio roteador e a economia estimada, se a sugestão tivesse sido seguida.'
+      - 'falha ou saída inválida do roteador não bloqueia o nó: grava o evento e segue sem sugestão.'
+      - 'contrato `route-result` em `docs/contracts/results.md`. Testes em `internal/supervisor` e `internal/core` com harness falso.'
