@@ -1,6 +1,7 @@
 package supervisor_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -440,6 +441,7 @@ type step struct {
 	files   map[string]string // written in the worktree first
 	remove  []string          // deleted from the worktree
 	cause   ports.Cause       // the session fails with this cause, without a result
+	detail  string            // what the failed session says; "scripted <cause>" when empty
 	tamper  bool              // the session creates a branch outside its own
 	lock    bool              // the session leaves the index of its worktree locked: the commit fails
 	hang    bool              // the session runs until it is cancelled
@@ -610,7 +612,7 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 		}
 		p.result = ports.Result{State: ports.StateCancelled, CostUSD: 10_000, Cumulative: usage}
 	case st.cause != "":
-		p.result = ports.Result{State: ports.StateFailed, Cause: st.cause, Detail: "scripted " + string(st.cause), CostUSD: 10_000, Cumulative: usage}
+		p.result = ports.Result{State: ports.StateFailed, Cause: st.cause, Detail: cmp.Or(st.detail, "scripted "+string(st.cause)), CostUSD: 10_000, Cumulative: usage}
 	default:
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {

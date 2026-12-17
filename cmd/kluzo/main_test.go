@@ -217,6 +217,20 @@ func TestPrintReportFailures(t *testing.T) {
 	}
 }
 
+// AC4: the report shows what the triage table decided, and says so when no rule
+// matched.
+func TestPrintReportTriage(t *testing.T) {
+	var out bytes.Buffer
+	printReport(&out, app.ReportOutput{Milestone: "v1", Nodes: []app.ReportNode{{Issue: "1", Triage: []app.ReportTriage{
+		{At: "t1", TriageDecided: contracts.TriageDecided{Rule: "gate-red", Action: contracts.TriageReturnImplementer, Cause: "gate_failed", Count: 1}},
+		{At: "t2", TriageDecided: contracts.TriageDecided{Action: contracts.TriageBlock, Cause: "guard"}}}}}})
+	for _, want := range []string{"t1 triage: gate_failed -> return_to_implementer (rule gate-red, use 1)\n", "t2 triage: guard -> block (no rule matched)\n"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
 // AC3: a report read from a migrated copy says so in one line.
 func TestPrintReportMigrated(t *testing.T) {
 	var out bytes.Buffer

@@ -95,13 +95,26 @@ Qual etapa do flow corresponde a `running` ou a `in_review` é definido pelo cam
 | qualquer não final | `failed` | triagem decide desistir | — |
 | qualquer não final, ou `failed` | `cancelled` | humano remove o nó | nenhum dependente ativo, ou dependentes também cancelados |
 
-Um nó `failed` só sai da milestone por `cancel` humano. Sem isso, o workspace nunca chegaria a `closing`, que exige todos os nós `integrated` ou `cancelled`. Na v0.1, sem triagem automática, um nó com as tentativas esgotadas vai para `blocked` (`triage`), não para `failed`; `failed` vem de uma garantia violada (adulteração do repositório).
+Um nó `failed` só sai da milestone por `cancel` humano. Sem isso, o workspace nunca chegaria a `closing`, que exige todos os nós `integrated` ou `cancelled`. Um nó com as tentativas esgotadas vai para `blocked` (`triage`), não para `failed`; `failed` vem de uma garantia violada (adulteração do repositório).
 
 Os **gates rápidos** (`fast: true`, ADR 0020) rodam com o nó ainda em `running`, entre o implementer e o reviewer. Uma falha volta ao implementer na mesma sessão e na mesma tentativa. Ela tem contador próprio, limitado pelo `max_retries` da etapa `gate` (padrão 3), que zera a cada tentativa (não a cada rodada) e não consome as rodadas de review. Esgotado o limite, o nó vai para `blocked` (`triage`). O gatilho `implementer_done` só é emitido depois que os gates rápidos passam.
 
 No desempate do scheduler, referências numéricas são comparadas como números (ordem de criação no tracker); só referências não numéricas usam a ordem de texto.
 
 Uma **tentativa** (`attempt`) começa a cada entrada em `running` vinda de `ready`, `gating` ou `integrating`. Uma devolução do reviewer (`in_review → running`) é uma **rodada** dentro da mesma tentativa.
+
+### Triagem
+
+A tabela decide cada falha, sem humano, em `core.Apply`; a primeira regra que casa vale ([config.md](config.md#triage) tem os campos e a tabela embutida):
+
+| Falha | Ação da regra | Efeito |
+|---|---|---|
+| gate vermelho | `return_to_implementer` | o nó volta ao implementer com a saída do gate, como antes (gate rápido: mesma tentativa, limitado por `max_retries`; gate completo: nova tentativa, limitada por `budgets.node.attempts`) |
+| sessão sem resultado | `retry` | nova sessão da mesma etapa (a do implementer não retoma a conversa que falhou); o nó não muda de estado |
+| sessão sem resultado | `switch_model` | como `retry`, no `fallback.model` do papel até o fim da tentativa; `model.switched` no journal |
+| qualquer | `block` ou nenhuma regra casa | `blocked` (`triage`) |
+
+O núcleo guarda no `node.flow`, por nó, a assinatura da última falha decidida, quantas vezes seguidas ela se repetiu e quantas vezes cada regra decidiu (`max`). Cada decisão grava `triage.decided` (regra, ação, causa, etapa, gate, contagem) na mesma transação da decisão, e o `kluzo report` a mostra por nó. Um nó `blocked` não segura um nó sem dependência dele: não ocupa vaga e só retém as áreas que declarou ([abaixo](#motivos-de-bloqueio)); o aceite está no teste do supervisor.
 
 ### Motivos de bloqueio
 
@@ -110,11 +123,11 @@ Uma **tentativa** (`attempt`) começa a cada entrada em `running` vinda de `read
 | `question` | `kluzo_ask` | resposta humana |
 | `proposal` | `kluzo_propose_node` com `blocking: true`; ou a conferência depois de uma rodada do implementer encontra mudança em `protected_paths`, teste apagado sem compensação ou teste desativado (ADR 0020, ADR 0027: um teste com nome movido para outro arquivo de teste é compensado; o guard não sabe se o runner alcança o destino; um teste substituído no mesmo arquivo por tantos ou mais da mesma forma não bloqueia e é registrado em `guard.test_replaced`; com menos, todos os removidos são proposta), com `proposal.created` (`kind: change`) | proposta aprovada (e o nó novo integrado) ou recusada |
 | `budget` | orçamento do nó estourou | humano aumenta o orçamento, troca o modelo ou cancela |
-| `triage` | triagem decide `escalate` | ação humana indicada no item da Inbox |
+| `triage` | a tabela de triagem decide `block` (ou nenhuma regra casa) | ação humana indicada no item da Inbox |
 | `dependency_failed` | uma dependência virou `failed` ou `cancelled` | dependência resolvida, ou o nó é replanejado |
 | `paused` | workspace pausado | workspace retomado |
 
-Enquanto a triagem automática não existe (v0.2), toda etapa que falha vai direto para `blocked` (`triage`), com notificação e o motivo no comentário: `CauseGuard`, `CauseMaxTurns`, `CauseRefusal`, `CauseNoResult`, `status: failed` do implementer, as repetições esgotadas de `CauseRateLimit` e `CauseRuntime` e o `worktree.setup` que continua falhando. `CauseAuth` leva o nó a `blocked` (`paused`) e o workspace a `paused`; `CauseBudget`, e o orçamento do nó esgotado antes de uma sessão, levam a `blocked` (`budget`). A conferência pós-sessão que encontra adulteração leva a `failed`. A saída de `blocked` na v0.1 é humana, pela CLI ([v0.1, item 10b](../planning/milestones/v0.1.md)): `kluzo node unblock` volta ao estado anterior e a etapa atual roda de novo (um nó que estava integrando refaz o rebase; a contagem dos gates rápidos zera); `kluzo node retry` começa uma tentativa nova; `kluzo node cancel` cancela o nó, fora de `running`, `in_review`, `gating` e `integrating`. Um nó bloqueado por `proposal` sai pela decisão da proposta (`kluzo proposal approve|reject`): aprovar segue para a etapa seguinte; recusar o devolve ao implementer, na mesma tentativa, com um finding automático (`blocking`) por mudança pedindo a reversão.
+Toda etapa que falha passa antes pela **tabela de regras da triagem** (`triage.rules`, [config.md](config.md#triage)), e só vai para `blocked` (`triage`), com notificação e o motivo no comentário (que nomeia a regra), quando a regra que casa é `block` ou nenhuma casa. Passam pela tabela: a sessão que não entregou (`CauseGuard`, `CauseMaxTurns`, `CauseRefusal`, `CauseNoResult`, `timeout`, as repetições esgotadas de `CauseRateLimit` e `CauseRuntime` e o `worktree.setup` que continua falhando) e o gate vermelho. Não passam: `status: failed` do implementer, as rodadas de review esgotadas, os limites de tentativas e de repetições dos gates rápidos, o conflito de rebase e os gates de frescor, que seguem para `blocked` (`triage`) como antes. `CauseAuth` leva o nó a `blocked` (`paused`) e o workspace a `paused`; `CauseBudget`, e o orçamento do nó esgotado antes de uma sessão, levam a `blocked` (`budget`). A conferência pós-sessão que encontra adulteração leva a `failed`. A saída de `blocked` na v0.1 é humana, pela CLI ([v0.1, item 10b](../planning/milestones/v0.1.md)): `kluzo node unblock` volta ao estado anterior e a etapa atual roda de novo (um nó que estava integrando refaz o rebase; a contagem dos gates rápidos zera); `kluzo node retry` começa uma tentativa nova; `kluzo node cancel` cancela o nó, fora de `running`, `in_review`, `gating` e `integrating`. Um nó bloqueado por `proposal` sai pela decisão da proposta (`kluzo proposal approve|reject`): aprovar segue para a etapa seguinte; recusar o devolve ao implementer, na mesma tentativa, com um finding automático (`blocking`) por mudança pedindo a reversão.
 
 **Vaga e área (ADR 0028, D5).** Um nó `blocked` **toma área** e **não ocupa vaga**: ele guarda o worktree e as áreas, mas o scheduler não o desconta de `max_parallel`, então os nós `ready` sem área em comum seguem. Ocupam vaga `running`, `in_review`, `gating`, `queued` e `integrating`. O despacho do laço e o `retry` conferem vaga e área dentro da transação; a volta de `blocked` por decisão humana (`unblock`, proposta decidida) não confere vaga. Há uma só definição de vaga de trabalho, `core.HoldsSlot`, usada pelo despacho (`NextToDispatch`) e pelo `slotFree` do supervisor (volta de `blocked`, `retry`); `queued` conta, então um nó `queued` e um `running` enchem as duas vagas de `max_parallel: 2`. A fila de merge é regra à parte, `core.HoldsMergeQueue`: um nó `integrating` por vez, qualquer que seja `max_parallel`.
 

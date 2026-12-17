@@ -90,3 +90,10 @@ retention:
   logs: 90d
   disk_warn: 20GB
   docker_build_cache: 10GB
+
+triage:
+  rules:
+    - { name: stuck, match: { repeat: 2 }, action: block }
+    - { name: red-gate, match: { cause: gate_failed, gate: test }, action: return_to_implementer }
+    - { name: turns, match: { cause: max_turns, stage: implementer }, action: retry, max: 2 }
+    - { name: other, action: block }

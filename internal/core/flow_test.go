@@ -40,6 +40,13 @@ func gates(step int, states ...string) GatesDone {
 	return g
 }
 
+// gatesWith is a step of gates with a red gate that failed with summary.
+func gatesWith(step int, summary string) GatesDone {
+	g := gates(step, ports.GateFailed)
+	g.Results[0].Summary = summary
+	return g
+}
+
 var blockingFinding = map[string]any{"severity": "blocking", "category": "correctness", "file": "a.go", "line": 1, "message": "bug", "check": "c"}
 
 // play applies the inputs in order to a ready node and returns every decision.
@@ -194,8 +201,8 @@ func TestFlowFastGateRed(t *testing.T) {
 	if !s.Run.Rejected || len(s.Run.GateFailures) != 1 {
 		t.Errorf("rejected round with a red fast gate: %+v", s.Run)
 	}
-	// max_retries 2: the third failure blocks.
-	s, _ = play(t, Dispatch{}, implDone(0), gates(1, ports.GateFailed), implDone(0), gates(1, ports.GateError), implDone(0), gates(1, ports.GateFailed))
+	// max_retries 2: the third failure blocks (each one is a different failure).
+	s, _ = play(t, Dispatch{}, implDone(0), gatesWith(1, "one"), implDone(0), gatesWith(1, "two"), implDone(0), gatesWith(1, "three"))
 	if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedTriage || s.Node.Round != 0 {
 		t.Errorf("after max_retries: %+v", s.Node)
 	}
@@ -233,12 +240,8 @@ func TestFlowSessionCauses(t *testing.T) {
 		{ports.CauseHostCredentials, BlockedPaused, TriggerPause},
 		{ports.CauseHostCheck, BlockedPaused, TriggerPause},
 		{ports.CauseBudget, BlockedBudget, ""},
-		{ports.CauseRateLimit, BlockedTriage, ""}, // the new sessions of the attempt ran out
-		{ports.CauseRuntime, BlockedTriage, ""},
-		{ports.CauseGuard, BlockedTriage, ""},
-		{ports.CauseMaxTurns, BlockedTriage, ""},
+		{ports.CauseGuard, BlockedTriage, ""}, // the causes the table retries are in triage_test.go
 		{ports.CauseRefusal, BlockedTriage, ""},
-		{ports.CauseNoResult, BlockedTriage, ""},
 	} {
 		t.Run(string(tt.cause), func(t *testing.T) {
 			s, ds := play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: tt.cause, Detail: "why"})
@@ -265,12 +268,12 @@ func TestFlowEndings(t *testing.T) {
 		t.Errorf("gave up: detail %q, want %q", got, want)
 	}
 	s, ds = play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateTimeout})
-	if got := ds[1].Moves[0].Detail; s.Node.BlockedReason != BlockedTriage || got != "implementer session: timed out" {
+	if got := ds[1].Moves[0].Detail; s.Node.BlockedReason != BlockedTriage || got != "implementer session: timed out; triage rule block" {
 		t.Errorf("timeout: node %+v, detail %q", s.Node, got)
 	}
-	s, _ = play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateFinished})
+	s, _ = play(t, Dispatch{}, SessionDone{Step: 0, State: ports.StateFinished}, SessionDone{Step: 0, State: ports.StateFinished})
 	if s.Node.BlockedReason != BlockedTriage {
-		t.Errorf("finished without a result: %+v", s.Node)
+		t.Errorf("finished without a result twice: %+v", s.Node)
 	}
 }
 
@@ -767,7 +770,7 @@ func TestFlowFailureSignatures(t *testing.T) {
 		gate   string
 		text   string
 	}{
-		{"session", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "boom 7"}}, "runtime", "implementer", "", "boom 7"},
+		{"session", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseGuard, Detail: "boom 7"}}, "guard", "implementer", "", "boom 7"},
 		{"timeout", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateTimeout, Detail: "after 30m0s"}}, "timeout", "implementer", "", "after 30m0s"},
 		{"gate", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, true), failedGate}, "gate_failed", "gate", "a", "x/y.go:45:2: boom (1.2s)"},
 		{"integration", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), review(2, true), gates(3, ports.GatePassed), QueueTurn{}, Rebased{Conflict: conflict}},

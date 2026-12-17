@@ -652,6 +652,13 @@ func printReport(w io.Writer, r app.ReportOutput) {
 			}
 			printf(w, "\n")
 		}
+		for _, v := range n.Triage {
+			printf(w, "  %s triage: %s -> %s (%s", v.At, v.Cause, v.Action, ruleText(v.Rule))
+			if v.Count > 0 {
+				printf(w, ", use %d", v.Count)
+			}
+			printf(w, ")\n")
+		}
 	}
 	printCost(w, r.Cost)
 	printFailures(w, r.Failures)
@@ -673,6 +680,14 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	for _, g := range r.Gates {
 		printf(w, "  %-20s %d run(s), %d failure(s), %.1fs on average\n", g.Gate, g.Runs, g.Failures, g.AvgSeconds)
 	}
+}
+
+// ruleText names the rule of a triage decision; no rule matched when empty.
+func ruleText(rule string) string {
+	if rule == "" {
+		return "no rule matched"
+	}
+	return "rule " + rule
 }
 
 // signatureText is a failure signature in one token; n/d when the journal

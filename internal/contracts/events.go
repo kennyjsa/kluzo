@@ -42,7 +42,10 @@ const (
 	EventSessionStalled  = "session.stalled"
 	// EventModelSwitched records switch_model: the role of a node moved to
 	// its fallback model for the rest of the attempt.
-	EventModelSwitched   = "model.switched"
+	EventModelSwitched = "model.switched"
+	// EventTriageDecided records the rule of the triage table that decided a
+	// failure of a node, and what it decided.
+	EventTriageDecided   = "triage.decided"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
 	EventPlanApproved    = "plan.approved"
