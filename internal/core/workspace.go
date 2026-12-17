@@ -202,7 +202,7 @@ func WorkOf(ws WorkspaceState, m MilestoneState, reason PauseReason) Work {
 // session needs WorkAll; the gates and the integration need WorkFinish.
 func (w Work) Allows(k EffectKind) bool {
 	switch k {
-	case EffectSession:
+	case EffectSession, EffectTriage:
 		return w == WorkAll
 	case EffectGates, EffectRebase, EffectMerge:
 		return w >= WorkFinish

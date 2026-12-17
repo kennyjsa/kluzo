@@ -55,6 +55,9 @@ type Flow struct {
 	Triage []TriageRule
 	// Fallbacks is the fallback model of each role that has one.
 	Fallbacks map[string]string
+	// AskTriage says the project has the triage role: a failure no rule
+	// covers goes to it, once per attempt, before a person.
+	AskTriage bool
 }
 
 // ErrFlowShape means the node flow is one this version cannot run.
@@ -147,6 +150,12 @@ type Run struct {
 	LastFailure *contracts.FailureSignature `json:",omitempty"`
 	Repeats     int                         `json:",omitempty"`
 	Triaged     map[string]int              `json:",omitempty"`
+	// TriageSessions counts the sessions of the triage role in the attempt;
+	// Pending is the failure the running one decides; Note is what it told
+	// the implementer, until the implementer's next session ends.
+	TriageSessions int            `json:",omitempty"`
+	Pending        *PendingTriage `json:",omitempty"`
+	Note           *TriageNote    `json:",omitempty"`
 }
 
 // ModelSwitch is the fallback model a role uses for the rest of the attempt.
@@ -288,7 +297,10 @@ const (
 	EffectGates   EffectKind = "gate.run"
 	EffectLabel   EffectKind = "tracker.set_label"
 	EffectComment EffectKind = "tracker.comment"
-	EffectNotify  EffectKind = "notify"
+	// EffectTriage runs the session of the triage role for a failure no rule
+	// of the table covers.
+	EffectTriage EffectKind = "triage.session"
+	EffectNotify EffectKind = "notify"
 	// The merge queue (ADR 0009) and the cleanup of a node that ended
 	// (ADR 0025).
 	EffectRebase      EffectKind = "git.rebase"
@@ -361,6 +373,8 @@ func Apply(s NodeFlow, in Input, f Flow, lim Limits) (Decision, error) {
 		err = d.retry(in)
 	case SwitchModel:
 		err = d.switchModel(in)
+	case TriageDone:
+		err = d.triageDone(in)
 	case GatesDone:
 		err = d.gates(in)
 	case QueueTurn:
@@ -456,6 +470,7 @@ func (d *decider) newAttempt(gates []ports.GateResult, cause *IntegrationFailure
 	r := d.run()
 	r.Step, r.Implementer, r.Fresh, r.Rejected, r.Ready, r.Tip = 0, nil, true, false, false, ""
 	r.GateFailures, r.Integration, r.Switched = gates, cause, nil
+	r.TriageSessions, r.Pending, r.Note = 0, nil, nil
 	return d.start()
 }
 
@@ -570,6 +585,9 @@ func (d *decider) failed(st FlowStep, in SessionDone) error {
 // a person.
 func (d *decider) triaged(st FlowStep, detail string) error {
 	rule := d.triage(d.failure, st.Role)
+	if d.askTriage(rule, PendingTriage{Detail: detail}) {
+		return nil
+	}
 	switch rule.Action {
 	case contracts.TriageRetry, contracts.TriageSwitchModel:
 		if rule.Action == contracts.TriageSwitchModel {
@@ -577,14 +595,19 @@ func (d *decider) triaged(st FlowStep, detail string) error {
 				return err
 			}
 		}
-		d.failure = nil
-		if st.Role == RoleImplementer {
-			d.run().Implementer = nil // a new session, not a resume of the failed one
-		}
-		return d.start()
+		return d.rerun(st)
 	default:
 		return d.block(BlockedTriage, ruleDetail(detail, rule))
 	}
+}
+
+// rerun starts a new session of a step that did not deliver.
+func (d *decider) rerun(st FlowStep) error {
+	d.failure = nil
+	if st.Role == RoleImplementer {
+		d.run().Implementer = nil // a new session, not a resume of the failed one
+	}
+	return d.start()
 }
 
 func (d *decider) implemented(in SessionDone) error {
@@ -596,7 +619,7 @@ func (d *decider) implemented(in SessionDone) error {
 	if res.Status != "done" {
 		return d.block(BlockedTriage, gaveUp(res))
 	}
-	r.Implementer, r.Report, r.Responses, r.Head = in.Session, in.Raw, res.Responses, in.Head
+	r.Implementer, r.Report, r.Responses, r.Head, r.Note = in.Session, in.Raw, res.Responses, in.Head, nil
 	if in.Base != "" {
 		r.Base = in.Base
 	}
@@ -657,9 +680,19 @@ func (d *decider) gates(in GatesDone) error {
 	}
 	detail := "gates failed: " + gateNames(failed)
 	d.failure = gateSignature(contracts.CauseGateFailed, "gate", failed)
-	if rule := d.triage(d.failure, RoleImplementer); rule.Action != contracts.TriageReturnImplementer {
+	rule := d.triage(d.failure, RoleImplementer)
+	if d.askTriage(rule, PendingTriage{Detail: detail, Gates: failed}) {
+		return nil
+	}
+	if rule.Action != contracts.TriageReturnImplementer {
 		return d.block(BlockedTriage, ruleDetail(detail, rule))
 	}
+	return d.backToImplementer(st, failed, detail)
+}
+
+// backToImplementer sends the implementer back for failed gates.
+func (d *decider) backToImplementer(st FlowStep, failed []ports.GateResult, detail string) error {
+	r := d.run()
 	if st.Fast {
 		lim := d.lim
 		lim.MaxFastRetries = st.MaxRetries
