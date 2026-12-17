@@ -174,6 +174,44 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 	return s.decideSession(ctx, f, n, done, res, journal...)
 }
 
+// triageSession runs the n-th run of the triage effect: one read-only session
+// of the triage role on the history of the node, whose outcome, delivered or
+// not, is stored as a TriageDone. A session that did not deliver is not run
+// again: the core hands the node to a person.
+func (s *Supervisor) triageSession(ctx context.Context, f store.Effect, runNo int, p effectPayload) error {
+	n, err := s.node(ctx, p.Node)
+	if err != nil {
+		return err
+	}
+	r, err := run(n)
+	if err != nil {
+		return err
+	}
+	done := core.TriageDone{Step: p.Do.Step}
+	if r.Pending == nil || r.Step != p.Do.Step {
+		return s.decide(ctx, n, done, completed(f)) // stale: dropped by the core
+	}
+	var res ports.Result
+	if left := s.budget(n) - n.CostUSDMicros; left <= 0 {
+		res = ports.Result{State: ports.StateFailed, Cause: ports.CauseBudget, Detail: "the node has no budget left"}
+	} else {
+		var played core.SessionDone
+		st := core.FlowStep{ID: contracts.TriageRole, Kind: core.StepRole, Role: contracts.TriageRole}
+		if res, _, err = s.play(ctx, f, n, r, st, runNo, left, nil, &played); err != nil {
+			return err
+		}
+		if played.Tampered {
+			res = ports.Result{State: ports.StateFailed, Cause: ports.CauseGuard, Detail: res.Detail}
+		}
+	}
+	done.State, done.Cause = res.State, res.Cause
+	done.Detail = text.Clip(res.Detail, contracts.SummaryMax, text.Ellipsis)
+	if res.State == ports.StateFinished {
+		done.Raw = res.Raw
+	}
+	return s.decide(ctx, n, done, completed(f))
+}
+
 // setupSummary describes a failed worktree.setup without its output.
 func setupSummary(e *gitops.SetupError) string {
 	switch {
@@ -255,10 +293,7 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 	if err != nil {
 		return ports.Result{}, nil, err
 	}
-	model := role.Model
-	if model == "" {
-		model = s.cfg.Project.Config.Defaults.Model
-	}
+	model := r.ModelFor(role.Name, s.roleModel(role))
 	pr, err := prompt.Build(in, s.d.Nonce)
 	if err != nil {
 		return ports.Result{}, nil, err
@@ -478,9 +513,12 @@ func (s *Supervisor) check(st core.FlowStep, n store.NodeRow, r core.Run, wt str
 	return func(raw json.RawMessage) []string {
 		var problems []string
 		var err error
-		if st.Role == core.RoleImplementer {
+		switch st.Role {
+		case core.RoleImplementer:
 			problems, err = core.CheckNodeResult(raw, core.NodeCheck{Criteria: criteria, Open: open, Files: files})
-		} else {
+		case contracts.TriageRole:
+			problems, err = core.CheckTriageResult(raw)
+		default:
 			problems, err = core.CheckReviewResult(raw, core.ReviewCheck{Criteria: criteria, Open: open, Files: files})
 		}
 		if err != nil {
@@ -713,6 +751,9 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		}
 		rules = append(rules, prompt.ProjectFile{Name: name, Content: b})
 	}
+	if base == "" && st.Role == contracts.TriageRole {
+		base = "refs/heads/" + s.cfg.Branch // the attempt failed before it had a base: the gates are those of the milestone
+	}
 	frozen, err := s.frozen(ctx, base)
 	if err != nil {
 		return prompt.Input{}, err
@@ -733,7 +774,7 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 	// Back for review findings, red gates, a failed integration: the findings stay in the
 	// task until the reviewer judges them, because the coverage asks for an
 	// answer to each.
-	if st.Role == core.RoleImplementer && (r.Rejected || len(r.GateFailures) > 0 || r.Integration != nil) {
+	if st.Role == core.RoleImplementer && (r.Rejected || len(r.GateFailures) > 0 || r.Integration != nil || r.Note != nil) {
 		t.Why = &prompt.Why{}
 		if r.Rejected {
 			t.Why.Review = &prompt.ReviewCause{Findings: r.Findings.Open()}
@@ -743,6 +784,14 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		}
 		if c := r.Integration; c != nil {
 			t.Why.Integration = &prompt.IntegrationCause{ConflictFiles: c.ConflictFiles, Markers: c.Markers, Freshness: c.Freshness}
+		}
+		if c := r.Note; c != nil {
+			t.Why.Triage = &prompt.TriageCause{Summary: c.Summary, Params: map[string]string{"reason": c.Reason}}
+		}
+	}
+	if st.Role == contracts.TriageRole {
+		if t.History, err = s.history(ctx, n, r, cmds); err != nil {
+			return prompt.Input{}, err
 		}
 	}
 	if st.Role == core.RoleImplementer && r.Fresh && n.Attempt > 1 {
@@ -768,6 +817,38 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		}
 	}
 	return prompt.Input{Role: role, Language: s.cfg.Project.Config.Project.Language, Milestone: s.cfg.Milestone, Task: t, Rules: rules, Schema: schema}, nil
+}
+
+// history is what the triage role reads about a node: its returns by failure
+// from the journal, then the failure it decides, the last gate outputs and
+// the open findings.
+func (s *Supervisor) history(ctx context.Context, n store.NodeRow, r core.Run, cmds []prompt.Command) (*prompt.History, error) {
+	evs, err := s.d.DB.NodeEvents(ctx, n.ID)
+	if err != nil {
+		return nil, err
+	}
+	h := &prompt.History{Findings: r.Findings.Open()}
+	for _, e := range evs {
+		if e.Kind != contracts.EventNodeTransition {
+			continue
+		}
+		var t contracts.NodeTransition
+		if err := json.Unmarshal(e.Payload, &t); err != nil {
+			return nil, err
+		}
+		if t.Signature != nil {
+			h.Returns = append(h.Returns, prompt.Return{Attempt: t.Attempt, Round: t.Round, Signature: *t.Signature, Detail: t.Detail})
+		}
+	}
+	gates := r.GateFailures
+	if p := r.Pending; p != nil {
+		h.Returns = append(h.Returns, prompt.Return{Attempt: n.Attempt, Round: n.Round, Signature: *p.Failure, Detail: p.Detail})
+		if p.Gates != nil {
+			gates = p.Gates
+		}
+	}
+	h.Gates = gateFailures(gates, cmds)
+	return h, nil
 }
 
 func reviewStep(f core.Flow) int {

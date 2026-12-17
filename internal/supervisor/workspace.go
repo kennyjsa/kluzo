@@ -391,7 +391,8 @@ func decided(p store.ProposalRow, state, by string) store.Event {
 // same definition as the dispatch) to run, review or gate, or the merge queue
 // (core.HoldsMergeQueue, one node at a time) to integrate; and, to take the
 // slot, no area in conflict with a node that takes areas, a blocked one
-// included (ADR 0028, D5). It checks the dispatch of the loop and the retry of
+// included (ADR 0028, D5), but a queued one, which only waits for the merge
+// queue and would otherwise deadlock with the blocked node it waits for. It checks the dispatch of the loop and the retry of
 // a person. A node that comes back from blocked by a human decision (unblock,
 // proposal) holds its areas already and is not checked. It runs in the
 // transaction of the decision, so a dispatch of the loop cannot slip in.
@@ -419,7 +420,9 @@ func slotFree(nodes []store.NodeSlot, node string, to core.NodeState, max int) e
 		}
 	}
 	for _, o := range nodes {
-		if o.ID != node && core.TakesArea(o.State) && core.ShareArea(areas, o.Areas) {
+		// A queued node only waits for the merge queue: it yields to the node
+		// that comes back to work (core.NextToIntegrate), so it never refuses it.
+		if o.ID != node && core.TakesArea(o.State) && o.State != core.NodeQueued && core.ShareArea(areas, o.Areas) {
 			return fmt.Errorf("%w: #%s is %s and shares an area; try again when it leaves", core.ErrInvalidTransition, o.Issue, o.State)
 		}
 	}

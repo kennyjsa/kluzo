@@ -61,6 +61,14 @@ func TestLoadErrors(t *testing.T) {
 		{"cfg-syntax", []want{{"kluzo.yaml", 10, "", "must be specified"}}},
 		{"cfg-wrong-type", []want{{"kluzo.yaml", 14, "", "cannot unmarshal"}}},
 		{"cfg-duplicate-key", []want{{"kluzo.yaml", 9, "", "already defined"}}},
+		{"cfg-bad-triage", []want{
+			{"kluzo.yaml", 96, "triage.rules[0].name", "required"},
+			{"kluzo.yaml", 97, "triage.rules[1].action", `unknown action "fly"`},
+			{"kluzo.yaml", 98, "triage.rules[2].name", `duplicate rule "a"`},
+			{"kluzo.yaml", 98, "triage.rules[2].max", "negative"},
+			{"kluzo.yaml", 98, "triage.rules[2].match.repeat", "negative"},
+			{"kluzo.yaml", 99, "triage.rules[3].action", "needs match.cause: gate_failed"},
+		}},
 		{"cfg-bad-resources", []want{
 			{"kluzo.yaml", 79, "secret_paths[0]", "not a valid glob"},
 			{"kluzo.yaml", 82, "worktree.include[0]", "clean path"},
@@ -165,9 +173,7 @@ func TestLoadErrors(t *testing.T) {
 			{"roles/implementer.md", 7, "advisor", "weaker than model"},
 		}},
 		{"role-bad-fallback", []want{
-			{"roles/implementer.md", 8, "fallback[0]", "set harness, model or both"},
-			{"roles/implementer.md", 9, "fallback[1].model", "not valid for claude-code"},
-			{"roles/implementer.md", 10, "fallback[2].model", "provider/model"},
+			{"roles/implementer.md", 8, "fallback.model", "not valid for claude-code"},
 		}},
 		// roles: rules of config.md and prompt.md
 		{"role-no-kluzo-result", []want{{"roles/implementer.md", 6, "mcp", "must include kluzo_result"}}},

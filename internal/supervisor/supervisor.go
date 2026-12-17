@@ -109,6 +109,8 @@ type Supervisor struct {
 	flow core.Flow
 	// polled is when the merge on main was last observed.
 	polled time.Time
+	// impasse is the body of the last impasse notified; empty when none.
+	impasse string
 
 	mu sync.Mutex
 	// flying are the effects running in a goroutine; its size is the
@@ -176,6 +178,16 @@ func nodeFlow(p *config.Project) (core.Flow, error) {
 			return core.Flow{}, fmt.Errorf("%w: step %q is not a role, gate or merge_queue step", core.ErrFlowShape, s.ID)
 		}
 		out.Steps = append(out.Steps, st)
+	}
+	for _, r := range p.Config.Triage.Rules {
+		out.Triage = append(out.Triage, core.TriageRule{Name: r.Name, Action: r.Action, Max: r.Max, Match: core.TriageMatch(r.Match)})
+	}
+	out.AskTriage = p.Roles[contracts.TriageRole] != nil
+	out.Fallbacks = map[string]string{}
+	for name, ro := range p.Roles {
+		if ro.Fallback.Model != "" {
+			out.Fallbacks[name] = ro.Fallback.Model
+		}
 	}
 	return out, out.Validate()
 }
@@ -280,7 +292,9 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 
 // longEffect reports whether an effect runs in a goroutine: a session or
 // gates, which take minutes (ADR 0028, D2).
-func longEffect(k core.EffectKind) bool { return k == core.EffectSession || k == core.EffectGates }
+func longEffect(k core.EffectKind) bool {
+	return k == core.EffectSession || k == core.EffectTriage || k == core.EffectGates
+}
 
 // maxParallel is how many nodes work at once, and how many sessions and
 // gates run at once: scheduler.max_parallel, at least 1.
@@ -440,7 +454,28 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot, work cor
 	if next := g.NextToDispatch(s.maxParallel()); len(next) > 0 {
 		return true, s.decide(ctx, byRef(next[0]), core.Dispatch{}, nil)
 	}
+	s.warnImpasse(ctx, g)
 	return false, nil
+}
+
+// warnImpasse notifies, once per impasse, that queued and blocked nodes wait
+// for each other's areas, naming the nodes and the areas, so the loop is never
+// still without saying why.
+func (s *Supervisor) warnImpasse(ctx context.Context, g core.Graph) {
+	im, ok := g.Deadlock(s.maxParallel())
+	if !ok {
+		s.impasse = ""
+		return
+	}
+	body := fmt.Sprintf("queued #%s wait for blocked #%s over the areas %s: kluzo node retry or unblock the blocked one",
+		strings.Join(im.Queued, ", #"), strings.Join(im.Blocked, ", #"), strings.Join(im.Areas, ", "))
+	if body == s.impasse {
+		return
+	}
+	s.impasse = body
+	if err := s.d.Notifier.Notify(ctx, ports.Notification{Title: "Workspace stuck: nodes wait for each other", Body: body, Priority: ports.PriorityHigh, Group: s.cfg.Workspace}); err != nil {
+		s.d.Log.Warn("notify failed", "err", err)
+	}
 }
 
 // nodeStates lists the state of each node, however the caller holds them.
@@ -559,6 +594,15 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 			return err
 		}
 		extra = append(extra, p)
+	}
+	if tr := d.Triage; tr != nil {
+		body, _ := json.Marshal(tr) // plain data
+		extra = append(extra, store.Event{Kind: contracts.EventTriageDecided, Payload: body})
+	}
+	if sw := d.Next.Run.Switched; sw != nil && (r.Switched == nil || *r.Switched != *sw) {
+		from := r.ModelFor(sw.Role, s.roleModel(s.cfg.Project.Roles[sw.Role]))
+		body, _ := json.Marshal(contracts.ModelSwitched{Role: sw.Role, From: from, To: sw.Model}) // plain data
+		extra = append(extra, store.Event{Kind: contracts.EventModelSwitched, Payload: body})
 	}
 	if f := d.Freshness; f != nil {
 		body, _ := json.Marshal(contracts.MergeFreshness{ReviewedSHA: f.Reviewed, TipSHA: f.Tip, Rerun: f.Rerun}) // plain data
@@ -724,6 +768,15 @@ func (s *Supervisor) execute(ctx context.Context, f store.Effect) error {
 		}
 		if st := new(stopped); errors.As(err, &st) {
 			log.Info("session cancelled", "workspace_state", st.state)
+			return s.stoppedSession(ctx, f, st.state)
+		}
+	case core.EffectTriage:
+		err = s.triageSession(ctx, f, n, p)
+		if err == nil {
+			return nil // the session stored its own outcome
+		}
+		if st := new(stopped); errors.As(err, &st) {
+			log.Info("triage session cancelled", "workspace_state", st.state)
 			return s.stoppedSession(ctx, f, st.state)
 		}
 	case core.EffectGates:

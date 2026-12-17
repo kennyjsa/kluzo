@@ -30,7 +30,7 @@ type Role struct {
 	Budget       RoleBudget   `yaml:"budget"`
 	MaxTurns     int          `yaml:"max_turns"`
 	PromptLimits PromptLimits `yaml:"prompt_limits"`
-	Fallback     []Override   `yaml:"fallback"`
+	Fallback     Fallback     `yaml:"fallback"`
 	Body         string       `yaml:"-"`
 	bodyLine     int          // file line where Body starts
 	src          *source      // lines of the frontmatter keys
@@ -85,10 +85,10 @@ func (p PromptLimits) Resolved() PromptLimits {
 	}
 }
 
-// Override replaces the harness and/or the model of a role (a fallback step).
-type Override struct {
-	Harness Harness `yaml:"harness"`
-	Model   string  `yaml:"model"`
+// Fallback is the reserve of a role: the model `switch_model` moves the next
+// sessions of the node to, in the same harness, until the end of the attempt.
+type Fallback struct {
+	Model string `yaml:"model"`
 }
 
 var (
@@ -141,7 +141,7 @@ func (ro *Role) validate(r report, d Defaults, outputs []string) {
 	}
 	ro.validateEffort(r)
 	validateReferences(r, "references", ro.References)
-	harness, model := ro.validateModels(r, d)
+	harness, _ := ro.validateModels(r, d)
 	if !r.src.has("tools") {
 		r.add("tools", "required")
 	}
@@ -163,7 +163,7 @@ func (ro *Role) validate(r report, d Defaults, outputs []string) {
 	if ro.PromptLimits.negative() {
 		r.add("prompt_limits", "limits must not be negative")
 	}
-	ro.validateFallback(r, harness, model)
+	ro.validateFallback(r, harness)
 	ro.validateBody(r)
 }
 
@@ -235,28 +235,14 @@ func (ro *Role) validateMCP(r report) {
 	}
 }
 
-// validateFallback checks that each override still yields a valid pair.
-func (ro *Role) validateFallback(r report, harness Harness, model string) {
-	for i, o := range ro.Fallback {
-		p := idx("fallback", i)
-		if o.Harness == "" && o.Model == "" {
-			r.add(p, "set harness, model or both")
-			continue
-		}
-		fh, fm := harness, model
-		if o.Harness != "" {
-			fh = o.Harness
-		}
-		if o.Model != "" {
-			fm = o.Model
-		}
-		if msg := checkPair(fh, fm); msg != "" {
-			key := "model"
-			if !fh.known() {
-				key = "harness"
-			}
-			r.add(join(p, key), msg)
-		}
+// validateFallback checks that the fallback model is valid for the harness
+// of the role.
+func (ro *Role) validateFallback(r report, harness Harness) {
+	if ro.Fallback.Model == "" {
+		return
+	}
+	if msg := checkPair(harness, ro.Fallback.Model); msg != "" {
+		r.add("fallback.model", msg)
 	}
 }
 

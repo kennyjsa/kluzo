@@ -40,6 +40,12 @@ const (
 	EventBudgetExhausted = "budget.exhausted"
 	EventBudgetRaised    = "budget.raised"
 	EventSessionStalled  = "session.stalled"
+	// EventModelSwitched records switch_model: the role of a node moved to
+	// its fallback model for the rest of the attempt.
+	EventModelSwitched = "model.switched"
+	// EventTriageDecided records the rule of the triage table that decided a
+	// failure of a node, and what it decided.
+	EventTriageDecided   = "triage.decided"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
 	EventPlanApproved    = "plan.approved"
@@ -171,6 +177,13 @@ type SessionStalled struct {
 	LastKind string `json:"last_kind"`
 }
 
+// ModelSwitched is the payload of model.switched.
+type ModelSwitched struct {
+	Role string `json:"role"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
 // WorkspaceCreated is the payload of workspace.created: the facts the
 // workspace row needs that no transition carries (docs/contracts/events.md).
 type WorkspaceCreated struct {
@@ -268,6 +281,20 @@ type NodeTransition struct {
 	// failed (the finding or criterion, the cause of the session, the
 	// gate…), and on a cancel, by whom and what the node had before.
 	Detail string `json:"detail,omitempty"`
+	// Signature says which failure a return by failure is, so two returns
+	// can be told equal; absent in the journals written before it and in
+	// the moves that are not a failure.
+	Signature *FailureSignature `json:"signature,omitempty"`
+}
+
+// FailureSignature identifies a failure: its cause, the stage that failed (a
+// role, "gate" or "integration"), the gate when there is one and a short hash
+// of the first error line, normalized (core.NewSignature).
+type FailureSignature struct {
+	Cause string `json:"cause"`
+	Stage string `json:"stage"`
+	Gate  string `json:"gate,omitempty"`
+	Hash  string `json:"hash"`
 }
 
 // EdgeAdded is the payload of edge.added.
