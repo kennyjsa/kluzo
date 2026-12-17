@@ -1,11 +1,11 @@
 package supervisor
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 
+	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/store"
@@ -33,7 +33,16 @@ func (s *Supervisor) SwitchModel(ctx context.Context, nodeID, role string) error
 	if to == "" {
 		return s.decide(ctx, n, in, nil)
 	}
-	from := r.ModelFor(role, cmp.Or(ro.Model, s.cfg.Project.Config.Defaults.Model))
+	from := r.ModelFor(role, s.roleModel(ro))
 	payload, _ := json.Marshal(contracts.ModelSwitched{Role: role, From: from, To: to}) // plain data
 	return s.decide(ctx, n, in, nil, store.Event{Kind: contracts.EventModelSwitched, Payload: payload})
+}
+
+// roleModel is the model a role runs with before any switch: its own, else
+// the project default.
+func (s *Supervisor) roleModel(ro *config.Role) string {
+	if ro.Model != "" {
+		return ro.Model
+	}
+	return s.cfg.Project.Config.Defaults.Model
 }
