@@ -107,6 +107,17 @@
           "detail": "the work needs a human decision: change of go.mod"
         }
       ],
+      "triage": [
+        {
+          "at": "2026-11-08T12:04:59Z",
+          "rule": "gate-red",
+          "action": "return_to_implementer",
+          "cause": "gate_failed",
+          "stage": "gate",
+          "gate": "test",
+          "count": 1
+        }
+      ],
       "cost": {
         "sessions": 3,
         "cost_usd": 1.75,
@@ -168,6 +179,7 @@
           "detail": "paused by a person"
         }
       ],
+      "triage": [],
       "cost": {
         "sessions": 1,
         "cost_usd": 0.1,
@@ -209,6 +221,7 @@
           }
         }
       ],
+      "triage": [],
       "cost": {
         "sessions": 0,
         "cost_usd": 0,

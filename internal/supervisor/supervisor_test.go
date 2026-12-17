@@ -170,18 +170,18 @@ func TestFullGateRedStartsANewAttempt(t *testing.T) {
 func TestSessionCauses(t *testing.T) {
 	for _, tt := range []struct {
 		cause     ports.Cause
-		runs      int // sessions started
+		runs      int // sessions started: the retries of the adapter, and the new session the table gives once
 		reason    core.BlockedReason
 		workspace core.WorkspaceState
 	}{
 		{ports.CauseAuth, 1, core.BlockedPaused, core.WorkspacePaused},
-		{ports.CauseRateLimit, 3, core.BlockedTriage, core.WorkspaceRunning},
-		{ports.CauseRuntime, 3, core.BlockedTriage, core.WorkspaceRunning},
+		{ports.CauseRateLimit, 6, core.BlockedTriage, core.WorkspaceRunning},
+		{ports.CauseRuntime, 6, core.BlockedTriage, core.WorkspaceRunning},
 		{ports.CauseBudget, 1, core.BlockedBudget, core.WorkspaceRunning},
 		{ports.CauseGuard, 1, core.BlockedTriage, core.WorkspaceRunning},
-		{ports.CauseMaxTurns, 1, core.BlockedTriage, core.WorkspaceRunning},
+		{ports.CauseMaxTurns, 2, core.BlockedTriage, core.WorkspaceRunning},
 		{ports.CauseRefusal, 1, core.BlockedTriage, core.WorkspaceRunning},
-		{ports.CauseNoResult, 1, core.BlockedTriage, core.WorkspaceRunning},
+		{ports.CauseNoResult, 2, core.BlockedTriage, core.WorkspaceRunning},
 	} {
 		t.Run(string(tt.cause), func(t *testing.T) {
 			steps := make([]step, tt.runs)
@@ -196,7 +196,11 @@ func TestSessionCauses(t *testing.T) {
 				t.Errorf("node %s/%s, workspace %s", n.State, n.BlockedReason, snap.Workspace.State)
 			}
 			calls := e.runtime.Calls()
-			if len(calls) != tt.runs || calls[len(calls)-1].counter != tt.runs-1 || n.CostUSDMicros != int64(tt.runs)*10_000 {
+			perEffect := 1 // the adapter retries a retryable cause within an effect, three runs in all
+			if tt.cause.Retryable() {
+				perEffect = 3
+			}
+			if len(calls) != tt.runs || calls[len(calls)-1].counter != perEffect-1 || n.CostUSDMicros != int64(tt.runs)*10_000 {
 				t.Errorf("calls %+v, cost %d", calls, n.CostUSDMicros)
 			}
 			if len(e.notifier.Sent()) != 1 {
@@ -217,8 +221,9 @@ func TestSingleCorrection(t *testing.T) {
 		t.Errorf("a schema error corrected once: %s", n.State)
 	}
 	// A schema error and then a coverage error use the one correction: the
-	// session ends without a result.
-	e = newEnv(t, impl(broken, invalid))
+	// session ends without a result; the table gives it a new session once, and
+	// the same failure again goes to a person.
+	e = newEnv(t, impl(broken, invalid), impl(broken, invalid))
 	e.drain()
 	if n, _ := e.nodeRow(); n.State != core.NodeBlocked || n.BlockedReason != core.BlockedTriage {
 		t.Errorf("two invalid results: %+v", n)
@@ -401,10 +406,10 @@ func TestRun(t *testing.T) {
 func TestFailureAfterTheSession(t *testing.T) {
 	locked := impl(implemented())
 	locked.lock = true
-	e := newEnv(t, locked, locked, locked)
+	e := newEnv(t, locked, locked, locked, locked, locked, locked) // three runs, a new session of the table, three runs
 	e.drain()
 	n, _ := e.nodeRow()
-	if n.State != core.NodeBlocked || n.BlockedReason != core.BlockedTriage || n.CostUSDMicros != 30_000 || len(e.runtime.Calls()) != 3 {
+	if n.State != core.NodeBlocked || n.BlockedReason != core.BlockedTriage || n.CostUSDMicros != 60_000 || len(e.runtime.Calls()) != 6 {
 		t.Errorf("node %s/%s, cost %d, calls %d", n.State, n.BlockedReason, n.CostUSDMicros, len(e.runtime.Calls()))
 	}
 	if c := e.comments(); !strings.Contains(c[len(c)-1], "after the session") {

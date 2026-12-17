@@ -61,6 +61,14 @@ func TestLoadErrors(t *testing.T) {
 		{"cfg-syntax", []want{{"kluzo.yaml", 10, "", "must be specified"}}},
 		{"cfg-wrong-type", []want{{"kluzo.yaml", 14, "", "cannot unmarshal"}}},
 		{"cfg-duplicate-key", []want{{"kluzo.yaml", 9, "", "already defined"}}},
+		{"cfg-bad-triage", []want{
+			{"kluzo.yaml", 96, "triage.rules[0].name", "required"},
+			{"kluzo.yaml", 97, "triage.rules[1].action", `unknown action "fly"`},
+			{"kluzo.yaml", 98, "triage.rules[2].name", `duplicate rule "a"`},
+			{"kluzo.yaml", 98, "triage.rules[2].max", "negative"},
+			{"kluzo.yaml", 98, "triage.rules[2].match.repeat", "negative"},
+			{"kluzo.yaml", 99, "triage.rules[3].action", "needs match.cause: gate_failed"},
+		}},
 		{"cfg-bad-resources", []want{
 			{"kluzo.yaml", 79, "secret_paths[0]", "not a valid glob"},
 			{"kluzo.yaml", 82, "worktree.include[0]", "clean path"},

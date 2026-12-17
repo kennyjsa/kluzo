@@ -177,6 +177,15 @@ func nodeFlow(p *config.Project) (core.Flow, error) {
 		}
 		out.Steps = append(out.Steps, st)
 	}
+	for _, r := range p.Config.Triage.Rules {
+		out.Triage = append(out.Triage, core.TriageRule{Name: r.Name, Action: r.Action, Max: r.Max, Match: core.TriageMatch(r.Match)})
+	}
+	out.Fallbacks = map[string]string{}
+	for name, ro := range p.Roles {
+		if ro.Fallback.Model != "" {
+			out.Fallbacks[name] = ro.Fallback.Model
+		}
+	}
 	return out, out.Validate()
 }
 
@@ -559,6 +568,15 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 			return err
 		}
 		extra = append(extra, p)
+	}
+	if tr := d.Triage; tr != nil {
+		body, _ := json.Marshal(tr) // plain data
+		extra = append(extra, store.Event{Kind: contracts.EventTriageDecided, Payload: body})
+	}
+	if sw := d.Next.Run.Switched; sw != nil && (r.Switched == nil || *r.Switched != *sw) {
+		from := r.ModelFor(sw.Role, s.roleModel(s.cfg.Project.Roles[sw.Role]))
+		body, _ := json.Marshal(contracts.ModelSwitched{Role: sw.Role, From: from, To: sw.Model}) // plain data
+		extra = append(extra, store.Event{Kind: contracts.EventModelSwitched, Payload: body})
 	}
 	if f := d.Freshness; f != nil {
 		body, _ := json.Marshal(contracts.MergeFreshness{ReviewedSHA: f.Reviewed, TipSHA: f.Tip, Rerun: f.Rerun}) // plain data

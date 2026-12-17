@@ -63,6 +63,7 @@ func reportJournal() []store.Event {
 	add(291, contracts.EventGateFinished, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1", State: "failed"})
 	// The return by the gate carries its signature; the others of the fixture
 	// are from a journal before the signatures.
+	add(299, contracts.EventTriageDecided, "n1", "", contracts.TriageDecided{Rule: "gate-red", Action: contracts.TriageReturnImplementer, Cause: "gate_failed", Stage: "gate", Gate: "test", Count: 1})
 	add(300, contracts.EventNodeTransition, "n1", "", contracts.NodeTransition{From: "gating", To: "running", Reason: "gate_failed", Attempt: 1, Round: 1, Detail: "gates failed: test",
 		Signature: core.NewSignature("gate_failed", "gate", "test", "--- FAIL: TestX (0.12s)")})
 	add(301, contracts.EventNodeTransition, "n3", "", contracts.NodeTransition{From: "gating", To: "running", Reason: "gate_failed", Attempt: 1, Round: 1, Detail: "gates failed: test",

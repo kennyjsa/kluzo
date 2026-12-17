@@ -38,6 +38,7 @@ type Config struct {
 	Runtimes       map[Harness]Runtime `yaml:"runtimes"`
 	Defaults       Defaults            `yaml:"defaults"`
 	Notify         *Notify             `yaml:"notify"`
+	Triage         Triage              `yaml:"triage"`
 
 	src *source // lines of the keys, for the checks that need a commit
 }
@@ -198,6 +199,29 @@ type Defaults struct {
 	Model   string  `yaml:"model"`
 }
 
+// Triage is the table that decides a failure before a person does. With no
+// rules the table built into Kluzo applies (docs/contracts/config.md#triage).
+type Triage struct {
+	Rules []TriageRule `yaml:"rules"`
+}
+
+// TriageRule is a row of the table: the first rule whose match fits decides.
+type TriageRule struct {
+	Name   string                 `yaml:"name"`
+	Match  TriageMatch            `yaml:"match"`
+	Action contracts.TriageAction `yaml:"action"`
+	Max    int                    `yaml:"max"` // times it may decide in a node; 0 for no limit
+}
+
+// TriageMatch selects the failures a rule decides; a field left out matches any.
+type TriageMatch struct {
+	Cause     string `yaml:"cause"`
+	Stage     string `yaml:"stage"`
+	Gate      string `yaml:"gate"`
+	Signature string `yaml:"signature"`
+	Repeat    int    `yaml:"repeat"`
+}
+
 // Notify configures notifications (v0.3).
 type Notify struct {
 	Kind   string `yaml:"kind"`
@@ -232,6 +256,7 @@ func (c *Config) validate(r report) {
 	validateGates(r, "gates", c.Gates, secrets)
 	validateGates(r, "milestone_gates", c.MilestoneGates, secrets)
 	c.validateBudgets(r)
+	c.Triage.validate(r)
 	c.validateWorkspaceResources(r)
 	for h, rt := range c.Runtimes {
 		p := join("runtimes", string(h))
@@ -252,6 +277,35 @@ func (c *Config) validate(r report) {
 	}
 	if n := c.Notify; n != nil && n.Kind != "log" && n.Kind != "ntfy" {
 		r.add("notify.kind", fmt.Sprintf("unknown kind %q (want log or ntfy)", n.Kind))
+	}
+}
+
+// validate checks the rules of the table: a unique name, a known action and
+// numbers that are not negative. A rule that returns to the implementer is
+// about the red gates, the only failure that has an output to return with.
+func (t Triage) validate(r report) {
+	seen := map[string]bool{}
+	for i, rule := range t.Rules {
+		p := idx("triage.rules", i)
+		switch {
+		case rule.Name == "":
+			r.add(join(p, "name"), "required")
+		case seen[rule.Name]:
+			r.add(join(p, "name"), fmt.Sprintf("duplicate rule %q", rule.Name))
+		}
+		seen[rule.Name] = true
+		if !slices.Contains(contracts.TriageActions(), string(rule.Action)) {
+			r.add(join(p, "action"), fmt.Sprintf("unknown action %q (want %s)", rule.Action, strings.Join(contracts.TriageActions(), ", ")))
+		}
+		if rule.Action == contracts.TriageReturnImplementer && rule.Match.Cause != contracts.CauseGateFailed {
+			r.add(join(p, "action"), "return_to_implementer needs match.cause: "+contracts.CauseGateFailed)
+		}
+		if rule.Max < 0 {
+			r.add(join(p, "max"), "must not be negative")
+		}
+		if rule.Match.Repeat < 0 {
+			r.add(join(p, "match.repeat"), "must not be negative")
+		}
 	}
 }
 

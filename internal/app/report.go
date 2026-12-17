@@ -106,10 +106,19 @@ type ReportNode struct {
 	Rounds  int            `json:"rounds"`
 	Time    []ReportTime   `json:"time_in_state"`
 	Returns []ReportReturn `json:"returns"`
+	// Triage is what the triage table decided in each failure of the node, in
+	// order: the rule that matched and the action it took.
+	Triage []ReportTriage `json:"triage"`
 	// Cost is what the sessions of the node spent; ReworkCostUSD is the part
 	// spent after the first attempt and the first round.
 	Cost          ReportUsage `json:"cost"`
 	ReworkCostUSD float64     `json:"rework_cost_usd"`
+}
+
+// ReportTriage is one decision of the triage table.
+type ReportTriage struct {
+	At string `json:"at"`
+	contracts.TriageDecided
 }
 
 // ReportTime is the time a node spent in a state; Reason is the reason of the
@@ -289,7 +298,7 @@ func issueLess(a, b string) bool {
 // nodeReport reads the transitions of one node: the time in each state and
 // the cause of each return.
 func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNode, error) {
-	rn := ReportNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Attempts: n.Attempt, Time: []ReportTime{}, Returns: []ReportReturn{}}
+	rn := ReportNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Attempts: n.Attempt, Time: []ReportTime{}, Returns: []ReportReturn{}, Triage: []ReportTriage{}}
 	var cur stay
 	spent := map[[2]string]int64{}
 	var order [][2]string
@@ -320,6 +329,12 @@ func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNod
 			if p.Cause != "" {
 				lastCause = p.Cause
 			}
+		case contracts.EventTriageDecided:
+			var p contracts.TriageDecided
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return rn, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			rn.Triage = append(rn.Triage, ReportTriage{At: formatReportTS(e.TS), TriageDecided: p})
 		case contracts.EventGateFinished:
 			var p contracts.GateRun
 			if err := json.Unmarshal(e.Payload, &p); err != nil {

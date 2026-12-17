@@ -49,7 +49,13 @@ type FlowStep struct {
 }
 
 // Flow is the node flow (flows/node.yaml) as the core runs it.
-type Flow struct{ Steps []FlowStep }
+type Flow struct {
+	Steps []FlowStep
+	// Triage is the table that decides a failure; empty means DefaultTriage.
+	Triage []TriageRule
+	// Fallbacks is the fallback model of each role that has one.
+	Fallbacks map[string]string
+}
 
 // ErrFlowShape means the node flow is one this version cannot run.
 var ErrFlowShape = errors.New("node flow not supported")
@@ -135,6 +141,12 @@ type Run struct {
 	// Switched is the model switch_model moved a role to; it holds until the
 	// attempt ends.
 	Switched *ModelSwitch `json:",omitempty"`
+	// LastFailure is the signature of the last failure the triage decided and
+	// Repeats how many failures in a row have it; Triaged counts, by rule, the
+	// times the triage table decided in the node.
+	LastFailure *contracts.FailureSignature `json:",omitempty"`
+	Repeats     int                         `json:",omitempty"`
+	Triaged     map[string]int              `json:",omitempty"`
 }
 
 // ModelSwitch is the fallback model a role uses for the rest of the attempt.
@@ -316,6 +328,8 @@ type Decision struct {
 	// Freshness is set when a rebase was clean: whether the milestone moved
 	// since the commit the review judged, and so the gates run again.
 	Freshness *Freshness
+	// Triage is the rule that decided a failure, when one was decided.
+	Triage *contracts.TriageDecided
 }
 
 // Freshness compares the commit the review judged with the milestone tip.
@@ -547,7 +561,29 @@ func (d *decider) failed(st FlowStep, in SessionDone) error {
 	case ports.CauseBudget:
 		return d.block(BlockedBudget, detail)
 	default:
-		return d.block(BlockedTriage, detail)
+		return d.triaged(st, detail)
+	}
+}
+
+// triaged applies the triage table to a session that did not deliver: a new
+// session of the step, on the fallback model of the role for switch_model, or
+// a person.
+func (d *decider) triaged(st FlowStep, detail string) error {
+	rule := d.triage(d.failure, st.Role)
+	switch rule.Action {
+	case contracts.TriageRetry, contracts.TriageSwitchModel:
+		if rule.Action == contracts.TriageSwitchModel {
+			if err := d.switchModel(SwitchModel{Role: st.Role, Model: d.flow.Fallbacks[st.Role]}); err != nil {
+				return err
+			}
+		}
+		d.failure = nil
+		if st.Role == RoleImplementer {
+			d.run().Implementer = nil // a new session, not a resume of the failed one
+		}
+		return d.start()
+	default:
+		return d.block(BlockedTriage, ruleDetail(detail, rule))
 	}
 }
 
@@ -620,7 +656,10 @@ func (d *decider) gates(in GatesDone) error {
 		return d.advance(r.Step + 1)
 	}
 	detail := "gates failed: " + gateNames(failed)
-	d.failure = gateSignature("gate_failed", "gate", failed)
+	d.failure = gateSignature(contracts.CauseGateFailed, "gate", failed)
+	if rule := d.triage(d.failure, RoleImplementer); rule.Action != contracts.TriageReturnImplementer {
+		return d.block(BlockedTriage, ruleDetail(detail, rule))
+	}
 	if st.Fast {
 		lim := d.lim
 		lim.MaxFastRetries = st.MaxRetries
