@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/ports"
+	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -204,6 +206,82 @@ func TestSlotFreeWithSeveralSlots(t *testing.T) {
 				t.Errorf("slotFree = %v, want ok %v", err, tt.ok)
 			}
 		})
+	}
+}
+
+// The v0.2-f case: #1 is blocked with an area deviation and #2 is queued in an
+// area of it. The queued node only waits for the merge queue, so the retry of
+// #1 is accepted (it was refused, and each waited for the other); until then
+// the supervisor tells the impasse once, with the nodes and the areas, and says
+// nothing after the retry (AC1, AC2, AC4).
+func TestRetryOfABlockedNodeIgnoresAQueuedOneAndTheImpasseIsTold(t *testing.T) {
+	ctx := context.Background()
+	project, db, gen, clk := testJournal(t)
+	project.Config.Scheduler.MaxParallel = 2
+	a, _ := gen.New(ids.Node, clk.Now())
+	b, _ := gen.New(ids.Node, clk.Now())
+	if err := CreateWorkspace(ctx, db, gen, clk, NewWorkspace{
+		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x"},
+		Nodes: []NewNode{{ID: a, Added: contracts.NodeAdded{IssueRef: "1", Title: "A", Areas: []string{"app", "config"}}},
+			{ID: b, Added: contracts.NodeAdded{IssueRef: "2", Title: "B", Areas: []string{"config"}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	move := func(node string, evs ...core.NodeEvent) {
+		t.Helper()
+		if err := db.Tx(ctx, func(x *store.Tx) error {
+			for _, ev := range evs {
+				id, _ := gen.New(ids.Event, clk.Now())
+				if _, err := x.TransitionNode(node, ev, core.Limits{MaxAttempts: 3}, "", store.Header{ID: id, TS: clk.Now()}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready, dispatch := core.NodeEvent{Trigger: core.TriggerDepsSatisfied}, core.NodeEvent{Trigger: core.TriggerDispatched}
+	move(a, ready, dispatch, core.NodeEvent{Trigger: core.TriggerBlock, Reason: core.BlockedTriage})
+	move(b, ready, dispatch, core.NodeEvent{Trigger: core.TriggerImplementerDone}, core.NodeEvent{Trigger: core.TriggerReviewApproved}, core.NodeEvent{Trigger: core.TriggerGatesPassed})
+	graph := func() core.Graph {
+		snap, err := db.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := snapshotGraph(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	if g := graph(); g.Nodes["2"].State != core.NodeQueued {
+		t.Fatalf("#2 is %s, want queued", g.Nodes["2"].State)
+	}
+	notifier := &fakes.Notifier{}
+	s := &Supervisor{d: Deps{Notifier: notifier, Log: slog.New(slog.DiscardHandler)}, cfg: Config{Project: project}}
+	s.warnImpasse(ctx, graph())
+	s.warnImpasse(ctx, graph())
+	sent := notifier.Sent()
+	if len(sent) != 1 || !strings.Contains(sent[0].Body, "#2") || !strings.Contains(sent[0].Body, "#1") || !strings.Contains(sent[0].Body, "config") {
+		t.Fatalf("notifications = %+v, want one naming the nodes and the area", sent)
+	}
+	if err := DecideNode(ctx, db, gen, clk, project, "1", core.Retry{}); err != nil {
+		t.Fatalf("retry with #2 queued over its area: %v", err)
+	}
+	s.warnImpasse(ctx, graph())
+	if _, ok := graph().Deadlock(2); ok || len(notifier.Sent()) != 1 {
+		t.Errorf("impasse after the retry; notifications %d", len(notifier.Sent()))
+	}
+}
+
+// slotFree ignores a queued node in the area check: it only waits for the
+// merge queue (AC1).
+func TestSlotFreeIgnoresQueuedAreas(t *testing.T) {
+	me := store.NodeSlot{ID: "me", Issue: "1", State: core.NodeBlocked, Areas: []string{"a"}}
+	queued := store.NodeSlot{ID: "o", Issue: "2", State: core.NodeQueued, Areas: []string{"a"}}
+	if err := slotFree([]store.NodeSlot{me, queued}, "me", core.NodeRunning, 2); err != nil {
+		t.Errorf("slotFree = %v", err)
 	}
 }
 

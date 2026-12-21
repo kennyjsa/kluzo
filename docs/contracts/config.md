@@ -131,10 +131,49 @@ defaults:
   harness: claude-code
   model: sonnet
 
+triage:                        # opcional; sem `rules`, vale a tabela embutida (abaixo)
+  rules:
+    - { name: gate-red, match: { cause: gate_failed }, action: return_to_implementer }
+    - { name: turns, match: { cause: max_turns, stage: implementer }, action: retry, max: 2 }
+    - { name: other, action: block }
+
 notify:                        # v0.3
   kind: ntfy
   url_env: KLUZO_NTFY_URL
 ```
+
+### `triage`
+
+A tabela de regras decide uma falha antes de um humano (F14). `triage.rules` é uma lista ordenada; **a primeira regra que casa decide**. Cada regra tem:
+
+| Campo | Obrigatório | Descrição |
+|---|---|---|
+| `name` | sim | Identifica a regra no evento `triage.decided` e no `kluzo report`; único na lista |
+| `match.cause` | não | Causa da falha: `max_turns`, `no_result`, `runtime`, `rate_limit`, `refusal`, `guard`, `timeout` (sessão que estourou o tempo) ou `gate_failed` (gate vermelho) |
+| `match.stage` | não | Etapa: o papel da sessão que falhou (`implementer`, `reviewer`) ou `gate` |
+| `match.gate` | não | Nome do primeiro gate que falhou |
+| `match.signature` | não | Hash da assinatura da falha (o último trecho de `cause/stage/gate/hash` que o `kluzo report` mostra) |
+| `match.repeat` | não | Casa quando as últimas `repeat` falhas decididas do nó, esta incluída, têm a mesma assinatura |
+| `action` | sim | `retry`: nova sessão da mesma etapa; `return_to_implementer`: o implementer corrige com a saída do gate (só com `match.cause: gate_failed`); `switch_model`: nova sessão no `fallback.model` do papel, até o fim da tentativa; `block`: `blocked (triage)` |
+| `max` | não | Quantas vezes a regra decide **por nó** (todas as tentativas); esgotada, é pulada e a próxima que casa decide. `0` ou ausente: sem limite |
+
+Um campo de `match` que falta casa com qualquer falha. Uma regra `switch_model` é pulada quando o papel não tem `fallback.model`. Falha que nenhuma regra casa vira `block`. Cada decisão grava `triage.decided` com a regra que casou.
+
+**Tabela embutida.** Sem `triage.rules`, vale:
+
+| Regra | Casa | Ação | `max` |
+|---|---|---|---|
+| `same-failure` | mesma assinatura 2 vezes seguidas no nó (`repeat: 2`) | `block` | — |
+| `gate-red` | `cause: gate_failed` | `return_to_implementer` | — |
+| `runtime-retry` | `cause: runtime` (depois das repetições do adaptador) | `retry` | 1 |
+| `rate-limit-retry` | `cause: rate_limit` (depois das repetições do adaptador) | `retry` | 1 |
+| `max-turns-retry` | `cause: max_turns` | `retry` | 1 |
+| `max-turns-switch` | `cause: max_turns` | `switch_model` | 1 |
+| `no-result-retry` | `cause: no_result` | `retry` | 1 |
+| `no-result-switch` | `cause: no_result` | `switch_model` | 1 |
+| `block` | qualquer outra falha | `block` | — |
+
+Escrever `triage.rules` **substitui** a tabela embutida inteira: quem quer manter uma regra embutida a copia. Ficam **fora da tabela**, e seguem o caminho de sempre: `auth`, credenciais e host (pausam o workspace, `blocked (paused)`) e o orçamento (`blocked (budget)`).
 
 **Trava do orçamento da milestone.** O orçamento é o `budget.usd` do plano, ou `budgets.milestone.usd` quando o plano não tem um. Quando o custo da milestone o atinge (`>=`, conferido na transação do `session.finished` que somou o custo), o workspace pausa com motivo `budget` ([state-machine.md](state-machine.md#workspace)): nenhuma sessão nova nem rodada de review começa, as sessões em voo terminam e os gates e as integrações de nós já revisados seguem. O orçamento só sobe com `kluzo resume <milestone> --budget <usd>`, que grava o novo valor no journal (`budget.raised`, com quem e quando). `budgets.milestone.alert_at` só avisa; não pausa. O orçamento diário (`budgets.day`) não existe ainda (v0.3-a).
 
@@ -159,8 +198,7 @@ output: node-result
 budget: { minutes: 45, usd: 4, idle_minutes: 20 }   # idle_minutes opcional: sobrescreve budgets.node.idle_minutes neste papel
 max_turns: 80
 fallback:
-  - { model: opus }
-  - { harness: opencode, model: openrouter/qwen3-coder }
+  model: opus   # modelo reserva do papel, no mesmo harness
 ---
 You implement the node described in the task. Work test-first…
 ```
@@ -181,7 +219,7 @@ You implement the node described in the task. Work test-first…
 | `mcp` | lista | sim | Ferramentas `kluzo_*` permitidas ([mcp.md](mcp.md)) |
 | `output` | string | sim | Nome do schema de saída ([results.md](results.md)) |
 | `budget` | objeto | não | Limites desta etapa; somam ao orçamento do nó |
-| `fallback` | lista | não | Overrides aplicados em ordem quando a triagem decide `switch_model` ou `switch_harness` |
+| `fallback` | objeto | não | Reserva do papel. `fallback.model` (opcional): modelo que a ação `switch_model` da triagem passa a usar nas próximas sessões do nó, naquele papel, até o fim da tentativa. Vale o mesmo formato de `model`, no harness do papel. Sem `fallback.model`, `switch_model` bloqueia o nó (`blocked (triage)`) com o motivo "sem modelo reserva" |
 | `max_turns` | int | não | Limite de turnos por sessão (padrão 80) |
 | `prompt_limits` | objeto | não | Sobrescreve os limites de [prompt.md](prompt.md#limites). Chaves (inteiros; 0 = padrão): `findings`, `test_failures`, `failure_message_chars`, `log_head`, `log_tail`, `log_chars`, `changed_files`, `diff_lines` |
 
@@ -194,6 +232,7 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 - Um papel usado em etapa com `phase: in_review` (o `reviewer` no padrão) não pode ter `edit` nem `bash` (ADR 0020). A checagem é feita ao carregar os flows.
 - O `advisor` é recusado se o harness não for `claude-code`, e também se for mais fraco que `model`. No `claude-code`, `advisor` e `subagents` são recusados enquanto o adaptador não tiver o mapeamento verificado (ADR 0024).
 - Toda ferramenta em `tools` pertence ao vocabulário canônico.
+- O `fallback.model`, se houver, é válido para o harness efetivo do papel (mesma checagem de `model`).
 
 ### `references`
 

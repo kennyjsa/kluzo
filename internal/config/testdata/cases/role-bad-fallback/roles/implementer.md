@@ -5,9 +5,7 @@ description: d
 harness: claude-code
 model: sonnet
 fallback:
-  - {}
-  - { model: gpt-5 }
-  - { harness: opencode, model: sonnet }
+  model: gpt-5
 tools: [read]
 mcp: [kluzo_result]
 output: node-result

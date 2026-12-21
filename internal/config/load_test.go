@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 func TestLoadValid(t *testing.T) {
@@ -34,7 +36,7 @@ func TestLoadValid(t *testing.T) {
 	}
 
 	impl := p.Roles["implementer"]
-	wantFallback := []Override{{Model: "opus"}, {Harness: OpenCode, Model: "openrouter/qwen3-coder"}}
+	wantFallback := Fallback{Model: "opus"}
 	if diff := cmp.Diff(wantFallback, impl.Fallback); diff != "" {
 		t.Errorf("fallback mismatch (-want +got):\n%s", diff)
 	}
@@ -52,6 +54,15 @@ func TestLoadValid(t *testing.T) {
 	}
 	if got := p.Config.CodeMap; got.Adapter != "cartog" || !slices.Equal(got.Exclude, []string{"vendor/**", "web/dist/**"}) {
 		t.Errorf("code_map = %+v", got)
+	}
+	wantRules := []TriageRule{
+		{Name: "stuck", Match: TriageMatch{Repeat: 2}, Action: contracts.TriageBlock},
+		{Name: "red-gate", Match: TriageMatch{Cause: "gate_failed", Gate: "test"}, Action: contracts.TriageReturnImplementer},
+		{Name: "turns", Match: TriageMatch{Cause: "max_turns", Stage: "implementer"}, Action: contracts.TriageRetry, Max: 2},
+		{Name: "other", Action: contracts.TriageBlock},
+	}
+	if diff := cmp.Diff(wantRules, p.Config.Triage.Rules); diff != "" {
+		t.Errorf("triage rules mismatch (-want +got):\n%s", diff)
 	}
 	if diff := cmp.Diff([]string{"custom-report"}, p.Schemas); diff != "" {
 		t.Errorf("schemas mismatch (-want +got):\n%s", diff)
