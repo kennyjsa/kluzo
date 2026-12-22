@@ -62,6 +62,8 @@ type ReportOutput struct {
 	DeletedBranches []string `json:"deleted_branches"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
+	// Routing totals the router; absent when no node was routed.
+	Routing *ReportRouting `json:"routing,omitempty"`
 	// Failures are the failures by signature, the most frequent first.
 	Failures []ReportFailure `json:"failures_by_signature"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
@@ -113,6 +115,9 @@ type ReportNode struct {
 	// spent after the first attempt and the first round.
 	Cost          ReportUsage `json:"cost"`
 	ReworkCostUSD float64     `json:"rework_cost_usd"`
+	// Route compares the suggestion of the router with the outcome; absent
+	// when the node was not routed.
+	Route *ReportRoute `json:"route,omitempty"`
 }
 
 // ReportTriage is one decision of the triage table.
@@ -277,7 +282,10 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	}
 	out.Tag = tag
 	out.DeletedBranches = append(out.DeletedBranches, deleted...)
-	return out, addCost(&out, snap, events)
+	if err := addCost(&out, snap, events); err != nil {
+		return out, err
+	}
+	return out, addRouting(&out, snap, events)
 }
 
 func formatReportTS(t time.Time) string {

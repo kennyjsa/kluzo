@@ -137,10 +137,17 @@ triage:                        # opcional; sem `rules`, vale a tabela embutida (
     - { name: turns, match: { cause: max_turns, stage: implementer }, action: retry, max: 2 }
     - { name: other, action: block }
 
+routing:                       # opcional
+  mode: off                    # off (padrão) | suggest
+
 notify:                        # v0.3
   kind: ntfy
   url_env: KLUZO_NTFY_URL
 ```
+
+### `routing`
+
+`routing.mode` liga o papel `router` (padrão embutido no binário, `model: haiku`, só leitura, saída `route-result`; uma cópia em `.kluzo/roles/router.md`, protegida, o substitui). `off` (padrão): o router não roda. `suggest`: roda uma vez por nó, antes da primeira sessão do implementer, com a issue, os critérios, as áreas e o tamanho estimado (`small`, `medium` ou `large`, pelo número de critérios e de áreas). A sugestão vai para o evento `node.routed`; o nó roda com o modelo do plano. O `kluzo report` compara a sugestão com o resultado do nó e mostra o custo do router e a economia estimada. O router usa o plano Max, pela sessão do Claude Code; nenhuma chave de API entra no runner.
 
 ### `triage`
 

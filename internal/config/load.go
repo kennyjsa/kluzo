@@ -158,7 +158,34 @@ func (l *loader) loadRoles(p *Project, outputs []string) map[string]bool {
 		ro.validate(src.report(&l.errs), p.Config.Defaults, outputs)
 		p.Roles[name] = ro
 	}
+	l.loadBuiltinRouter(p, outputs)
 	return invalid
+}
+
+// loadBuiltinRouter gives the project the router role built into the binary
+// when it has no roles/router.md of its own.
+func (l *loader) loadBuiltinRouter(p *Project, outputs []string) {
+	if p.Roles[contracts.RouterRole] != nil || l.has("roles", contracts.RouterRole+".md") {
+		return // the project's own role, valid or not, wins
+	}
+	data, err := defaultsFS.ReadFile(defaultsRoot + "/" + builtinRouter)
+	if err != nil {
+		l.errs = append(l.errs, Error{File: builtinRouter, Msg: err.Error()})
+		return
+	}
+	ro, src, errs := parseRole(builtinRouter, contracts.RouterRole, string(data))
+	if errs != nil {
+		l.errs = append(l.errs, errs...)
+		return
+	}
+	ro.validate(src.report(&l.errs), p.Config.Defaults, outputs)
+	p.Roles[contracts.RouterRole] = ro
+}
+
+// has reports whether the config directory has the file.
+func (l *loader) has(sub, name string) bool {
+	_, err := os.Stat(l.path(sub, name))
+	return err == nil
 }
 
 func (l *loader) loadFlows(p *Project, invalidRoles map[string]bool) {

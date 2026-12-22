@@ -102,6 +102,21 @@ Validação feita pelo Kluzo, além do schema:
 
 `action`: `retry` · `switch_model` · `switch_harness` · `split` · `escalate`. Um `split` traz `params.subtasks_as_nodes` e vira proposta. Um `escalate` traz `params.question`.
 
+## `route-result` (router)
+
+```json
+{
+  "v": 1,
+  "summary": "Mudança pequena em um endpoint; haiku basta para implementar.",
+  "implementer": { "harness": "claude-code", "model": "haiku" },
+  "reviewer": { "harness": "claude-code", "model": "sonnet" },
+  "confidence": 0.8,
+  "reason": "Um critério, uma área, sem contrato novo."
+}
+```
+
+O `router` roda uma vez por nó, no despacho, com `routing.mode: suggest` ([config.md](config.md#routing)). Ele só **sugere**: o nó roda com o modelo do plano e a sugestão vai para o journal (`node.routed`). `implementer` e `reviewer` são `{harness, model}`, com `harness` `claude-code` ou `opencode`; `confidence` vai de 0 a 1. Um modelo em branco ou um harness desconhecido invalida a saída (o router recebe o erro uma vez para corrigir). Falha ou saída inválida **não bloqueia** o nó: o evento registra o motivo e o nó segue sem sugestão.
+
 ## `plan-result` (planner, v0.3)
 
 ```json

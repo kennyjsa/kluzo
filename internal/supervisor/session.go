@@ -146,6 +146,25 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 			return err
 		}
 		done.Base = base
+		if s.cfg.Project.Config.Routing.Suggests() {
+			routed, err := s.routed(ctx, n)
+			if err != nil {
+				return err
+			}
+			if !routed {
+				detail, err := s.route(ctx, f, runNo, n, r, left, &done)
+				if err != nil {
+					return err
+				}
+				if done.Tampered {
+					return s.decideSession(ctx, f, n, done, ports.Result{State: ports.StateFailed, Cause: ports.CauseGuard, Detail: detail})
+				}
+				if n, err = s.node(ctx, n.ID); err != nil { // the router spent part of the budget
+					return err
+				}
+				left = s.budget(n) - n.CostUSDMicros
+			}
+		}
 	}
 	var round []gitops.DiffFile
 	if st.Role == core.RoleReviewer && n.Round > 0 {
@@ -156,7 +175,7 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 	// An error before the harness session starts is retried by the outbox.
 	// Once it started, every failure is a result of the session, so its cost
 	// is stored and the session policy applies.
-	res, hs, err := s.play(ctx, f, n, r, st, runNo, left, round, &done)
+	res, hs, err := s.play(ctx, sessionOf(f), n, r, st, runNo, left, round, &done)
 	if err != nil {
 		return err
 	}
@@ -197,7 +216,7 @@ func (s *Supervisor) triageSession(ctx context.Context, f store.Effect, runNo in
 	} else {
 		var played core.SessionDone
 		st := core.FlowStep{ID: contracts.TriageRole, Kind: core.StepRole, Role: contracts.TriageRole}
-		if res, _, err = s.play(ctx, f, n, r, st, runNo, left, nil, &played); err != nil {
+		if res, _, err = s.play(ctx, sessionOf(f), n, r, st, runNo, left, nil, &played); err != nil {
 			return err
 		}
 		if played.Tampered {
@@ -274,13 +293,17 @@ func (s *Supervisor) afterSession(ctx context.Context, n store.NodeRow, st core.
 	return nil, nil
 }
 
+// sessionOf is the id of the Kluzo session of an effect: one per effect; its
+// runs are the harness sessions, numbered by Counter.
+func sessionOf(f store.Effect) string { return "ss_" + strings.TrimPrefix(f.ID, "ef_") }
+
 // play assembles the prompt, opens the MCP session and runs the harness
 // session, resuming the implementer's conversation when its segments did not
 // change (prompt.md#sessões, ADR 0024). Then it checks the repository: a
 // change outside the node branch sets done.Tampered. It returns an error only
 // when no harness session ran, or a *stopped when the workspace left running
 // while it ran and the session did not tamper with the repository.
-func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, r core.Run, st core.FlowStep, runNo int, left int64, round []gitops.DiffFile, done *core.SessionDone) (ports.Result, *core.HarnessSession, error) {
+func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow, r core.Run, st core.FlowStep, runNo int, left int64, round []gitops.DiffFile, done *core.SessionDone) (ports.Result, *core.HarnessSession, error) {
 	role := s.cfg.Project.Roles[st.Role]
 	if role == nil {
 		return ports.Result{}, nil, fmt.Errorf("role %s is not in the project: %w", st.Role, ports.ErrPermanent)
@@ -317,9 +340,6 @@ func (s *Supervisor) play(ctx context.Context, f store.Effect, n store.NodeRow, 
 	}
 
 	wt := s.worktree(n)
-	// One Kluzo session per effect; its runs are the harness sessions, numbered
-	// by Counter.
-	sessionID := "ss_" + strings.TrimPrefix(f.ID, "ef_")
 	check := s.check(st, n, r, wt)
 	cfg := s.cfg.Project.Config
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
@@ -518,6 +538,8 @@ func (s *Supervisor) check(st core.FlowStep, n store.NodeRow, r core.Run, wt str
 			problems, err = core.CheckNodeResult(raw, core.NodeCheck{Criteria: criteria, Open: open, Files: files})
 		case contracts.TriageRole:
 			problems, err = core.CheckTriageResult(raw)
+		case contracts.RouterRole:
+			problems, err = core.CheckRouteResult(raw)
 		default:
 			problems, err = core.CheckReviewResult(raw, core.ReviewCheck{Criteria: criteria, Open: open, Files: files})
 		}
@@ -788,6 +810,10 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 		if c := r.Note; c != nil {
 			t.Why.Triage = &prompt.TriageCause{Summary: c.Summary, Params: map[string]string{"reason": c.Reason}}
 		}
+	}
+	if st.Role == contracts.RouterRole {
+		t.Verify = nil
+		t.Route = &prompt.Route{Areas: n.Areas, Size: core.EstimateSize(len(t.Criteria), len(n.Areas))}
 	}
 	if st.Role == contracts.TriageRole {
 		if t.History, err = s.history(ctx, n, r, cmds); err != nil {
