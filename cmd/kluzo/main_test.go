@@ -78,7 +78,7 @@ func TestInitAndRolesCheck(t *testing.T) {
 		t.Fatalf("init: code %d, stdout %q", code, out)
 	}
 	code, out, errOut := runIn("roles", "check", "--dir", dir)
-	if code != 0 || !strings.Contains(out, "10 roles valid") {
+	if code != 0 || !strings.Contains(out, "11 roles valid") {
 		t.Fatalf("roles check on the default config: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 
@@ -342,5 +342,32 @@ func TestPrintWorkspacesAndProposal(t *testing.T) {
 	printProposal(&out, app.ShownProposal{ID: "pp_1", WorktreeCleaned: true})
 	if !strings.Contains(out.String(), "worktree of the node was cleaned") {
 		t.Errorf("proposal:\n%s", out.String())
+	}
+}
+
+// The report shows the suggestion of the router next to the outcome of the
+// node, the router's cost and the estimated savings; a failed router says why.
+func TestPrintReportRouting(t *testing.T) {
+	cc := func(m string) contracts.RouteChoice { return contracts.RouteChoice{Harness: "claude-code", Model: m} }
+	saved := 2.0
+	var out bytes.Buffer
+	printReport(&out, app.ReportOutput{Milestone: "v1",
+		Routing: &app.ReportRouting{Nodes: 2, Suggestions: 1, Failures: 1, RouterCostUSD: 0.15, SavingsUSD: 2, NetSavingsUSD: 1.85},
+		Nodes: []app.ReportNode{
+			{Issue: "1", Route: &app.ReportRoute{
+				Planned:    contracts.RoutePair{Implementer: cc("sonnet"), Reviewer: cc("sonnet")},
+				Suggestion: &contracts.RouteSuggestion{RoutePair: contracts.RoutePair{Implementer: cc("haiku"), Reviewer: cc("sonnet")}, Confidence: 0.8},
+				FirstPass:  true, Attempts: 1, CostUSD: 3, RouterCostUSD: 0.1, SavingsUSD: &saved}},
+			{Issue: "2", Route: &app.ReportRoute{Error: "the router did not deliver (max_turns)"}}}})
+	for _, want := range []string{"routing: 2 node(s) routed, 1 suggestion(s), 1 failure(s)", "#1 suggested claude-code/haiku + claude-code/sonnet (confidence 0.80), plan claude-code/sonnet + claude-code/sonnet; first pass true, 0 round(s), 1 attempt(s), cost US$ 3.00, router US$ 0.10, estimated savings US$ 2.00",
+		"#2 no suggestion: the router did not deliver (max_turns)", "router cost US$ 0.15, estimated savings US$ 2.00 if followed, net US$ 1.85"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	printReport(&out, app.ReportOutput{Milestone: "v1"})
+	if strings.Contains(out.String(), "routing") {
+		t.Errorf("a report with no routed node has a routing section:\n%s", out.String())
 	}
 }

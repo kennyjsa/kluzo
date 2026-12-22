@@ -25,6 +25,9 @@ const (
 	// findings, the session to resume), so a restart continues from the last
 	// role that finished.
 	EventNodeFlow = "node.flow"
+	// EventNodeRouted records the suggestion of the router for a node, or the
+	// failure of the router; the node runs with the model of the plan.
+	EventNodeRouted = "node.routed"
 )
 
 // Journal-only kinds the supervisor writes.

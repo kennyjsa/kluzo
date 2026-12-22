@@ -221,6 +221,7 @@ func externalTask() Task {
 	t.Replaced = []contracts.ReplacedFile{{Path: canary("rpath"), Form: canary("rform"), Removed: []string{canary("rold")}, Added: []string{canary("rnew")}}}
 	t.Diff = &Diff{Text: canary("diff")}
 	t.History = &History{Returns: []Return{{Attempt: 1, Round: 2, Signature: contracts.FailureSignature{Cause: canary("hcause"), Stage: "gate", Hash: "h1"}, Detail: canary("hdetail")}}, Gates: []GateFailure{{Name: "test", Log: canary("hlog")}}, Findings: []Finding{f}}
+	t.Route = &Route{Areas: []string{"agenda"}, Size: "small"}
 	t.Why = &Why{
 		Review: &ReviewCause{Findings: []Finding{f}},
 		Gate: []GateFailure{{Name: "test", Command: "go test", ExitCode: 1,

@@ -16,6 +16,11 @@ var defaultsFS embed.FS
 
 const defaultsRoot = "defaults"
 
+// builtinRouter is the role the loader adds when the project has no
+// roles/router.md; Init does not copy it, so a project adjusts the text only
+// by creating its own copy.
+const builtinRouter = "roles/router.md"
+
 // projectNameToken is replaced, in the default kluzo.yaml, by the project name.
 const projectNameToken = "__PROJECT_NAME__"
 
@@ -32,7 +37,7 @@ func Init(dir string) ([]string, error) {
 	name := projectName(dir)
 	var files []string
 	err := fs.WalkDir(defaultsFS, defaultsRoot, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
+		if err == nil && !d.IsDir() && strings.TrimPrefix(p, defaultsRoot+"/") != builtinRouter {
 			files = append(files, strings.TrimPrefix(p, defaultsRoot+"/"))
 		}
 		return err

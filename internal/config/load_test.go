@@ -270,3 +270,61 @@ func TestParseConfig(t *testing.T) {
 		})
 	}
 }
+
+// The router role is built into the binary: a project without roles/router.md
+// still gets it, Init does not copy it, and a project file of its own wins.
+func TestBuiltinRouterRole(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my-app", ".kluzo")
+	files, err := Init(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(files, "roles/router.md") {
+		t.Errorf("Init copied the built-in router: %v", files)
+	}
+	p, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	ro := p.Roles[contracts.RouterRole]
+	if ro == nil || ro.Model != "haiku" || ro.Output != "route-result" || !slices.Equal(ro.Tools, []string{"read"}) || !slices.Equal(ro.MCP, []string{"kluzo_result"}) {
+		t.Fatalf("router = %+v", ro)
+	}
+	custom := "---\nversion: 1\nprotocol: 1\ndescription: Mine\nmodel: sonnet\ntools: [read]\nmcp: [kluzo_result]\noutput: route-result\n---\nRoute it my way.\n"
+	if err := os.WriteFile(filepath.Join(dir, "roles", "router.md"), []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, err = Load(dir); err != nil {
+		t.Fatalf("Load with an own router: %v", err)
+	}
+	if got := p.Roles[contracts.RouterRole]; got.Description != "Mine" || got.Model != "sonnet" {
+		t.Errorf("router = %+v, want the project's", got)
+	}
+}
+
+func TestRoutingMode(t *testing.T) {
+	for _, tt := range []struct {
+		mode, wantErr string
+		suggests      bool
+	}{{"", "", false}, {"off", "", false}, {"suggest", "", true}, {"auto", `unknown mode "auto"`, false}} {
+		cfg, err := ParseConfig("kluzo.yaml", []byte(strings.Replace(string(mustRead(t, filepath.Join("testdata", "valid", "kluzo.yaml"))), "version: 1\n", "version: 1\nrouting: {mode: "+tt.mode+"}\n", 1)))
+		if tt.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("mode %q: err = %v, want %q", tt.mode, err, tt.wantErr)
+			}
+			continue
+		}
+		if err != nil || cfg.Routing.Suggests() != tt.suggests {
+			t.Errorf("mode %q: suggests = %v, err = %v", tt.mode, cfg != nil && cfg.Routing.Suggests(), err)
+		}
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}

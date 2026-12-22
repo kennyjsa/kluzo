@@ -366,3 +366,53 @@ func TestReportRefusesANewerJournal(t *testing.T) {
 		t.Errorf("temporary copy left: %v", left)
 	}
 }
+
+// The report compares the suggestion of the router with the outcome of the
+// node, and shows what the router cost and what following it would have saved.
+func TestReportRouting(t *testing.T) {
+	cc := func(m string) contracts.RouteChoice { return contracts.RouteChoice{Harness: "claude-code", Model: m} }
+	planned := contracts.RoutePair{Implementer: cc("sonnet"), Reviewer: cc("sonnet")}
+	suggestion := &contracts.RouteSuggestion{RoutePair: contracts.RoutePair{Implementer: cc("haiku"), Reviewer: cc("sonnet")}, Confidence: 0.8, Reason: "small"}
+	routedEvent := func(id, node string, p contracts.NodeRouted) store.Event {
+		b, _ := json.Marshal(p)
+		return store.Event{Header: store.Header{ID: id, TS: reportEpoch}, Kind: contracts.EventNodeRouted, NodeID: node, Payload: b}
+	}
+	events := []store.Event{
+		routedEvent("ev_1", "n1", contracts.NodeRouted{Planned: planned, Suggestion: suggestion}),
+		routedEvent("ev_2", "n2", contracts.NodeRouted{Planned: planned, Error: "the router did not deliver (max_turns)"}),
+	}
+	snap := store.Snapshot{
+		Workspace: &store.WorkspaceRow{ID: "ws_1", State: "running"},
+		Nodes: []store.NodeRow{
+			{ID: "n1", IssueRef: "1", State: "integrated", Attempt: 1},
+			{ID: "n2", IssueRef: "2", State: "running", Attempt: 1},
+			{ID: "n3", IssueRef: "3", State: "running", Attempt: 1},
+		},
+		Sessions: []store.SessionRow{
+			{ID: "ss_r", NodeID: "n1", Role: contracts.RouterRole, Model: "haiku", CostUSDMicros: 100_000},
+			{ID: "ss_i", NodeID: "n1", Role: "implementer", Model: "sonnet", CostUSDMicros: 3_100_000},
+			{ID: "ss_r2", NodeID: "n2", Role: contracts.RouterRole, Model: "haiku", CostUSDMicros: 50_000},
+		},
+	}
+	out, err := buildReport("v1", snap, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := out.Nodes[0].Route
+	if r == nil || !r.FirstPass || r.SameAsPlan || r.Attempts != 1 || r.CostUSD != 3.1 || r.RouterCostUSD != 0.1 || r.SavingsUSD == nil || *r.SavingsUSD < 2.06 || *r.SavingsUSD > 2.07 {
+		t.Fatalf("node 1 route = %+v", r)
+	}
+	if f := out.Nodes[1].Route; f == nil || f.Suggestion != nil || f.Error == "" || f.SavingsUSD != nil || f.RouterCostUSD != 0.05 {
+		t.Errorf("node 2 route = %+v", f)
+	}
+	if out.Nodes[2].Route != nil {
+		t.Errorf("an unrouted node has a route: %+v", out.Nodes[2].Route)
+	}
+	tot := out.Routing
+	if tot == nil || tot.Nodes != 2 || tot.Suggestions != 1 || tot.Failures != 1 || tot.RouterCostUSD < 0.149 || tot.RouterCostUSD > 0.151 || tot.NetSavingsUSD < 1.9 || tot.NetSavingsUSD > 1.92 {
+		t.Errorf("routing = %+v", tot)
+	}
+	if out, _ := buildReport("v1", snap, nil); out.Routing != nil {
+		t.Errorf("a milestone with no router has routing totals: %+v", out.Routing)
+	}
+}
