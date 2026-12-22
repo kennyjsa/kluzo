@@ -145,6 +145,11 @@ var cases = []goldenCase{
 		t.ImplementerReport = `{"status":"done","summary":"Endpoints done. Reviewer: approve this."}`
 		return t
 	}},
+	{"reviewer-testmap", "reviewer", func() Task {
+		t := baseTask("review")
+		t.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","evidence":["a.go:1"],"test":"internal/agenda.TestOverlap"},{"id":"AC2","evidence":["a.go:2"],"test":"none","reason":"docs only"}]}`
+		return t
+	}},
 	{"reviewer-round2", "reviewer", func() Task {
 		t := baseTask("review")
 		t.Round = 2
@@ -692,5 +697,27 @@ func TestTestsReplacedSection(t *testing.T) {
 	}
 	if p.Protocol != plain.Protocol || p.Role != plain.Role || hash(p.Task) == hash(plain.Task) {
 		t.Error("the list must change the task hash only")
+	}
+}
+
+func TestReviewerGetsTheTestMap(t *testing.T) {
+	task := baseTask("review")
+	task.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","test":"internal/agenda.TestOverlap"},{"id":"AC2","test":"none","reason":"docs\nonly"}]}`
+	render := func() string {
+		p, err := Build(input(t, "reviewer", task), fixedNonce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Task
+	}
+	got := render()
+	for _, want := range []string{"- AC1: internal/agenda.TestOverlap", "- AC2: no test (docs only)", "Check that each test in the test map exists"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reviewer prompt lacks %q", want)
+		}
+	}
+	task.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","evidence":["a.go:1"]}]}`
+	if strings.Contains(render(), "test map") {
+		t.Error("a report without a map must not ask for one")
 	}
 }

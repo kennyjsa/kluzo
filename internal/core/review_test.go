@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -58,7 +59,12 @@ func TestFindingIDsAreStable(t *testing.T) {
 
 func TestCheckNodeResult(t *testing.T) {
 	ev := func(id string, evidence ...string) map[string]any {
-		return map[string]any{"id": id, "evidence": evidence}
+		return map[string]any{"id": id, "evidence": evidence, "test": "agenda.TestOverlap"}
+	}
+	withTest := func(c map[string]any, test, reason string) map[string]any {
+		c = maps.Clone(c)
+		c["test"], c["reason"] = test, reason
+		return c
 	}
 	resp := func(id, action string) map[string]any { return map[string]any{"id": id, "action": action, "note": "n"} }
 	good := []map[string]any{ev("AC1", "internal/agenda/service.go:41"), ev("AC2", "internal/agenda/service_test.go:TestList")}
@@ -78,6 +84,11 @@ func TestCheckNodeResult(t *testing.T) {
 		{name: "unknown criterion", status: "done", criteria: append(slices.Clone(good), ev("AC9", "internal/agenda/service.go:1")), want: []string{"criteria: AC9 is not one of AC1, AC2"}},
 		{name: "criterion twice", status: "done", criteria: append(slices.Clone(good), ev("AC1", "internal/agenda/service.go:1")), want: []string{"criteria: AC1 is listed twice"}},
 		{name: "done without evidence", status: "done", criteria: []map[string]any{good[0], ev("AC2")}, want: []string{"AC2 has no evidence"}},
+		{name: "none with a reason", status: "done", criteria: []map[string]any{good[0], withTest(good[1], "none", "docs only")}},
+		{name: "no test and no reason", status: "done", criteria: []map[string]any{good[0], withTest(good[1], "", "")}, want: []string{"criteria: AC2 has no test"}},
+		{name: "none without reason", status: "done", criteria: []map[string]any{good[0], withTest(good[1], "none", " ")}, want: []string{"criteria: AC2 has test \"none\" without a `reason`"}},
+		{name: "test not pkg.TestName", status: "done", criteria: []map[string]any{good[0], withTest(good[1], "TestOverlap", "")}, want: []string{"criteria: AC2 has test \"TestOverlap\""}},
+		{name: "failed may lack test", status: "failed", criteria: []map[string]any{good[0], withTest(good[1], "", "")}},
 		{name: "failed may lack evidence", status: "failed", criteria: []map[string]any{good[0], ev("AC2")}},
 		{name: "file missing", status: "done", criteria: []map[string]any{good[0], ev("AC2", "internal/agenda/gone.go:3")}, want: []string{"internal/agenda/gone.go does not exist"}},
 		{name: "line past the end", status: "done", criteria: []map[string]any{good[0], ev("AC2", "internal/agenda/service_test.go:21")}, want: []string{"has 20 lines"}},

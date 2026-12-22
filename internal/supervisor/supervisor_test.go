@@ -212,7 +212,7 @@ func TestSessionCauses(t *testing.T) {
 
 func TestSingleCorrection(t *testing.T) {
 	invalid := map[string]any{"v": 1, "status": "done", "summary": "s", "files_changed": []string{}, "tests": map[string]any{"added": 0, "command": "x"},
-		"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"missing.go:3"}}}}
+		"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"missing.go:3"}, "test": "agenda.TestBook"}}}
 	broken := map[string]any{"v": 1, "status": "done"}
 
 	e := newEnv(t, impl(broken, implemented()), rev(reviewed(true, nil)))

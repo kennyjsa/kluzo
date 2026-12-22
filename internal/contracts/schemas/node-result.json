@@ -110,6 +110,14 @@
               "minLength": 1
             },
             "description": "path:line or path:Name references."
+          },
+          "test": {
+            "type": "string",
+            "description": "The test that proves the criterion (pkg.TestName), or none."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why no test proves the criterion; required with test none."
           }
         },
         "required": [

@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -14,8 +15,10 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/guard"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 )
 
 // counter is a deterministic entropy source: every read returns distinct bytes.
@@ -488,5 +491,37 @@ func TestHookFailsClosed(t *testing.T) {
 	s.Close()
 	if code, _ := hookCall(t, s.HookURL(), token, `{}`); code != http.StatusUnauthorized {
 		t.Errorf("after Close: status %d", code)
+	}
+}
+
+// A node-result whose criterion has no test and no reason passes the schema,
+// and is refused by the core check with a message that names the criterion.
+func TestResultWithoutTestForACriterionIsRefused(t *testing.T) {
+	e := newEnv(t)
+	schema, _ := contracts.OutputSchema("node-result")
+	check := core.NodeCheck{Criteria: []core.Criterion{{ID: "AC1"}, {ID: "AC2"}}, Files: fakes.Files{"a.go": "x\n"}}
+	s, err := e.srv.Open(SessionSpec{ID: "s1", Workspace: "v1", Node: "42", Role: "implementer", Tools: []string{ToolResult}, Schema: schema, Guard: testGuard,
+		Check: func(r json.RawMessage) []string {
+			problems, err := core.CheckNodeResult(r, check)
+			if err != nil {
+				t.Error(err)
+			}
+			return problems
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := connect(t, s.URL(), s.Token())
+	result := func(ac2 map[string]any) map[string]any {
+		return map[string]any{"v": 1, "summary": "s", "status": "done", "files_changed": []string{"a.go"}, "tests": map[string]any{"added": 1, "command": "go test"},
+			"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"a.go:1"}, "test": "a.TestA"}, ac2}}
+	}
+	got, _ := call(t, cs, ToolResult, result(map[string]any{"id": "AC2", "evidence": []string{"a.go:1"}}))
+	if got["accepted"] != false || !strings.Contains(fmt.Sprint(got["errors"]), "AC2 has no test") {
+		t.Fatalf("reply = %v, want a refusal naming AC2", got)
+	}
+	got, _ = call(t, cs, ToolResult, result(map[string]any{"id": "AC2", "evidence": []string{"a.go:1"}, "test": "none", "reason": "docs only"}))
+	if got["accepted"] != true {
+		t.Errorf("the corrected result = %v, want it accepted", got)
 	}
 }

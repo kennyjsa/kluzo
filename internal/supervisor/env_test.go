@@ -669,7 +669,7 @@ func implemented(responses ...map[string]any) map[string]any {
 	}
 	return map[string]any{"v": 1, "status": "done", "summary": "done", "files_changed": []string{"agenda.go"},
 		"tests":    map[string]any{"added": 1, "command": "go test ./..."},
-		"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"agenda.go:1"}}}, "responses": responses}
+		"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"agenda.go:1"}, "test": "agenda.TestBook"}}, "responses": responses}
 }
 
 func reviewed(met bool, previous []map[string]any, findings ...map[string]any) map[string]any {
