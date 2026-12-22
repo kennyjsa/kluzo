@@ -30,7 +30,8 @@ type TriageRule struct {
 	Max    int
 }
 
-// DefaultTriage is the table a project that does not set triage.rules gets
+// DefaultTriage is the table a project that does not set triage.rules gets,
+// before the final block rule (blockRule)
 // (docs/contracts/state-machine.md#triagem).
 var DefaultTriage = []TriageRule{
 	{Name: "same-failure", Match: TriageMatch{Repeat: 2}, Action: contracts.TriageBlock},
@@ -41,8 +42,11 @@ var DefaultTriage = []TriageRule{
 	{Name: "max-turns-switch", Match: TriageMatch{Cause: string(ports.CauseMaxTurns)}, Action: contracts.TriageSwitchModel, Max: 1},
 	{Name: "no-result-retry", Match: TriageMatch{Cause: string(ports.CauseNoResult)}, Action: contracts.TriageRetry, Max: 1},
 	{Name: "no-result-switch", Match: TriageMatch{Cause: string(ports.CauseNoResult)}, Action: contracts.TriageSwitchModel, Max: 1},
-	{Name: "block", Action: contracts.TriageBlock},
 }
+
+// blockRule ends DefaultTriage when the project has no triage role; with the
+// role, a failure no other rule covers goes to its session instead.
+var blockRule = TriageRule{Name: "block", Action: contracts.TriageBlock}
 
 // triage decides a failure with the table of the flow. It counts the failure
 // in the run (the signature chain and the use of the rule) and records the
@@ -59,6 +63,9 @@ func (d *decider) triage(sig *contracts.FailureSignature, role string) TriageRul
 	rules := d.flow.Triage
 	if len(rules) == 0 {
 		rules = DefaultTriage
+		if !d.flow.AskTriage {
+			rules = append(slices.Clone(rules), blockRule)
+		}
 	}
 	rule := TriageRule{Action: contracts.TriageBlock}
 	if i := slices.IndexFunc(rules, func(c TriageRule) bool {

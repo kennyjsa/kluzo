@@ -113,6 +113,7 @@ A tabela decide cada falha, sem humano, em `core.Apply`; a primeira regra que ca
 | sessão sem resultado | `retry` | nova sessão da mesma etapa (a do implementer não retoma a conversa que falhou); o nó não muda de estado |
 | sessão sem resultado | `switch_model` | como `retry`, no `fallback.model` do papel até o fim da tentativa; `model.switched` no journal |
 | qualquer | `block` ou nenhuma regra casa | `blocked` (`triage`) |
+| sem regra específica, com o papel `triage` | a tabela embutida não tem a regra `block` final quando o projeto tem o papel | sessão do papel `triage`, uma por tentativa; sem o papel, `block` decide |
 
 O núcleo guarda no `node.flow`, por nó, a assinatura da última falha decidida, quantas vezes seguidas ela se repetiu e quantas vezes cada regra decidiu (`max`). Cada decisão grava `triage.decided` (regra, ação, causa, etapa, gate, contagem) na mesma transação da decisão, e o `kluzo report` a mostra por nó. Um nó `blocked` não segura um nó sem dependência dele: não ocupa vaga e só retém as áreas que declarou ([abaixo](#motivos-de-bloqueio)); o aceite está no teste do supervisor.
 

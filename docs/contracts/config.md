@@ -178,7 +178,9 @@ Um campo de `match` que falta casa com qualquer falha. Uma regra `switch_model` 
 | `max-turns-switch` | `cause: max_turns` | `switch_model` | 1 |
 | `no-result-retry` | `cause: no_result` | `retry` | 1 |
 | `no-result-switch` | `cause: no_result` | `switch_model` | 1 |
-| `block` | qualquer outra falha | `block` | — |
+| `block` | qualquer outra falha, **só se o projeto não tem o papel `triage`** | `block` | — |
+
+Com o papel `triage` (`.kluzo/roles/triage.md`), a regra `block` final não existe: a falha que nenhuma regra casa abre a sessão do papel (uma por tentativa), e só depois dela, ou com a sessão já usada, vai para `blocked (triage)`. Sem o papel, a regra `block` decide.
 
 Escrever `triage.rules` **substitui** a tabela embutida inteira: quem quer manter uma regra embutida a copia. Ficam **fora da tabela**, e seguem o caminho de sempre: `auth`, credenciais e host (pausam o workspace, `blocked (paused)`) e o orçamento (`blocked (budget)`).
 
