@@ -38,6 +38,37 @@ func priceOf(model string) price {
 	return prices["opus"]
 }
 
+// pendingTurn is the assistant message whose turn has not ended: its usage
+// and the tools it called, whose responses arrive in the next lines.
+type pendingTurn struct {
+	n     int
+	usage msgUsage
+	tools []contracts.TurnTool
+}
+
+// toolSlot is the tool of a turn that a tool_use id stands for.
+type toolSlot struct {
+	turn *pendingTurn
+	i    int
+}
+
+// flush ends the pending turn: one turn event, none when there is no turn.
+func (t *tracker) flush() []ports.Event {
+	p := t.turn
+	if p == nil {
+		return nil
+	}
+	t.turn = nil
+	tools := p.tools
+	if tools == nil {
+		tools = []contracts.TurnTool{}
+	}
+	return []ports.Event{event(contracts.EventTurn, contracts.Turn{
+		N: p.n, InputTokens: p.usage.input, CacheReadTokens: p.usage.cacheRead, CacheCreationTokens: p.usage.cacheWrite,
+		OutputTokens: p.usage.output, Tools: tools,
+	})}
+}
+
 // estimate is the usage of the session as the assistant messages of the stream
 // report it, with the cost priced by model.
 func (t *tracker) estimate() ports.Usage {

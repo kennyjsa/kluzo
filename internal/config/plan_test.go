@@ -86,6 +86,7 @@ func TestLoadPlanErrors(t *testing.T) {
 			{"plans/v2.0.yaml", 4, "budget.usd", "negative"},
 			{"plans/v2.0.yaml", 9, "nodes[0].budget", "negative"},
 		}},
+		{"negative node target", cat(ok, []string{"budget: { node_target_usd: -0.5 }"}, node("    title: x")), []want{{"plans/v2.0.yaml", 4, "budget.node_target_usd", "negative"}}},
 		{"excluded node is only a marker", cat(ok, []string{"nodes:", "  - issue: 41", "    excluded: true", "    acceptance: ['']"}), nil},
 		{"wrong type", cat(ok, []string{"nodes:", "  - issue: forty"}), []want{{"plans/v2.0.yaml", 5, "", "cannot unmarshal"}}},
 	}

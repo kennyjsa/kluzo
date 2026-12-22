@@ -2,6 +2,8 @@ package claudecode
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -94,5 +96,63 @@ func TestCostWithoutResult(t *testing.T) {
 	}
 	if again := replay(c, nil); !reflect.DeepEqual(again.Cumulative.Models, c.Models) || again.CostUSD != 0 {
 		t.Errorf("an empty resume changed the cumulative: %+v", again)
+	}
+}
+
+// turnsOf feeds a stream to a tracker and returns the turn events, flushing
+// the last turn as the session does when the stream ends without a result.
+func turnsOf(t *testing.T, stream []string) []contracts.Turn {
+	t.Helper()
+	tr := newTracker(ports.SessionSpec{Hooked: func(string) bool { return true }}, Name, nil, nil, func(s string) string { return s }, clock.NewManual(time.Time{}).Now)
+	var evs []ports.Event
+	for _, ln := range stream {
+		got, _ := tr.handle([]byte(ln))
+		evs = append(evs, got...)
+	}
+	evs = append(evs, tr.flush()...)
+	var out []contracts.Turn
+	for _, ev := range find(evs, contracts.EventTurn) {
+		out = append(out, payload[contracts.Turn](t, ev))
+	}
+	return out
+}
+
+// AC1: one turn event per assistant message, with its usage (the last line of
+// a message wins) and the tools it called with the size of their responses.
+func TestTurnEvents(t *testing.T) {
+	got := turnsOf(t, []string{
+		`{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":3,"output_tokens":1,"cache_read_input_tokens":100,"cache_creation_input_tokens":20},"content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}`,
+		`{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":3,"output_tokens":9,"cache_read_input_tokens":100,"cache_creation_input_tokens":20},"content":[{"type":"tool_use","id":"t2","name":"Grep","input":{}}]}}`,
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"hello"},{"type":"tool_result","tool_use_id":"t2","content":[{"type":"text","text":"ab"},{"type":"text","text":"cd"}]}]}}`,
+		`{"type":"assistant","message":{"id":"m2","usage":{"input_tokens":5,"output_tokens":2,"cache_read_input_tokens":140,"cache_creation_input_tokens":0},"content":[{"type":"text","text":"done"}]}}`,
+	})
+	want := []contracts.Turn{
+		{N: 1, InputTokens: 3, OutputTokens: 9, CacheReadTokens: 100, CacheCreationTokens: 20, Tools: []contracts.TurnTool{{Name: "Read", Bytes: 5}, {Name: "Grep", Bytes: 5}}},
+		{N: 2, InputTokens: 5, OutputTokens: 2, CacheReadTokens: 140, Tools: []contracts.TurnTool{}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("turns = %+v\nwant %+v", got, want)
+	}
+}
+
+// AC1, AC5: the turns of a recorded stream of the harness.
+func TestRecordedTurns(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "recorded", "success_kluzo_result.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := turnsOf(t, strings.Split(strings.TrimSpace(string(raw)), "\n"))
+	if len(got) != 3 {
+		t.Fatalf("turns = %+v", got)
+	}
+	for i, tn := range got {
+		if tn.N != i+1 || tn.Context() == 0 {
+			t.Errorf("turn %d = %+v", i, tn)
+		}
+	}
+	for _, tool := range got[0].Tools {
+		if tool.Name == "" || tool.Bytes == 0 {
+			t.Errorf("tool of the first turn = %+v", tool)
+		}
 	}
 }

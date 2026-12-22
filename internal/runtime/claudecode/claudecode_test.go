@@ -221,8 +221,8 @@ func TestSuccessNormalizesTheStream(t *testing.T) {
 		t.Errorf("Raw = %s", res.Raw)
 	}
 	want := []string{
-		"session.started", "session.message", "tool.call", "file.edited", "tool.result",
-		"tool.call", "command.run", "tool.result", "tool.call", "tool.result", "session.message", "cost", "session.finished",
+		"session.started", "session.message", "tool.call", "file.edited", "tool.result", "turn",
+		"tool.call", "command.run", "tool.result", "turn", "tool.call", "tool.result", "turn", "session.message", "turn", "cost", "session.finished",
 	}
 	if got := kinds(evs); !slices.Equal(got, want) {
 		t.Fatalf("events = %v\nwant     %v", got, want)

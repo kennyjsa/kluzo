@@ -108,7 +108,7 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		budget = p.Config.Budgets.Milestone.USD
 	}
 	w := supervisor.NewWorkspace{
-		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), MilestoneRef: ref, PlanSource: text.source},
+		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), NodeTargetUSDMicros: config.USDMicros(g.Plan.Budget.NodeTargetUSD), MilestoneRef: ref, PlanSource: text.source},
 		Edges:   g.Graph.Edges,
 	}
 	for _, n := range g.Plan.Nodes {

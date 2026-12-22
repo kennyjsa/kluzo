@@ -129,6 +129,9 @@ func (s *session) pump() {
 			o.accepted = raw
 		}
 	}
+	for _, ev := range s.t.flush() { // the last turn of a stream that had no result message
+		s.emit(ev)
+	}
 	res := classify(o)
 	fin := contracts.SessionFinished{
 		State: res.State, Cause: string(res.Cause), DurationMS: s.now().Sub(s.started).Milliseconds(), CostUSDMicros: res.CostUSD,

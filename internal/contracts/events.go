@@ -192,6 +192,9 @@ type WorkspaceCreated struct {
 	BaseSHA         string `json:"base_sha"`
 	Profile         string `json:"profile,omitempty"`
 	BudgetUSDMicros int64  `json:"budget_usd_micros,omitempty"`
+	// NodeTargetUSDMicros is the cost per node the plan aims at
+	// (budget.node_target_usd); zero when the plan has none.
+	NodeTargetUSDMicros int64 `json:"node_target_usd_micros,omitempty"`
 	// MilestoneRef is the milestone in the tracker (its number on GitHub),
 	// which the approval reads the plan's graph from again.
 	MilestoneRef string `json:"milestone_ref,omitempty"`
@@ -374,6 +377,7 @@ const (
 	EventCommandRun      = "command.run"
 	EventMCPCall         = "mcp.call"
 	EventGuardDenied     = "guard.denied"
+	EventTurn            = "turn"
 	EventCost            = "cost"
 	EventSessionFinished = "session.finished"
 )
@@ -435,6 +439,28 @@ type CommandRun struct {
 	Command    string `json:"command"`
 	ExitCode   *int   `json:"exit_code,omitempty"`
 	DurationMS int64  `json:"duration_ms,omitempty"`
+}
+
+// Turn is the payload of turn: what one assistant message of the session used
+// and the tools it called. Context is the input, cache read and cache written
+// tokens of the turn: what the model read to answer it.
+type Turn struct {
+	N                   int        `json:"n"`
+	InputTokens         int64      `json:"input_tokens"`
+	CacheReadTokens     int64      `json:"cache_read_tokens"`
+	CacheCreationTokens int64      `json:"cache_creation_tokens"`
+	OutputTokens        int64      `json:"output_tokens"`
+	Tools               []TurnTool `json:"tools"`
+}
+
+// Context is the tokens the model read in the turn.
+func (t Turn) Context() int64 { return t.InputTokens + t.CacheReadTokens + t.CacheCreationTokens }
+
+// TurnTool is a tool called in a turn and the size in bytes of its response;
+// zero when the response did not arrive.
+type TurnTool struct {
+	Name  string `json:"name"`
+	Bytes int    `json:"bytes"`
 }
 
 // Cost is the payload of cost.
