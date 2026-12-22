@@ -69,7 +69,7 @@ func Protocol(in ProtocolInput) string {
 	}
 	fmt.Fprintf(&b, "7. **Gaps.** Propose them with %s. Never widen the scope of the node on your own.\n", where("kluzo_propose_node", "gaps"))
 	b.WriteString("8. **Forbidden.** Changing protected paths, deleting or disabling tests, adding lint suppressions. Kluzo detects these changes and turns them into a proposal or a finding.\n")
-	fmt.Fprintf(&b, "9. **Delivery.** Finish by calling `kluzo_result` with the JSON of the `%s` schema. It is a single valid call per step: if it is rejected, you may correct it once.\n", in.Output)
+	fmt.Fprintf(&b, "9. **Delivery.** Finish by calling `kluzo_result` with the JSON of the `%s` schema. It is a single valid call per step: if it is rejected, you may correct it up to %d times.\n", in.Output, contracts.MaxResultCorrections)
 	fmt.Fprintf(&b, "10. **Language.** Write `summary`, `message` and `rationale` in %s.\n", in.Language)
 	return b.String()
 }

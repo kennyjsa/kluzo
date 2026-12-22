@@ -29,7 +29,7 @@ const (
 )
 
 // maxCorrections is how many times a role may correct an invalid result.
-const maxCorrections = 1
+const maxCorrections = contracts.MaxResultCorrections
 
 // maxReportedErrors bounds the validation errors sent back to the agent.
 const maxReportedErrors = 20
@@ -103,7 +103,7 @@ func newSession(s *Server, spec SessionSpec) (*Session, error) {
 	var inputSchema json.RawMessage = spec.Schema
 	srv.AddTool(&sdk.Tool{
 		Name:        ToolResult,
-		Description: "Deliver the final result of this step. Call it once, with the JSON of the output schema of your role. If it is rejected you may correct it once.",
+		Description: "Deliver the final result of this step. Call it once, with the JSON of the output schema of your role. If it is rejected you may correct it up to " + strconv.Itoa(maxCorrections) + " times.",
 		InputSchema: inputSchema,
 	}, sess.result)
 	srv.AddReceivingMiddleware(sess.guard)
@@ -212,9 +212,9 @@ func toolError(code, tool string) *sdk.CallToolResult {
 }
 
 // result handles kluzo_result: it validates the output against the schema of
-// the role and answers accepted/errors. One correction is allowed; after the
-// second invalid call, or after an accepted one, the session is closed for
-// results.
+// the role and answers accepted/errors. maxCorrections corrections are
+// allowed; after the invalid call that follows them, or after an accepted one,
+// the session is closed for results. A refusal carries the expected format.
 func (s *Session) result(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 	s.mu.Lock()
 	if s.finished {
@@ -244,7 +244,7 @@ func (s *Session) result(ctx context.Context, req *sdk.CallToolRequest) (*sdk.Ca
 	s.record(ctx, ToolResult, len(errs) == 0)
 	reply := map[string]any{"accepted": len(errs) == 0}
 	if len(errs) > 0 {
-		reply["errors"] = errs
+		reply["errors"] = append(slices.Clone(errs), "expected format: "+contracts.ResultFormat)
 	}
 	body, _ := json.Marshal(reply)
 	return jsonText(string(body), false), nil

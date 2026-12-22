@@ -148,7 +148,7 @@ Entrada: o JSON do schema declarado em `output` do papel ([results.md](results.m
 
 Saída:
 - Válido: `{ "accepted": true }`. A sessão deve terminar em seguida.
-- Inválido: `{ "accepted": false, "errors": ["$.findings[0].severity: valor fora do enum"] }`. O agente pode corrigir e chamar de novo uma única vez. A correção única vale para os erros de schema e de cobertura (`criteria`, `responses`, `previous`, ADR 0023) somados: a segunda chamada inválida encerra a etapa como falha.
+- Inválido: `{ "accepted": false, "errors": ["$.findings[0].severity: valor fora do enum"] }`. O agente pode corrigir e chamar de novo até 3 vezes (`contracts.MaxResultCorrections`). O orçamento vale para os erros de schema e de cobertura (`criteria`, `responses`, `previous`, ADR 0023) somados: a sessão só encerra na chamada inválida que vem depois da terceira correção, e a etapa falha. Toda recusa acrescenta a `errors` a linha `expected format: …` (evidência `caminho:linha` ou `caminho:Nome`, `test`, campos de `gaps` e de `decisions`, com exemplo).
 
 ## Erros
 

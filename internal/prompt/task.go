@@ -624,6 +624,9 @@ func (r *renderer) deliver() string {
 	if req := requiredFields(r.in.Schema); len(req) > 0 {
 		msg += " Required fields: " + strings.Join(req, ", ") + "."
 	}
+	if out == "node-result" {
+		msg += " Format: " + contracts.ResultFormat + "\nA minimal valid `node-result`:\n\n```json\n" + contracts.NodeResultExample + "\n```"
+	}
 	return msg
 }
 
