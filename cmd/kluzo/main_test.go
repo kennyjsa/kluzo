@@ -231,6 +231,32 @@ func TestPrintReportTriage(t *testing.T) {
 	}
 }
 
+// AC2, AC3, AC4: the report shows the cost per turn, the context and the heavy
+// tools of a session, the cost of each node against the target of the plan,
+// and n/d for a session of a journal without turns.
+func TestPrintReportTurnsAndTarget(t *testing.T) {
+	var out bytes.Buffer
+	avg, first, last, read, edit, turns := 0.1, int64(5010), int64(7105), 2, 1, int64(10)
+	target := 0.5
+	printReport(&out, app.ReportOutput{Milestone: "v1",
+		Nodes: []app.ReportNode{{Issue: "1", Cost: app.ReportUsage{CostUSD: 0.75}}},
+		Cost: app.ReportCost{NodeTargetUSD: &target, TopSessions: []app.ReportSession{
+			{ID: "ss_a", Issue: "1", Turns: &turns, AvgTurnCostUSD: &avg, FirstContext: &first, LastContext: &last, ReadTurns: &read, EditTurns: &edit,
+				TopTools: []app.ReportToolBytes{{Tool: "Read", Calls: 2, Bytes: 13000}}},
+			{ID: "ss_old", Issue: "2"}}}})
+	for _, want := range []string{"node cost US$ 0.75 of the target US$ 0.50 (+50%)", "avg per turn US$ 0.100, context first 5010 last 7105, read/search turns 2 vs edit/command turns 1, top tools Read 13000 bytes in 2 call(s)",
+		"avg per turn n/d, context first n/d last n/d, read/search turns n/d vs edit/command turns n/d, top tools n/d"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+	out.Reset()
+	printReport(&out, app.ReportOutput{Milestone: "v1", Nodes: []app.ReportNode{{Issue: "1", Cost: app.ReportUsage{CostUSD: 0.75}}}})
+	if strings.Contains(out.String(), "target") {
+		t.Errorf("a plan without target shows one:\n%s", out.String())
+	}
+}
+
 // AC3: a report read from a migrated copy says so in one line.
 func TestPrintReportMigrated(t *testing.T) {
 	var out bytes.Buffer

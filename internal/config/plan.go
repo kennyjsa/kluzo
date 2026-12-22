@@ -42,6 +42,9 @@ type Plan struct {
 // PlanBudget limits the spending of the milestone.
 type PlanBudget struct {
 	USD float64 `yaml:"usd"`
+	// NodeTargetUSD is the cost per node the milestone aims at; optional. The
+	// report compares the cost of each node with it.
+	NodeTargetUSD float64 `yaml:"node_target_usd"`
 }
 
 // PlanNode is one issue of the plan.
@@ -226,6 +229,9 @@ func (p *Plan) validate(r report, name string) {
 	}
 	if p.Budget.USD < 0 {
 		r.add("budget.usd", "must not be negative")
+	}
+	if p.Budget.NodeTargetUSD < 0 {
+		r.add("budget.node_target_usd", "must not be negative")
 	}
 	switch {
 	case p.Tag != strings.TrimSpace(p.Tag):

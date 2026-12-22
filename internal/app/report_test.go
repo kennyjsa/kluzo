@@ -43,7 +43,7 @@ func reportJournal() []store.Event {
 	tr := func(at int, node, from, to, reason string, attempt, round int, blocked, detail string) {
 		add(at, contracts.EventNodeTransition, node, "", contracts.NodeTransition{From: from, To: to, Reason: reason, Attempt: attempt, Round: round, BlockedReason: blocked, Detail: detail})
 	}
-	add(0, contracts.EventWorkspaceCreated, "", "", contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "abc", BudgetUSDMicros: 10_000_000})
+	add(0, contracts.EventWorkspaceCreated, "", "", contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "abc", BudgetUSDMicros: 10_000_000, NodeTargetUSDMicros: 620_000})
 	add(1, contracts.EventWorkspaceTransition, "", "", contracts.WorkspaceTransition{From: "", To: "refining", Reason: "create"})
 	for i, n := range []string{"n1", "n2", "n3"} {
 		add(2+i, contracts.EventNodeAdded, n, "", contracts.NodeAdded{IssueRef: string(rune('1' + i)), Title: "Node " + n, Areas: []string{"app"}})
@@ -87,6 +87,15 @@ func reportJournal() []store.Event {
 	add(31, contracts.EventSessionStarted, "n1", "ss_a", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1, Manifest: manifest(4000)})
 	add(161, contracts.EventSessionStarted, "n1", "ss_a", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1, Round: 1, Manifest: manifest(2000)})
 	add(131, contracts.EventSessionStarted, "n1", "ss_b", contracts.SessionStarted{Role: "reviewer", Model: "m2", Attempt: 1, Manifest: manifest(1000)})
+	// The turns of ss_a: the context grows, and the first turns read.
+	turn := func(at int, session string, n int, in, read, write, out int64, tools ...contracts.TurnTool) {
+		add(at, contracts.EventTurn, "n1", session, contracts.Turn{N: n, InputTokens: in, CacheReadTokens: read, CacheCreationTokens: write, OutputTokens: out, Tools: tools})
+	}
+	turn(32, "ss_a", 1, 10, 0, 5000, 20, contracts.TurnTool{Name: "Read", Bytes: 4000}, contracts.TurnTool{Name: "Grep", Bytes: 300})
+	turn(33, "ss_a", 2, 5, 5000, 800, 30, contracts.TurnTool{Name: "Glob", Bytes: 100}, contracts.TurnTool{Name: "Read", Bytes: 9000})
+	turn(34, "ss_a", 3, 5, 5800, 1200, 40, contracts.TurnTool{Name: "Edit", Bytes: 50}, contracts.TurnTool{Name: "Bash", Bytes: 700})
+	turn(35, "ss_a", 4, 5, 7000, 100, 10)
+	turn(132, "ss_b", 1, 2, 0, 900, 5, contracts.TurnTool{Name: "Read", Bytes: 600})
 	// A session from before the manifest and the tokens existed.
 	add(51, contracts.EventSessionStarted, "n2", "ss_old", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1})
 	// The journal is in time order; the ids stay unique.

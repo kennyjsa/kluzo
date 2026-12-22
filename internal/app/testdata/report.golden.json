@@ -339,7 +339,39 @@
           "cache_creation": 100
         },
         "turns": 10,
-        "cache_rate": 0.8
+        "cache_rate": 0.8,
+        "avg_turn_cost_usd": 0.1,
+        "first_context_tokens": 5010,
+        "last_context_tokens": 7105,
+        "top_tools": [
+          {
+            "tool": "Read",
+            "calls": 2,
+            "bytes": 13000
+          },
+          {
+            "tool": "Bash",
+            "calls": 1,
+            "bytes": 700
+          },
+          {
+            "tool": "Grep",
+            "calls": 1,
+            "bytes": 300
+          },
+          {
+            "tool": "Glob",
+            "calls": 1,
+            "bytes": 100
+          },
+          {
+            "tool": "Edit",
+            "calls": 1,
+            "bytes": 50
+          }
+        ],
+        "read_turns": 2,
+        "edit_turns": 1
       },
       {
         "id": "ss_c",
@@ -356,7 +388,13 @@
           "cache_creation": 200
         },
         "turns": 4,
-        "cache_rate": 0
+        "cache_rate": 0,
+        "avg_turn_cost_usd": 0.125,
+        "first_context_tokens": null,
+        "last_context_tokens": null,
+        "top_tools": [],
+        "read_turns": null,
+        "edit_turns": null
       },
       {
         "id": "ss_b",
@@ -373,7 +411,19 @@
           "cache_creation": 0
         },
         "turns": 3,
-        "cache_rate": 0.75
+        "cache_rate": 0.75,
+        "avg_turn_cost_usd": 0.08333333333333333,
+        "first_context_tokens": 902,
+        "last_context_tokens": 902,
+        "top_tools": [
+          {
+            "tool": "Read",
+            "calls": 1,
+            "bytes": 600
+          }
+        ],
+        "read_turns": 1,
+        "edit_turns": 0
       },
       {
         "id": "ss_old",
@@ -385,9 +435,16 @@
         "cost_usd": 0.1,
         "tokens": null,
         "turns": null,
-        "cache_rate": null
+        "cache_rate": null,
+        "avg_turn_cost_usd": null,
+        "first_context_tokens": null,
+        "last_context_tokens": null,
+        "top_tools": [],
+        "read_turns": null,
+        "edit_turns": null
       }
-    ]
+    ],
+    "node_target_usd": 0.62
   },
   "failures_by_signature": [
     {

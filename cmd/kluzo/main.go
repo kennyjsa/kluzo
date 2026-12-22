@@ -628,6 +628,9 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	for _, n := range r.Nodes {
 		printf(w, "\n#%s %s: %s, %d attempt(s), %d review round(s)\n", n.Issue, n.Title, n.State, n.Attempts, n.Rounds)
 		printf(w, "  cost %s, rework US$ %.2f\n", usageText(n.Cost), n.ReworkCostUSD)
+		if r.Cost.NodeTargetUSD != nil {
+			printf(w, "  node cost %s\n", targetText(n.Cost.CostUSD, *r.Cost.NodeTargetUSD))
+		}
 		for _, t := range n.Time {
 			state := t.State
 			if t.Reason != "" {
@@ -735,7 +738,42 @@ func printCost(w io.Writer, c app.ReportCost) {
 	for _, s := range c.TopSessions {
 		printf(w, "  %s #%s %s %s a%d r%d: US$ %.2f, tokens %s, turns %s, cache %s\n", s.ID, s.Issue, s.Role, s.Model, s.Attempt, s.Round,
 			s.CostUSD, tokensText(s.Tokens), turnsText(s.Turns), ndPercent(s.CacheRate))
+		printf(w, "    avg per turn %s, context first %s last %s, read/search turns %s vs edit/command turns %s, top tools %s\n",
+			ndUSD(s.AvgTurnCostUSD), ndCount(s.FirstContext), ndCount(s.LastContext), ndCount(s.ReadTurns), ndCount(s.EditTurns), toolsText(s.TopTools))
 	}
+}
+
+// ndUSD formats an amount that may be missing.
+func ndUSD(v *float64) string {
+	if v == nil {
+		return "n/d"
+	}
+	return fmt.Sprintf("US$ %.3f", *v)
+}
+
+// ndCount formats a count that may be missing.
+func ndCount[T int | int64](v *T) string {
+	if v == nil {
+		return "n/d"
+	}
+	return fmt.Sprint(*v)
+}
+
+// toolsText lists the tools by response bytes; n/d when the journal has no turns.
+func toolsText(list []app.ReportToolBytes) string {
+	if len(list) == 0 {
+		return "n/d"
+	}
+	parts := make([]string, len(list))
+	for i, t := range list {
+		parts[i] = fmt.Sprintf("%s %d bytes in %d call(s)", t.Tool, t.Bytes, t.Calls)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// targetText is the cost of a node against the target of the plan.
+func targetText(cost, target float64) string {
+	return fmt.Sprintf("US$ %.2f of the target US$ %.2f (%+.0f%%)", cost, target, (cost/target-1)*100)
 }
 
 // usageText is the cost and tokens of a sum, with n/d where the journal has none.
