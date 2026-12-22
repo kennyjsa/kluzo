@@ -36,8 +36,14 @@ func classify(o outcome) ports.Result {
 	res := ports.Result{Turns: o.t.turns, Unknown: o.t.unknown, Version: o.t.version, Cumulative: o.t.prior}
 	if o.end != nil {
 		res.CostUSD, res.Session, res.Cumulative = o.end.Session.CostUSD, o.end.Session, o.end.Cumulative
-		res.Turns = max(res.Turns, o.end.Turns)
 	}
+	// The turns of the session are the assistant messages the stream carried:
+	// the result message may be missing (the process was stopped), or its
+	// num_turns may not be a total of the conversation, and the journal would
+	// say one turn for a session of dozens.
+	res.Session.Turns = max(res.Session.Turns, int64(o.t.turns))
+	res.Turns = int(res.Session.Turns)
+	res.Cumulative.Turns = max(res.Cumulative.Turns, o.t.prior.Turns+res.Session.Turns)
 	fail := func(cause ports.Cause, detail string) ports.Result {
 		res.State, res.Cause, res.Detail = ports.StateFailed, cause, o.t.redact(detail)
 		return res
