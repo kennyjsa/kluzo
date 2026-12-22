@@ -44,7 +44,14 @@ type line struct {
 
 	// assistant and user
 	Message *struct {
-		ID      string          `json:"id"`
+		ID    string `json:"id"`
+		Model string `json:"model"`
+		Usage struct {
+			Input      int64 `json:"input_tokens"`
+			Output     int64 `json:"output_tokens"`
+			CacheRead  int64 `json:"cache_read_input_tokens"`
+			CacheWrite int64 `json:"cache_creation_input_tokens"`
+		} `json:"usage"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 
@@ -120,6 +127,7 @@ type tracker struct {
 	calledAt  map[string]time.Time // tool_use id -> when its line arrived
 	commands  map[string]string    // tool_use id -> the command of a Bash call, until its result
 	messages  map[string]bool      // assistant message ids already counted
+	usage     map[string]msgUsage  // assistant message id -> its usage (the last line of the message wins)
 	turns     int
 	unknown   map[string]int
 	version   string
@@ -130,7 +138,7 @@ func newTracker(spec ports.SessionSpec, harness string, expected, argv []string,
 	return &tracker{
 		role: spec.Role.Name, harness: harness, attempt: spec.Attempt, round: spec.Round,
 		expectedTools: expected, argv: argv, maxTurns: spec.Role.MaxTurns, prior: spec.PriorUsage, redact: redact, now: now, hooked: spec.Hooked,
-		hooks: map[string]int{}, toolNames: map[string]string{}, calledAt: map[string]time.Time{}, commands: map[string]string{}, messages: map[string]bool{}, unknown: map[string]int{},
+		hooks: map[string]int{}, toolNames: map[string]string{}, calledAt: map[string]time.Time{}, commands: map[string]string{}, messages: map[string]bool{}, usage: map[string]msgUsage{}, unknown: map[string]int{},
 	}
 }
 
@@ -223,6 +231,9 @@ func (t *tracker) assistant(l line) ([]ports.Event, *abort) {
 	if id := l.Message.ID; id == "" || !t.messages[id] {
 		t.messages[id] = true
 		t.turns++
+	}
+	if u := l.Message.Usage; u.Input+u.Output+u.CacheRead+u.CacheWrite > 0 {
+		t.usage[cmp.Or(l.Message.ID, strconv.Itoa(t.turns))] = msgUsage{model: l.Message.Model, input: u.Input, output: u.Output, cacheRead: u.CacheRead, cacheWrite: u.CacheWrite}
 	}
 	var evs []ports.Event
 	for _, b := range blocks(l.Message.Content) {

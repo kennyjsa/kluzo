@@ -36,6 +36,11 @@ func classify(o outcome) ports.Result {
 	res := ports.Result{Turns: o.t.turns, Unknown: o.t.unknown, Version: o.t.version, Cumulative: o.t.prior}
 	if o.end != nil {
 		res.CostUSD, res.Session, res.Cumulative = o.end.Session.CostUSD, o.end.Session, o.end.Cumulative
+	} else if len(o.t.usage) > 0 {
+		// No result message: the harness total is lost, but the session was
+		// paid for. Price what the stream reported, so the journal records it.
+		res.Session = o.t.estimate()
+		res.CostUSD, res.Cumulative = res.Session.CostUSD, plus(o.t.prior, res.Session)
 	}
 	// The turns of the session are the assistant messages the stream carried:
 	// the result message may be missing (the process was stopped), or its

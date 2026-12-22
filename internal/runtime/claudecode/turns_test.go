@@ -2,10 +2,12 @@ package claudecode
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
@@ -62,5 +64,35 @@ func TestSessionTurns(t *testing.T) {
 				t.Errorf("cause = %q, want %q (%s)", res.Cause, tt.cause, strings.TrimSpace(res.Detail))
 			}
 		})
+	}
+}
+
+func usageLine(id, model string, in, out, read, write int) string {
+	return fmt.Sprintf(`{"type":"assistant","message":{"id":%q,"model":%q,"role":"assistant","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":%d,"output_tokens":%d,"cache_read_input_tokens":%d,"cache_creation_input_tokens":%d}}}`, id, model, in, out, read, write)
+}
+
+// A session stopped before the result message was paid for all the same: the
+// usage of its assistant messages is priced, and carried into the cumulative.
+func TestCostWithoutResult(t *testing.T) {
+	stream := []string{
+		usageLine("m1", "claude-sonnet-5-5", 1000, 100, 0, 0),
+		usageLine("m1", "claude-sonnet-5-5", 1000, 2000, 500_000, 100_000), // the last line of a message wins
+		usageLine("m2", "claude-haiku-5-5", 1_000_000, 0, 0, 0),
+	}
+	prior := ports.Usage{Turns: 2, InputTokens: 7, CostUSD: 50_000, Models: []contracts.ModelUsage{{Model: "claude-haiku-5-5", InputTokens: 7, CostUSDMicros: 50_000}}}
+	res := replay(prior, stream)
+	// sonnet: 1000*3 + 2000*15 + 500000*0.3 + 100000*3.75 = 558000 -> 0.558; haiku: 1.0
+	if res.CostUSD != 1_558_000 || res.Session.CostUSD != 1_558_000 {
+		t.Errorf("cost = %d / %d, want 1558000", res.CostUSD, res.Session.CostUSD)
+	}
+	if res.Session.InputTokens != 1_001_000 || res.Session.OutputTokens != 2000 || res.Session.Turns != 2 {
+		t.Errorf("session = %+v", res.Session)
+	}
+	c := res.Cumulative
+	if c.CostUSD != 1_608_000 || c.Turns != 4 || c.InputTokens != 1_001_007 || len(c.Models) != 2 || c.Models[0].CostUSDMicros != 1_050_000 {
+		t.Errorf("cumulative = %+v", c)
+	}
+	if again := replay(c, nil); !reflect.DeepEqual(again.Cumulative.Models, c.Models) || again.CostUSD != 0 {
+		t.Errorf("an empty resume changed the cumulative: %+v", again)
 	}
 }
