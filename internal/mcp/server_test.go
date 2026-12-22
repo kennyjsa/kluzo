@@ -586,3 +586,21 @@ func TestRefusedNodeResultsCarryTheFormatAndTheThirdCallIsAccepted(t *testing.T)
 		t.Errorf("the corrected third call = %v", got)
 	}
 }
+
+// The example the prompt teaches must be a result Kluzo accepts.
+func TestNodeResultExampleIsAccepted(t *testing.T) {
+	schema, _ := contracts.OutputSchema("node-result")
+	sess, err := newSession(New(&recorder{}, &counter{}, "t"), SessionSpec{ID: "x", Schema: schema, Guard: testGuard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := []byte(contracts.NodeResultExample)
+	if errs := sess.validate(example); len(errs) != 0 {
+		t.Errorf("schema errors: %v", errs)
+	}
+	files := fakes.Files{"internal/config/config.go": strings.Repeat("x\n", 50), "internal/config/config_test.go": "x\n"}
+	problems, err := core.CheckNodeResult(example, core.NodeCheck{Criteria: []core.Criterion{{ID: "AC1"}}, Files: files})
+	if err != nil || len(problems) != 0 {
+		t.Errorf("check problems: %v, err %v", problems, err)
+	}
+}
