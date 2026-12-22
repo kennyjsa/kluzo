@@ -61,3 +61,26 @@ func OutputSchema(name string) ([]byte, bool) {
 
 // CacheEcosystems returns the ecosystems `caches:` accepts (ADR 0025).
 func CacheEcosystems() []string { return []string{"go", "node", "python", "rust", "java"} }
+
+// MaxResultCorrections is how many invalid kluzo_result calls a session may
+// have corrected: the session ends on the call after the last one allowed
+// (docs/contracts/mcp.md).
+const MaxResultCorrections = 3
+
+// ResultFormat is the format of the fields of a result that agents most often
+// get wrong. The error of a refused kluzo_result and the delivery section of
+// the prompt carry the same text.
+const ResultFormat = "evidence items are `path:line` or `path:Name`, never a bare path " +
+	"(for example `internal/config/config_test.go:TestFallbackModel`); " +
+	"`test` is `pkg.TestName` with the package path, or `none` with a `reason`; " +
+	"each item of `gaps` has exactly `title`, `why` and `blocking` (no `rationale`), " +
+	"and each item of `decisions` has exactly `title` and `rationale`."
+
+// NodeResultExample is a minimal valid node-result, with a gap and evidence in
+// the accepted format.
+const NodeResultExample = `{"v":1,"status":"done","summary":"Fallback model is read from the config.",` +
+	`"criteria":[{"id":"AC1","evidence":["internal/config/config.go:41","internal/config/config_test.go:TestFallbackModel"],"test":"internal/config.TestFallbackModel"}],` +
+	`"files_changed":["internal/config/config.go","internal/config/config_test.go"],` +
+	`"tests":{"added":1,"command":"go test ./internal/config/..."},` +
+	`"decisions":[{"title":"Default stays empty","rationale":"No caller needs one."}],` +
+	`"gaps":[{"title":"Document the key","why":"docs/config.md does not mention it.","blocking":false}]}`
