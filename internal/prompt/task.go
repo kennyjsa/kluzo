@@ -219,7 +219,7 @@ func (r *renderer) header() string {
 	t := r.in.Task
 	var b strings.Builder
 	fmt.Fprintf(&b, "Step: %s (%s) · Attempt %d of %d · Round %d of %d\n", t.Step, r.in.Role.Name, t.Attempt, t.MaxAttempts, t.Round, t.MaxRounds)
-	fmt.Fprintf(&b, "Node: #%s · Branch: %s", t.Issue, t.Branch)
+	fmt.Fprintf(&b, "Node: #%s of the workspace `%s` · Branch: %s", t.Issue, r.in.Milestone, t.Branch)
 	var focus []string
 	for _, a := range t.Focus.Areas {
 		focus = append(focus, a.Name+" → "+strings.Join(a.Globs, ", "))
