@@ -88,7 +88,13 @@
           "gates": [
             "test"
           ],
-          "detail": "gates failed: test"
+          "detail": "gates failed: test",
+          "signature": {
+            "cause": "gate_failed",
+            "stage": "gate",
+            "gate": "test",
+            "hash": "a38e0b9a"
+          }
         },
         {
           "at": "2026-11-08T12:07:30Z",
@@ -99,6 +105,17 @@
           "round": 2,
           "reason": "proposal",
           "detail": "the work needs a human decision: change of go.mod"
+        }
+      ],
+      "triage": [
+        {
+          "at": "2026-11-08T12:04:59Z",
+          "rule": "gate-red",
+          "action": "return_to_implementer",
+          "cause": "gate_failed",
+          "stage": "gate",
+          "gate": "test",
+          "count": 1
         }
       ],
       "cost": {
@@ -162,6 +179,7 @@
           "detail": "paused by a person"
         }
       ],
+      "triage": [],
       "cost": {
         "sessions": 1,
         "cost_usd": 0.1,
@@ -179,10 +197,31 @@
       "time_in_state": [
         {
           "state": "planned",
-          "seconds": 546
+          "seconds": 297
+        },
+        {
+          "state": "running",
+          "seconds": 249
         }
       ],
-      "returns": [],
+      "returns": [
+        {
+          "at": "2026-11-08T12:05:01Z",
+          "from": "gating",
+          "to": "running",
+          "kind": "gate",
+          "attempt": 1,
+          "round": 1,
+          "detail": "gates failed: test",
+          "signature": {
+            "cause": "gate_failed",
+            "stage": "gate",
+            "gate": "test",
+            "hash": "a38e0b9a"
+          }
+        }
+      ],
+      "triage": [],
       "cost": {
         "sessions": 0,
         "cost_usd": 0,
@@ -349,5 +388,22 @@
         "cache_rate": null
       }
     ]
-  }
+  },
+  "failures_by_signature": [
+    {
+      "signature": {
+        "cause": "gate_failed",
+        "stage": "gate",
+        "gate": "test",
+        "hash": "a38e0b9a"
+      },
+      "count": 2,
+      "nodes": [
+        "1",
+        "3"
+      ],
+      "first": "2026-11-08T12:05:00Z",
+      "last": "2026-11-08T12:05:01Z"
+    }
+  ]
 }

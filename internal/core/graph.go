@@ -371,6 +371,58 @@ func (g Graph) NextToIntegrate() (string, bool) {
 	return "", false
 }
 
+// Impasse is a deadlock of the merge queue: queued nodes wait for blocked
+// nodes that share an area with them, and nothing else can advance.
+type Impasse struct {
+	Queued, Blocked []string // issue references, sorted
+	Areas           []string // the areas the two sides share, sorted
+}
+
+// Deadlock reports the impasse the graph is in, if any: no node works, none
+// is picked for the merge queue or for dispatch, and a queued node shares an
+// area with a blocked one (a blocked node takes its areas, so the queued node
+// waits for a person to decide it; ADR 0011, ADR 0028 D5).
+func (g Graph) Deadlock(maxParallel int) (Impasse, bool) {
+	var queued, blocked []string
+	for _, id := range g.ids() {
+		switch s := g.Nodes[id].State; {
+		case s == NodeQueued:
+			queued = append(queued, id)
+		case s == NodeBlocked:
+			blocked = append(blocked, id)
+		case HoldsSlot(s):
+			return Impasse{}, false // a node in work may still free the areas
+		}
+	}
+	if _, ok := g.NextToIntegrate(); ok || len(g.NextToDispatch(maxParallel)) > 0 {
+		return Impasse{}, false
+	}
+	var out Impasse
+	for _, q := range queued {
+		for _, b := range blocked {
+			qa, ba := g.Nodes[q].Areas, g.Nodes[b].Areas
+			if !ShareArea(qa, ba) {
+				continue
+			}
+			out.Queued, out.Blocked = appendNew(out.Queued, q), appendNew(out.Blocked, b)
+			for _, a := range qa {
+				if a != SharedArea && slices.Contains(ba, a) {
+					out.Areas = appendNew(out.Areas, a)
+				}
+			}
+		}
+	}
+	slices.Sort(out.Areas)
+	return out, len(out.Queued) > 0
+}
+
+func appendNew(list []string, s string) []string {
+	if slices.Contains(list, s) {
+		return list
+	}
+	return append(list, s)
+}
+
 // AreaDeviation lists, sorted, the areas a node's diff touched that it did
 // not declare (ADR 0011). The shared area never counts.
 func AreaDeviation(declared, touched []string) []string {

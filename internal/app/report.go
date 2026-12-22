@@ -62,11 +62,24 @@ type ReportOutput struct {
 	DeletedBranches []string `json:"deleted_branches"`
 	// Cost is the cost and context per role and model, and the dearest sessions.
 	Cost ReportCost `json:"cost"`
+	// Failures are the failures by signature, the most frequent first.
+	Failures []ReportFailure `json:"failures_by_signature"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
 	// the binary when the report was read from a migrated copy of an older
 	// journal; absent otherwise.
 	MigratedFrom int `json:"migrated_from,omitempty"`
 	MigratedTo   int `json:"migrated_to,omitempty"`
+}
+
+// ReportFailure is one failure signature: how many returns have it, in which
+// nodes, and when it first and last happened. The returns of a journal written
+// before the signatures have none and are not counted.
+type ReportFailure struct {
+	Signature contracts.FailureSignature `json:"signature"`
+	Count     int                        `json:"count"`
+	Nodes     []string                   `json:"nodes"`
+	First     string                     `json:"first"`
+	Last      string                     `json:"last"`
 }
 
 // ReportBudgetRaise is an increase of the budget of the milestone.
@@ -93,10 +106,19 @@ type ReportNode struct {
 	Rounds  int            `json:"rounds"`
 	Time    []ReportTime   `json:"time_in_state"`
 	Returns []ReportReturn `json:"returns"`
+	// Triage is what the triage table decided in each failure of the node, in
+	// order: the rule that matched and the action it took.
+	Triage []ReportTriage `json:"triage"`
 	// Cost is what the sessions of the node spent; ReworkCostUSD is the part
 	// spent after the first attempt and the first round.
 	Cost          ReportUsage `json:"cost"`
 	ReworkCostUSD float64     `json:"rework_cost_usd"`
+}
+
+// ReportTriage is one decision of the triage table.
+type ReportTriage struct {
+	At string `json:"at"`
+	contracts.TriageDecided
 }
 
 // ReportTime is the time a node spent in a state; Reason is the reason of the
@@ -125,6 +147,9 @@ type ReportReturn struct {
 	// Reason is the blocked reason of a block.
 	Reason string `json:"reason,omitempty"`
 	Detail string `json:"detail,omitempty"`
+	// Signature is the failure behind the return; absent in a journal that
+	// has no signatures (the report shows n/d).
+	Signature *contracts.FailureSignature `json:"signature,omitempty"`
 }
 
 // ReportGate is what the runs of a gate show.
@@ -192,7 +217,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
 		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
 		OriginalBudgetUSD: config.USD(w.BudgetUSDMicros), BudgetRaises: []ReportBudgetRaise{},
-		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}}
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}, Failures: []ReportFailure{}}
 	var start, end time.Time
 	if len(events) > 0 {
 		start, end = events[0].TS, events[len(events)-1].TS
@@ -235,6 +260,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 		out.Nodes = append(out.Nodes, rn)
 	}
 	sort.SliceStable(out.Nodes, func(i, j int) bool { return issueLess(out.Nodes[i].Issue, out.Nodes[j].Issue) })
+	out.Failures = failureReport(out.Nodes)
 	var err error
 	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
 		return out, err
@@ -272,7 +298,7 @@ func issueLess(a, b string) bool {
 // nodeReport reads the transitions of one node: the time in each state and
 // the cause of each return.
 func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNode, error) {
-	rn := ReportNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Attempts: n.Attempt, Time: []ReportTime{}, Returns: []ReportReturn{}}
+	rn := ReportNode{Issue: n.IssueRef, Title: n.Title, State: string(n.State), Attempts: n.Attempt, Time: []ReportTime{}, Returns: []ReportReturn{}, Triage: []ReportTriage{}}
 	var cur stay
 	spent := map[[2]string]int64{}
 	var order [][2]string
@@ -303,6 +329,12 @@ func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNod
 			if p.Cause != "" {
 				lastCause = p.Cause
 			}
+		case contracts.EventTriageDecided:
+			var p contracts.TriageDecided
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return rn, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			rn.Triage = append(rn.Triage, ReportTriage{At: formatReportTS(e.TS), TriageDecided: p})
 		case contracts.EventGateFinished:
 			var p contracts.GateRun
 			if err := json.Unmarshal(e.Payload, &p); err != nil {
@@ -340,7 +372,7 @@ func nodeReport(n store.NodeRow, events []store.Event, end time.Time) (ReportNod
 // classify says why a transition is a return: a move back to running, or a
 // block. Other transitions are the normal flow.
 func classify(at time.Time, p contracts.NodeTransition, cause string, gates []string) (ReportReturn, bool) {
-	r := ReportReturn{At: formatReportTS(at), From: p.From, To: p.To, Attempt: p.Attempt, Round: p.Round, Detail: p.Detail}
+	r := ReportReturn{At: formatReportTS(at), From: p.From, To: p.To, Attempt: p.Attempt, Round: p.Round, Detail: p.Detail, Signature: p.Signature}
 	switch {
 	case p.To == string(core.NodeBlocked):
 		r.Reason, r.Cause = p.BlockedReason, cause
@@ -367,6 +399,35 @@ func classify(at time.Time, p contracts.NodeTransition, cause string, gates []st
 		return r, false
 	}
 	return r, true
+}
+
+// failureReport groups the returns that have a signature, the most frequent
+// group first. The nodes are in report order and the returns in journal
+// order, so the first and last occurrences are the first and last seen.
+func failureReport(nodes []ReportNode) []ReportFailure {
+	out := []ReportFailure{}
+	at := map[contracts.FailureSignature]int{}
+	for _, n := range nodes {
+		for _, r := range n.Returns {
+			if r.Signature == nil {
+				continue
+			}
+			i, ok := at[*r.Signature]
+			if !ok {
+				i = len(out)
+				at[*r.Signature] = i
+				out = append(out, ReportFailure{Signature: *r.Signature, Nodes: []string{}, First: r.At, Last: r.At})
+			}
+			f := &out[i]
+			f.Count++
+			if !contains(f.Nodes, n.Issue) {
+				f.Nodes = append(f.Nodes, n.Issue)
+			}
+			f.First, f.Last = min(f.First, r.At), max(f.Last, r.At)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Count > out[j].Count })
+	return out
 }
 
 func contains(list []string, s string) bool {

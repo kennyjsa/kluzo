@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kennyjsa/kluzo/internal/app"
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 func TestRun(t *testing.T) {
@@ -189,6 +190,41 @@ func TestPrintReport(t *testing.T) {
 		Gates: []app.ReportGate{{Gate: "test", Runs: 2, Failures: 1, AvgSeconds: 15}},
 	})
 	for _, want := range []string{"(1m30s)", "cost US$ 2.50 of US$ 10.00", "nodes: gating 1", "blocked (proposal)", "1m40s", "in_review -> running: review F1 | open", "test", "2 run(s), 1 failure(s), 15.0s"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+}
+
+// AC3, AC4: the report lists the failures by signature, and says n/d for a
+// return of a journal without them.
+func TestPrintReportFailures(t *testing.T) {
+	var out bytes.Buffer
+	sig := contracts.FailureSignature{Cause: "gate_failed", Stage: "gate", Gate: "test", Hash: "be1d5fcf"}
+	printReport(&out, app.ReportOutput{Milestone: "v1",
+		Nodes: []app.ReportNode{{Issue: "1", Returns: []app.ReportReturn{
+			{At: "t1", From: "gating", To: "running", Kind: "gate", Signature: &sig},
+			{At: "t2", From: "in_review", To: "running", Kind: "review"},
+			{At: "t3", From: "running", To: "blocked", Kind: "pause"}}}},
+		Failures: []app.ReportFailure{{Signature: sig, Count: 2, Nodes: []string{"1", "3"}, First: "t1", Last: "t9"}}})
+	for _, want := range []string{"| signature gate_failed/gate/test/be1d5fcf\n", "| signature n/d\n", "failures by signature:", "gate_failed/gate/test/be1d5fcf", "2x, nodes #1, #3, first t1, last t9"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "pause |") {
+		t.Errorf("a pause is not a failure, but shows n/d:\n%s", out.String())
+	}
+}
+
+// AC4: the report shows what the triage table decided, and says so when no rule
+// matched.
+func TestPrintReportTriage(t *testing.T) {
+	var out bytes.Buffer
+	printReport(&out, app.ReportOutput{Milestone: "v1", Nodes: []app.ReportNode{{Issue: "1", Triage: []app.ReportTriage{
+		{At: "t1", TriageDecided: contracts.TriageDecided{Rule: "gate-red", Action: contracts.TriageReturnImplementer, Cause: "gate_failed", Count: 1}},
+		{At: "t2", TriageDecided: contracts.TriageDecided{Action: contracts.TriageBlock, Cause: "guard"}}}}}})
+	for _, want := range []string{"t1 triage: gate_failed -> return_to_implementer (rule gate-red, use 1)\n", "t2 triage: guard -> block (no rule matched)\n"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}

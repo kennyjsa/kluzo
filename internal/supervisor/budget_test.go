@@ -162,6 +162,10 @@ func TestResumeAfterTheBudgetNeedsAHigherBudget(t *testing.T) {
 	e := newEnv(t, impl(implemented()), rev(reviewed(true, nil)))
 	e.spend(60_000_000 - sessionCost)
 	e.stepUntil("the pause", func() bool { return e.workspace().State == core.WorkspacePaused }, nil)
+	// Let the work that the pause left running finish before the test ends:
+	// otherwise it can still be writing to the repository when t.TempDir is
+	// removed, and the cleanup fails with "directory not empty".
+	e.drain()
 	before := len(e.events(contracts.EventWorkspaceTransition))
 
 	if err := e.resume(0); err == nil || !strings.Contains(err.Error(), "--budget") {

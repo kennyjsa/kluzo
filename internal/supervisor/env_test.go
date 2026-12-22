@@ -1,6 +1,7 @@
 package supervisor_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -440,6 +441,7 @@ type step struct {
 	files   map[string]string // written in the worktree first
 	remove  []string          // deleted from the worktree
 	cause   ports.Cause       // the session fails with this cause, without a result
+	detail  string            // what the failed session says; "scripted <cause>" when empty
 	tamper  bool              // the session creates a branch outside its own
 	lock    bool              // the session leaves the index of its worktree locked: the commit fails
 	hang    bool              // the session runs until it is cancelled
@@ -455,6 +457,7 @@ type call struct {
 	counter int
 	prompt  string
 	budget  int64
+	model   string
 }
 
 // script is a ports.Runtime that plays the steps in order, through the real
@@ -520,7 +523,7 @@ func (s *script) Resume(ctx context.Context, ref string, spec ports.SessionSpec)
 func (s *script) begin(ctx context.Context, spec ports.SessionSpec, ref string, resume bool) (ports.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.calls = append(s.calls, call{role: spec.Role.Name, resume: resume, counter: spec.Counter, prompt: spec.Prompt, budget: spec.MaxBudgetUSDMicros})
+	s.calls = append(s.calls, call{role: spec.Role.Name, resume: resume, counter: spec.Counter, prompt: spec.Prompt, budget: spec.MaxBudgetUSDMicros, model: spec.Role.Model})
 	st, ok := s.byRole[spec.Role.Name]
 	switch {
 	case len(s.steps) > 0:
@@ -609,7 +612,7 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 		}
 		p.result = ports.Result{State: ports.StateCancelled, CostUSD: 10_000, Cumulative: usage}
 	case st.cause != "":
-		p.result = ports.Result{State: ports.StateFailed, Cause: st.cause, Detail: "scripted " + string(st.cause), CostUSD: 10_000, Cumulative: usage}
+		p.result = ports.Result{State: ports.StateFailed, Cause: st.cause, Detail: cmp.Or(st.detail, "scripted "+string(st.cause)), CostUSD: 10_000, Cumulative: usage}
 	default:
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {
