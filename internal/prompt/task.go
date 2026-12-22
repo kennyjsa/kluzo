@@ -46,6 +46,8 @@ type Task struct {
 	Previous *PreviousAttempt
 	// History is the record of the node the triage role reads.
 	History *History
+	// Route is what the router role reads besides the issue and the criteria.
+	Route *Route
 
 	// Reviewer only.
 	PreviousFindings  []Finding // from round 2: the open findings
@@ -57,6 +59,13 @@ type Task struct {
 
 	// Reduced is the message sent to a resumed session: only Why and Deliver.
 	Reduced bool
+}
+
+// Route is the node as the router sees it: the areas it declares and the size
+// estimated for it (core.EstimateSize).
+type Route struct {
+	Areas []string
+	Size  string
 }
 
 // Focus is the starting point of the work, not a limit.
@@ -174,7 +183,7 @@ type DiffFile struct {
 // sectionOrder is the fixed order of the sections of segment 3; sections that
 // do not apply are omitted.
 var sectionOrder = []string{
-	"## Task", "## Issue", "## Acceptance criteria", "## Verify", "## Neighbors", "## Decisions so far",
+	"## Task", "## Issue", "## Acceptance criteria", "## Node to route", "## Verify", "## Neighbors", "## Decisions so far",
 	"## Why you are here again", "## Previous attempt (facts)", "## History of the node", "## Previous findings",
 	"## Implementer report", "## Tests replaced", "## Round diff", "## Instructions", "## Deliver",
 }
@@ -198,7 +207,8 @@ func (r *renderer) renderTask() string {
 	t := r.in.Task
 	bodies := map[string]func() string{
 		"## Task": r.header, "## Issue": r.issue, "## Acceptance criteria": r.criteria,
-		"## Verify": r.verify, "## Neighbors": r.neighbors, "## Decisions so far": r.decisions,
+		"## Node to route": r.route,
+		"## Verify":        r.verify, "## Neighbors": r.neighbors, "## Decisions so far": r.decisions,
 		"## Why you are here again": r.why, "## Previous attempt (facts)": r.previous, "## History of the node": r.history,
 		"## Previous findings": r.previousFindings, "## Implementer report": r.report, "## Tests replaced": r.replaced,
 		"## Round diff": r.roundDiff, "## Instructions": r.instructions, "## Deliver": r.deliver,
@@ -261,6 +271,14 @@ func (r *renderer) criteria() string {
 		lines[i] = c.ID + ": " + c.Text
 	}
 	return "Cover exactly these ids.\n" + r.wrap("plan", "acceptance", "", strings.Join(lines, "\n"))
+}
+
+func (r *renderer) route() string {
+	rt := r.in.Task.Route
+	if rt == nil {
+		return ""
+	}
+	return "Areas: " + cmp.Or(strings.Join(rt.Areas, ", "), "none declared") + "\nEstimated size: " + rt.Size
 }
 
 func (r *renderer) verify() string {
@@ -467,7 +485,38 @@ func (r *renderer) report() string {
 	if rep == "" {
 		return ""
 	}
-	return r.wrap("node-result", "implementer-report", "", rep)
+	out := r.wrap("node-result", "implementer-report", "", rep)
+	if m := testMap(rep); m != "" {
+		out += "\n" + r.wrap("node-result", "test-map", "", m)
+	}
+	return out
+}
+
+// testMap lists the test the implementer gave for each criterion. It is
+// derived from the report so the reviewer can check
+// each test; "" when the report has no map.
+func testMap(report string) string {
+	var r struct {
+		Criteria []core.CriterionEvidence `json:"criteria"`
+	}
+	if json.Unmarshal([]byte(report), &r) != nil {
+		return ""
+	}
+	var lines []string
+	for _, c := range r.Criteria {
+		switch c.Test {
+		case "":
+			continue
+		case core.NoTest:
+			lines = append(lines, fmt.Sprintf("- %s: no test (%s)", c.ID, strings.Join(strings.Fields(c.Reason), " ")))
+		default:
+			lines = append(lines, fmt.Sprintf("- %s: %s", c.ID, c.Test))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Limits of the Tests replaced section: files listed and characters of the
@@ -531,10 +580,15 @@ func (r *renderer) instructions() string {
 	switch r.in.Role.Name {
 	case "implementer":
 		lines = append(lines, "Implement the node, covering every acceptance criterion with its id.")
+	case contracts.RouterRole:
+		lines = append(lines, "Suggest the harness and model of the implementer and of the reviewer for this node. Do not change anything.")
 	case contracts.TriageRole:
 		lines = append(lines, "Decide the failure with retry, switch_model or escalate; the last return of the history is the one to decide.")
 	case "reviewer":
 		lines = append(lines, "Review the change against every acceptance criterion with its id. Report facts; Kluzo derives the verdict.")
+		if testMap(t.ImplementerReport) != "" {
+			lines = append(lines, "Check that each test in the test map exists and proves its criterion; open a `blocking` finding for a test that does not exist or does not prove it, and judge each `none` reason.")
+		}
 	default:
 		lines = append(lines, "Do the work of your role for this node.")
 	}
@@ -569,6 +623,9 @@ func (r *renderer) deliver() string {
 	msg := fmt.Sprintf("Call `kluzo_result` once, with a JSON object valid for the `%s` schema.", out)
 	if req := requiredFields(r.in.Schema); len(req) > 0 {
 		msg += " Required fields: " + strings.Join(req, ", ") + "."
+	}
+	if out == "node-result" {
+		msg += " Format: " + contracts.ResultFormat + "\nA minimal valid `node-result`:\n\n```json\n" + contracts.NodeResultExample + "\n```"
 	}
 	return msg
 }

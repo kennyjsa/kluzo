@@ -44,15 +44,31 @@ func TestTriageRetriesThenSwitchesModel(t *testing.T) {
 // A node the table gives to a person never holds a node that does not depend
 // on it (F14): the other one is dispatched and integrates.
 func TestTriageBlockedNodeDoesNotHoldAnIndependentNode(t *testing.T) {
-	e := newEnv(t, step{role: core.RoleImplementer, cause: ports.CauseGuard}, impl(implemented()), rev(reviewed(true, nil)))
+	e := newEnv(t, step{role: core.RoleImplementer, cause: ports.CauseGuard}, verdict("escalate", map[string]any{"question": "who decides?"}), impl(implemented()), rev(reviewed(true, nil)))
 	other := e.addNode("Settings", "ui")
 	e.drain()
 
-	if n, _ := e.nodeRow(); n.State != core.NodeBlocked || n.BlockedReason != core.BlockedTriage || !strings.Contains(n.BlockedDetail, "triage rule block") {
+	if n, _ := e.nodeRow(); n.State != core.NodeBlocked || n.BlockedReason != core.BlockedTriage || !strings.Contains(n.BlockedDetail, "who decides?") {
 		t.Fatalf("the first node = %+v", n)
 	}
 	if s := e.nodeState(other); s != core.NodeIntegrated {
 		t.Errorf("the independent node is %s", s)
+	}
+}
+
+// With the built-in table and the triage role, a refusal (no specific rule
+// covers it) opens the triage session instead of blocking; without the role
+// the node blocks on the built-in block rule.
+func TestTriageSessionRunsUnderBuiltInTable(t *testing.T) {
+	e := newEnv(t, refused(), verdict("retry", map[string]any{}), impl(implemented()), rev(reviewed(true, nil)))
+	e.drain()
+
+	calls := e.runtime.Calls()
+	if len(calls) != 4 || calls[1].role != contracts.TriageRole {
+		t.Fatalf("sessions = %+v", calls)
+	}
+	if n, _ := e.nodeRow(); n.State != core.NodeIntegrated {
+		t.Errorf("node = %s", n.State)
 	}
 }
 

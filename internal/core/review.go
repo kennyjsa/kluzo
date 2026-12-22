@@ -176,7 +176,14 @@ type NodeResult struct {
 type CriterionEvidence struct {
 	ID       string   `json:"id"`
 	Evidence []string `json:"evidence"`
+	// Test is the test that proves the criterion (pkg.TestName), or NoTest.
+	Test string `json:"test"`
+	// Reason is why the criterion has no test; required with NoTest.
+	Reason string `json:"reason"`
 }
+
+// NoTest is the value of CriterionEvidence.Test for a criterion no test proves.
+const NoTest = "none"
 
 // Response is the answer of the implementer to an open finding.
 type Response struct {
@@ -203,6 +210,9 @@ func CheckNodeResult(raw json.RawMessage, c NodeCheck) ([]string, error) {
 		if r.Status == "done" && len(cr.Evidence) == 0 {
 			problems = append(problems, fmt.Sprintf("criteria: %s has no evidence; status done needs at least one per criterion", cr.ID))
 		}
+		if r.Status == "done" {
+			problems = append(problems, checkTestMap(cr)...)
+		}
 	}
 	problems = append(problems, coverage("criteria", ids, criterionIDs(c.Criteria))...)
 	evidence, err := checkEvidence(r.Criteria, c.Files)
@@ -223,6 +233,39 @@ func CheckNodeResult(raw json.RawMessage, c NodeCheck) ([]string, error) {
 		}
 	}
 	return append(problems, coverage("responses", ids, findingIDs(c.Open))...), nil
+}
+
+// checkTestMap judges the test of a criterion: pkg.TestName, or none with a
+// reason.
+func checkTestMap(cr CriterionEvidence) []string {
+	switch {
+	case cr.Test == "":
+		return []string{fmt.Sprintf("criteria: %s has no test; give `test` as pkg.TestName, or %q with a `reason`", cr.ID, NoTest)}
+	case cr.Test == NoTest && strings.TrimSpace(cr.Reason) == "":
+		return []string{fmt.Sprintf("criteria: %s has test %q without a `reason`; say why no test proves it", cr.ID, NoTest)}
+	case cr.Test != NoTest && !isTestRef(cr.Test):
+		return []string{fmt.Sprintf("criteria: %s has test %q, which is not pkg.TestName nor %q", cr.ID, cr.Test, NoTest)}
+	}
+	return nil
+}
+
+// isTestRef reports whether s is package path, a dot and a test name
+// (pkg.TestName, internal/agenda.TestOverlap).
+func isTestRef(s string) bool {
+	dot := strings.LastIndex(s, ".")
+	if dot <= 0 {
+		return false
+	}
+	pkg, name := s[:dot], s[dot+1:]
+	if strings.ContainsAny(pkg, " \t:") || strings.ContainsFunc(name, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		return false
+	}
+	for _, p := range []string{"Test", "Example", "Fuzz", "Benchmark"} {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // ReviewCheck is what the core needs to judge a review-result.

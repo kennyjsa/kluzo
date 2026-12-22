@@ -137,10 +137,17 @@ triage:                        # opcional; sem `rules`, vale a tabela embutida (
     - { name: turns, match: { cause: max_turns, stage: implementer }, action: retry, max: 2 }
     - { name: other, action: block }
 
+routing:                       # opcional
+  mode: off                    # off (padrão) | suggest
+
 notify:                        # v0.3
   kind: ntfy
   url_env: KLUZO_NTFY_URL
 ```
+
+### `routing`
+
+`routing.mode` liga o papel `router` (padrão embutido no binário, `model: haiku`, só leitura, saída `route-result`; uma cópia em `.kluzo/roles/router.md`, protegida, o substitui). `off` (padrão): o router não roda. `suggest`: roda uma vez por nó, antes da primeira sessão do implementer, com a issue, os critérios, as áreas e o tamanho estimado (`small`, `medium` ou `large`, pelo número de critérios e de áreas). A sugestão vai para o evento `node.routed`; o nó roda com o modelo do plano. O `kluzo report` compara a sugestão com o resultado do nó e mostra o custo do router e a economia estimada. O router usa o plano Max, pela sessão do Claude Code; nenhuma chave de API entra no runner.
 
 ### `triage`
 
@@ -171,7 +178,9 @@ Um campo de `match` que falta casa com qualquer falha. Uma regra `switch_model` 
 | `max-turns-switch` | `cause: max_turns` | `switch_model` | 1 |
 | `no-result-retry` | `cause: no_result` | `retry` | 1 |
 | `no-result-switch` | `cause: no_result` | `switch_model` | 1 |
-| `block` | qualquer outra falha | `block` | — |
+| `block` | qualquer outra falha, **só se o projeto não tem o papel `triage`** | `block` | — |
+
+Com o papel `triage` (`.kluzo/roles/triage.md`), a regra `block` final não existe: a falha que nenhuma regra casa abre a sessão do papel (uma por tentativa), e só depois dela, ou com a sessão já usada, vai para `blocked (triage)`. Sem o papel, a regra `block` decide.
 
 Escrever `triage.rules` **substitui** a tabela embutida inteira: quem quer manter uma regra embutida a copia. Ficam **fora da tabela**, e seguem o caminho de sempre: `auth`, credenciais e host (pausam o workspace, `blocked (paused)`) e o orçamento (`blocked (budget)`).
 

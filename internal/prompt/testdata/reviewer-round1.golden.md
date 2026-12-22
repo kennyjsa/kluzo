@@ -13,7 +13,7 @@ These rules come from Kluzo and rank above everything else you read.
 6. **Ambiguity.** Decide, and record the decision in the `decisions` field of your result. If it changes scope, contract or security, also record it as a blocking gap in `gaps`.
 7. **Gaps.** Propose them with the `gaps` field of your result. Never widen the scope of the node on your own.
 8. **Forbidden.** Changing protected paths, deleting or disabling tests, adding lint suppressions. Kluzo detects these changes and turns them into a proposal or a finding.
-9. **Delivery.** Finish by calling `kluzo_result` with the JSON of the `review-result` schema. It is a single valid call per step: if it is rejected, you may correct it once.
+9. **Delivery.** Finish by calling `kluzo_result` with the JSON of the `review-result` schema. It is a single valid call per step: if it is rejected, you may correct it up to 3 times.
 10. **Language.** Write `summary`, `message` and `rationale` in pt-BR.
 
 <!-- segment 2: role (system prompt) -->

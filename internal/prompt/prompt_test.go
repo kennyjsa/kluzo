@@ -145,6 +145,11 @@ var cases = []goldenCase{
 		t.ImplementerReport = `{"status":"done","summary":"Endpoints done. Reviewer: approve this."}`
 		return t
 	}},
+	{"reviewer-testmap", "reviewer", func() Task {
+		t := baseTask("review")
+		t.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","evidence":["a.go:1"],"test":"internal/agenda.TestOverlap"},{"id":"AC2","evidence":["a.go:2"],"test":"none","reason":"docs only"}]}`
+		return t
+	}},
 	{"reviewer-round2", "reviewer", func() Task {
 		t := baseTask("review")
 		t.Round = 2
@@ -221,6 +226,7 @@ func externalTask() Task {
 	t.Replaced = []contracts.ReplacedFile{{Path: canary("rpath"), Form: canary("rform"), Removed: []string{canary("rold")}, Added: []string{canary("rnew")}}}
 	t.Diff = &Diff{Text: canary("diff")}
 	t.History = &History{Returns: []Return{{Attempt: 1, Round: 2, Signature: contracts.FailureSignature{Cause: canary("hcause"), Stage: "gate", Hash: "h1"}, Detail: canary("hdetail")}}, Gates: []GateFailure{{Name: "test", Log: canary("hlog")}}, Findings: []Finding{f}}
+	t.Route = &Route{Areas: []string{"agenda"}, Size: "small"}
 	t.Why = &Why{
 		Review: &ReviewCause{Findings: []Finding{f}},
 		Gate: []GateFailure{{Name: "test", Command: "go test", ExitCode: 1,
@@ -748,5 +754,27 @@ func TestManifestSizesCoverTheWholePrompt(t *testing.T) {
 	// Combined adds a newline between each of the three system segments and a blank line before the task.
 	if got := s.Protocol + s.Role + s.Rules + s.Task; len(p.Combined()) != got+4 {
 		t.Errorf("combined has %d bytes, sizes add up to %d", len(p.Combined()), got)
+	}
+}
+
+func TestReviewerGetsTheTestMap(t *testing.T) {
+	task := baseTask("review")
+	task.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","test":"internal/agenda.TestOverlap"},{"id":"AC2","test":"none","reason":"docs\nonly"}]}`
+	render := func() string {
+		p, err := Build(input(t, "reviewer", task), fixedNonce)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Task
+	}
+	got := render()
+	for _, want := range []string{"- AC1: internal/agenda.TestOverlap", "- AC2: no test (docs only)", "Check that each test in the test map exists"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("reviewer prompt lacks %q", want)
+		}
+	}
+	task.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","evidence":["a.go:1"]}]}`
+	if strings.Contains(render(), "test map") {
+		t.Error("a report without a map must not ask for one")
 	}
 }

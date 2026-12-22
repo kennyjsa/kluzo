@@ -178,15 +178,19 @@ func TestSessionCauses(t *testing.T) {
 		{ports.CauseRateLimit, 6, core.BlockedTriage, core.WorkspaceRunning},
 		{ports.CauseRuntime, 6, core.BlockedTriage, core.WorkspaceRunning},
 		{ports.CauseBudget, 1, core.BlockedBudget, core.WorkspaceRunning},
-		{ports.CauseGuard, 1, core.BlockedTriage, core.WorkspaceRunning},
+		{ports.CauseGuard, 2, core.BlockedTriage, core.WorkspaceRunning},
 		{ports.CauseMaxTurns, 2, core.BlockedTriage, core.WorkspaceRunning},
-		{ports.CauseRefusal, 1, core.BlockedTriage, core.WorkspaceRunning},
+		{ports.CauseRefusal, 2, core.BlockedTriage, core.WorkspaceRunning},
 		{ports.CauseNoResult, 2, core.BlockedTriage, core.WorkspaceRunning},
 	} {
 		t.Run(string(tt.cause), func(t *testing.T) {
 			steps := make([]step, tt.runs)
 			for i := range steps {
 				steps[i] = step{role: core.RoleImplementer, cause: tt.cause}
+			}
+			if tt.cause == ports.CauseGuard || tt.cause == ports.CauseRefusal {
+				// No specific rule covers it: the triage session decides, and escalates.
+				steps[1] = verdict("escalate", map[string]any{"question": "who decides?"})
 			}
 			e := newEnv(t, steps...)
 			e.drain()
@@ -212,7 +216,7 @@ func TestSessionCauses(t *testing.T) {
 
 func TestSingleCorrection(t *testing.T) {
 	invalid := map[string]any{"v": 1, "status": "done", "summary": "s", "files_changed": []string{}, "tests": map[string]any{"added": 0, "command": "x"},
-		"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"missing.go:3"}}}}
+		"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"missing.go:3"}, "test": "agenda.TestBook"}}}
 	broken := map[string]any{"v": 1, "status": "done"}
 
 	e := newEnv(t, impl(broken, implemented()), rev(reviewed(true, nil)))
@@ -450,7 +454,7 @@ func TestLabelsGoOutInOrder(t *testing.T) {
 // decision is an input of the core, journaled with its comment on the issue.
 func TestPersonDecidesOnABlockedNode(t *testing.T) {
 	// The implementer session breaks a guard rule: the node is blocked for triage.
-	blocked := []step{{role: core.RoleImplementer, cause: ports.CauseGuard}}
+	blocked := []step{{role: core.RoleImplementer, cause: ports.CauseGuard}, verdict("escalate", map[string]any{"question": "who decides?"})}
 	done := []step{impl(implemented()), rev(reviewed(true, nil))}
 	decide := func(t *testing.T, e *env, in core.Input) error {
 		t.Helper()
