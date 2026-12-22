@@ -485,7 +485,38 @@ func (r *renderer) report() string {
 	if rep == "" {
 		return ""
 	}
-	return r.wrap("node-result", "implementer-report", "", rep)
+	out := r.wrap("node-result", "implementer-report", "", rep)
+	if m := testMap(rep); m != "" {
+		out += "\n" + r.wrap("node-result", "test-map", "", m)
+	}
+	return out
+}
+
+// testMap lists the test the implementer gave for each criterion. It is
+// derived from the report so the reviewer can check
+// each test; "" when the report has no map.
+func testMap(report string) string {
+	var r struct {
+		Criteria []core.CriterionEvidence `json:"criteria"`
+	}
+	if json.Unmarshal([]byte(report), &r) != nil {
+		return ""
+	}
+	var lines []string
+	for _, c := range r.Criteria {
+		switch c.Test {
+		case "":
+			continue
+		case core.NoTest:
+			lines = append(lines, fmt.Sprintf("- %s: no test (%s)", c.ID, strings.Join(strings.Fields(c.Reason), " ")))
+		default:
+			lines = append(lines, fmt.Sprintf("- %s: %s", c.ID, c.Test))
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Limits of the Tests replaced section: files listed and characters of the
@@ -555,6 +586,9 @@ func (r *renderer) instructions() string {
 		lines = append(lines, "Decide the failure with retry, switch_model or escalate; the last return of the history is the one to decide.")
 	case "reviewer":
 		lines = append(lines, "Review the change against every acceptance criterion with its id. Report facts; Kluzo derives the verdict.")
+		if testMap(t.ImplementerReport) != "" {
+			lines = append(lines, "Check that each test in the test map exists and proves its criterion; open a `blocking` finding for a test that does not exist or does not prove it, and judge each `none` reason.")
+		}
 	default:
 		lines = append(lines, "Do the work of your role for this node.")
 	}

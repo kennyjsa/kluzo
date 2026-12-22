@@ -27,7 +27,8 @@ Campos comuns a todos os schemas:
     { "title": "Cancelamento e remarcação", "state": "done" }
   ],
   "criteria": [
-    { "id": "AC1", "evidence": ["internal/agenda/conflict.go:41", "internal/agenda/conflict_test.go:TestOverlap"] }
+    { "id": "AC1", "evidence": ["internal/agenda/conflict.go:41", "internal/agenda/conflict_test.go:TestOverlap"], "test": "internal/agenda.TestOverlap" },
+    { "id": "AC2", "evidence": ["docs/agenda.md:3"], "test": "none", "reason": "Só documentação; nada executável a testar." }
   ],
   "responses": [
     { "id": "F1", "action": "fixed", "note": "Remarcar agora chama CheckConflict." }
@@ -43,6 +44,7 @@ Campos comuns a todos os schemas:
 
 Validação feita pelo Kluzo, além do schema (ADR 0023):
 - `criteria` cobre exatamente os ids de critério do nó (`AC1..n`, atribuídos pelo Kluzo a partir do plano). Com `status: done`, todo critério tem ao menos uma evidência.
+- Com `status: done`, todo critério traz `test`: o teste que o prova (`pacote.TestNome`, com o caminho do pacote) ou `none` com `reason` não vazio. Critério sem `test`, `none` sem `reason` ou `test` fora desse formato recusa o `kluzo_result`, com uma mensagem que nomeia o critério, para o implementer corrigir na mesma sessão. O prompt do reviewer recebe esse mapa e pede que ele confira se cada teste existe e prova o critério.
 - Toda evidência `caminho:linha` aponta para um arquivo que existe no worktree, com a linha dentro do arquivo. Evidência `caminho:Nome` aponta para um arquivo que existe. A partir da v0.2, um nome de teste citado precisa constar como executado e aprovado no relatório estruturado do gate `test`; se não constar, o nó volta com a causa `evidence_unverified`.
 - `responses` cobre exatamente os ids de findings abertos recebidos. `action`: `fixed` ou `contested`. Um finding automático (`auto: true`) não aceita `contested`.
 
