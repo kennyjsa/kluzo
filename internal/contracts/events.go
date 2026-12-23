@@ -61,6 +61,9 @@ const (
 	// under ambiguity, without stopping.
 	EventDecisionRecorded = "decision.recorded"
 	EventPlanApproved     = "plan.approved"
+	// EventContextFrozen records an item of context: kluzo plan copied it,
+	// frozen, into the workspace, with the hash of what was copied.
+	EventContextFrozen = "context.frozen"
 	// EventTestReplaced records the tests an attempt renamed or rewrote in a
 	// test file it kept, and those that moved to another (ADR 0027).
 	EventTestReplaced = "guard.test_replaced"
@@ -230,6 +233,17 @@ type ModelSwitched struct {
 	Role string `json:"role"`
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// ContextFrozen is the payload of context.frozen. Kind is repo or folder;
+// Source is the repository URL or the folder of the project; Commit is set for
+// a repo; Hash is the sha256 of the copied tree.
+type ContextFrozen struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Source string `json:"source"`
+	Commit string `json:"commit,omitempty"`
+	Hash   string `json:"hash"`
 }
 
 // WorkspaceCreated is the payload of workspace.created: the facts the

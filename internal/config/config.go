@@ -27,7 +27,10 @@ type Config struct {
 	Worktree    Worktree `yaml:"worktree"`
 	Caches      []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
 	// References are repository paths listed in the Focus of every task (F33).
-	References     []Reference         `yaml:"references"`
+	References []Reference `yaml:"references"`
+	// Context is external material copied, frozen, into the workspace by
+	// kluzo plan (F33 part 2).
+	Context        []ContextItem       `yaml:"context"`
 	Retention      Retention           `yaml:"retention"`
 	Gates          []Gate              `yaml:"gates"`
 	MilestoneGates []Gate              `yaml:"milestone_gates"`
@@ -49,6 +52,16 @@ type Config struct {
 type Reference struct {
 	Path string `yaml:"path"`
 	Note string `yaml:"note"`
+}
+
+// ContextItem is one piece of external context: a git repository at a fixed
+// commit (Repo and Commit), or a folder of the project (Path). Name is the
+// directory it gets in the workspace.
+type ContextItem struct {
+	Name   string `yaml:"name"`
+	Repo   string `yaml:"repo"`
+	Commit string `yaml:"commit"`
+	Path   string `yaml:"path"`
 }
 
 // ProjectInfo names the project and the language of agent-written text.
@@ -288,6 +301,7 @@ func (c *Config) validate(r report) {
 	}
 	c.validateCodeMap(r)
 	validateReferences(r, "references", c.References)
+	validateContext(r, c.Context)
 	secrets := c.credentialEnv()
 	validateGates(r, "gates", c.Gates, secrets)
 	validateGates(r, "milestone_gates", c.MilestoneGates, secrets)
@@ -558,15 +572,56 @@ func validateReferences(r report, key string, refs []Reference) {
 			r.add(join(idx(key, i), "note"), "must be a single line")
 		}
 		p := join(idx(key, i), "path")
-		switch {
-		case strings.TrimSpace(ref.Path) == "":
-			r.add(p, "required")
-		case strings.HasPrefix(ref.Path, "/") || strings.HasPrefix(ref.Path, `\`) || filepath.IsAbs(ref.Path):
-			r.add(p, fmt.Sprintf("%q must be relative to the repository, not absolute", ref.Path))
-		case slices.Contains(strings.Split(filepath.ToSlash(ref.Path), "/"), ".."):
-			r.add(p, fmt.Sprintf("%q must not leave the repository with ..", ref.Path))
-		case glob.Valid(ref.Path) != nil:
+		if validatePath(r, p, ref.Path) && glob.Valid(ref.Path) != nil {
 			r.add(p, fmt.Sprintf("%q is not a valid glob", ref.Path))
+		}
+	}
+}
+
+// validatePath reports a path that is empty, absolute or leaving the
+// repository with "..", and says whether it is fine.
+func validatePath(r report, key, path string) bool {
+	switch {
+	case strings.TrimSpace(path) == "":
+		r.add(key, "required")
+	case strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) || filepath.IsAbs(path):
+		r.add(key, fmt.Sprintf("%q must be relative to the repository, not absolute", path))
+	case slices.Contains(strings.Split(filepath.ToSlash(path), "/"), ".."):
+		r.add(key, fmt.Sprintf("%q must not leave the repository with ..", path))
+	default:
+		return true
+	}
+	return false
+}
+
+// validateContext checks the shape of the context list: a unique name, and
+// either a repository with a full commit id or a folder of the project.
+func validateContext(r report, items []ContextItem) {
+	seen := map[string]bool{}
+	for i, it := range items {
+		k := func(f string) string { return join(idx("context", i), f) }
+		switch {
+		case !repoSegment.MatchString(it.Name) || it.Name == "." || it.Name == "..":
+			r.add(k("name"), fmt.Sprintf("%q must be a directory name of letters, digits, . _ -", it.Name))
+		case seen[it.Name]:
+			r.add(k("name"), fmt.Sprintf("duplicate name %q", it.Name))
+		}
+		seen[it.Name] = true
+		switch {
+		case (it.Repo == "") == (it.Path == ""):
+			r.add(idx("context", i), "needs either repo and commit, or path")
+		case it.Repo != "":
+			if strings.HasPrefix(it.Repo, "-") {
+				r.add(k("repo"), "must not start with -")
+			}
+			if !contracts.IsFullCommitID(it.Commit) {
+				r.add(k("commit"), fmt.Sprintf("%q is not a full commit id (40 or 64 lowercase hex digits): a branch or tag would not stay frozen", it.Commit))
+			}
+		default:
+			if it.Commit != "" {
+				r.add(k("commit"), "only a repo has a commit")
+			}
+			validatePath(r, k("path"), it.Path)
 		}
 	}
 }
