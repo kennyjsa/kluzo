@@ -111,13 +111,13 @@ func (a *Adapter) syncBlockers(ctx context.Context, issue int, wanted []string) 
 
 // syncContractLine rewrites the "Contrato:" line of the description to list refs.
 func (a *Adapter) syncContractLine(ctx context.Context, is *gh.Issue, refs []string) error {
-	clean, key := splitMarker(is.GetBody())
+	clean, key := ports.SplitMarker(is.GetBody())
 	updated := setContractLine(clean, refs)
 	if updated == clean {
 		return nil
 	}
 	if key != "" {
-		updated = withMarker(updated, key)
+		updated = ports.WithMarker(updated, key)
 	}
 	if _, _, err := a.gh.Issues.Update(ctx, a.owner, a.repo, is.GetNumber(), gh.UpdateIssueRequest{Body: &updated}); err != nil {
 		return a.fail("update the Contrato line of issue "+strconv.Itoa(is.GetNumber()), err)

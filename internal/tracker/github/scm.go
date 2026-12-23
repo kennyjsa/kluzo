@@ -57,7 +57,7 @@ func (a *Adapter) BranchHead(ctx context.Context, name string) (string, error) {
 // being created, so a repeat (even after the PR was merged) returns the same
 // one: an open PR, or a closed one carrying the marker of idemKey.
 func (a *Adapter) OpenPR(ctx context.Context, in ports.NewPR, idemKey string) (ports.PR, error) {
-	if err := checkKey(idemKey); err != nil {
+	if err := ports.CheckKey(idemKey); err != nil {
 		return ports.PR{}, a.fail("open PR", err)
 	}
 	existing, _, err := a.gh.PullRequests.List(ctx, a.owner, a.repo, &gh.PullRequestListOptions{
@@ -70,7 +70,7 @@ func (a *Adapter) OpenPR(ctx context.Context, in ports.NewPR, idemKey string) (p
 		return toPR(pr), nil
 	}
 	pr, _, err := a.gh.PullRequests.Create(ctx, a.owner, a.repo, gh.CreatePullRequest{
-		Title: &in.Title, Head: in.Head, Base: in.Base, Body: new(withMarker(in.Body, idemKey)),
+		Title: &in.Title, Head: in.Head, Base: in.Base, Body: new(ports.WithMarker(in.Body, idemKey)),
 	})
 	if err != nil {
 		return ports.PR{}, a.fail(fmt.Sprintf("open PR %s -> %s", in.Head, in.Base), err)
@@ -88,7 +88,7 @@ func pickPR(prs []*gh.PullRequest, key string) *gh.PullRequest {
 		}
 	}
 	for _, p := range prs {
-		if _, k := splitMarker(p.GetBody()); k == key {
+		if _, k := ports.SplitMarker(p.GetBody()); k == key {
 			return p
 		}
 	}
@@ -105,8 +105,8 @@ func (a *Adapter) UpdatePR(ctx context.Context, ref, body string) error {
 	if err != nil {
 		return a.fail("get PR "+ref, err)
 	}
-	if _, key := splitMarker(current.GetBody()); key != "" {
-		body = withMarker(body, key)
+	if _, key := ports.SplitMarker(current.GetBody()); key != "" {
+		body = ports.WithMarker(body, key)
 	}
 	if _, _, err := a.gh.PullRequests.Edit(ctx, a.owner, a.repo, n, &gh.PullRequest{Body: &body}); err != nil {
 		return a.fail("update PR "+ref, err)
@@ -128,7 +128,7 @@ func (a *Adapter) PR(ctx context.Context, ref string) (ports.PR, error) {
 }
 
 func toPR(p *gh.PullRequest) ports.PR {
-	body, _ := splitMarker(p.GetBody())
+	body, _ := ports.SplitMarker(p.GetBody())
 	return ports.PR{
 		Ref: strconv.Itoa(p.GetNumber()), Title: p.GetTitle(), Body: body,
 		Head: p.GetHead().GetRef(), Base: p.GetBase().GetRef(), HeadSHA: p.GetHead().GetSHA(),

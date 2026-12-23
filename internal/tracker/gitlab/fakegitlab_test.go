@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,16 @@ type fakeIssue struct {
 	WebURL string `json:"web_url"`
 }
 
+type fakeNote struct {
+	ID        int       `json:"id"`
+	Body      string    `json:"body"`
+	System    bool      `json:"system"`
+	CreatedAt time.Time `json:"created_at"`
+	Author    struct {
+		Username string `json:"username"`
+	} `json:"author"`
+}
+
 type fakeLink struct {
 	IID       int    `json:"iid"`
 	ProjectID int    `json:"project_id"`
@@ -52,17 +63,21 @@ type fakeGitLab struct {
 	milestones []fakeMilestone
 	issues     []fakeIssue
 	links      map[int][]fakeLink // by iid
-	premium    bool               // without it the links endpoint answers 403
-	limited    int                // answer this many requests with 429
-	requests   []string           // "path?query" of every request served
+	notes      map[int][]fakeNote // by iid
+	noteSeq    int
+	premium    bool     // without it the links endpoint answers 403
+	limited    int      // answer this many requests with 429
+	requests   []string // "path?query" of every request served
 	retryAfter string
 	resetAt    time.Time // sent as RateLimit-Reset when there is no retryAfter
-	echoToken  bool      // 404 bodies repeat the token, as a careless server might
+	failWith   int       // answer every authorized request with this status and the echo text
+	echo       string
+	echoToken  bool // 404 bodies repeat the token, as a careless server might
 }
 
 func newFakeGitLab(t *testing.T) *fakeGitLab {
 	t.Helper()
-	f := &fakeGitLab{links: map[int][]fakeLink{}, premium: true}
+	f := &fakeGitLab{links: map[int][]fakeLink{}, notes: map[int][]fakeNote{}, premium: true}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -115,6 +130,10 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"401 Unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
+	if f.failWith != 0 {
+		http.Error(w, `{"message":"`+f.echo+`"}`, f.failWith)
+		return
+	}
 	const root = "/api/v4/projects/acme%2Fpayments" // the project path, escaped
 	if !strings.HasPrefix(r.URL.EscapedPath(), root) {
 		http.NotFound(w, r)
@@ -155,12 +174,16 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		page(w, r, out)
+	case len(parts) == 2 && parts[0] == "issues" && r.Method == http.MethodPut:
+		f.updateLabels(w, r, parts[1])
 	case len(parts) == 2 && parts[0] == "issues":
 		if is, ok := f.issue(parts[1]); ok {
 			reply(w, is)
 			return
 		}
 		notFound(w, f)
+	case len(parts) == 3 && parts[0] == "issues" && parts[2] == "notes":
+		f.serveNotes(w, r, parts[1])
 	case len(parts) == 3 && parts[0] == "issues" && parts[2] == "links":
 		if _, ok := f.issue(parts[1]); !ok {
 			notFound(w, f)
@@ -209,4 +232,70 @@ func page[T any](w http.ResponseWriter, r *http.Request, items []T) {
 		items = []T{}
 	}
 	reply(w, items[lo:hi])
+}
+
+func (f *fakeGitLab) addNote(iid int, body string, system bool) fakeNote {
+	f.noteSeq++
+	n := fakeNote{ID: 500 + f.noteSeq, Body: body, System: system, CreatedAt: epoch.Add(time.Duration(f.noteSeq) * time.Minute)}
+	n.Author.Username = "kluzo-bot"
+	f.notes[iid] = append(f.notes[iid], n)
+	return n
+}
+
+// serveNotes lists the notes newest first, as GitLab does by default, unless
+// the request sorts them.
+func (f *fakeGitLab) serveNotes(w http.ResponseWriter, r *http.Request, iid string) {
+	n, _ := strconv.Atoi(iid)
+	if _, ok := f.issue(iid); !ok {
+		notFound(w, f)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.Body == "" {
+			http.Error(w, `{"message":"400 Bad request"}`, http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		reply(w, f.addNote(n, in.Body, false))
+		return
+	}
+	out := slices.Clone(f.notes[n])
+	if r.URL.Query().Get("sort") != "asc" {
+		slices.Reverse(out)
+	}
+	page(w, r, out)
+}
+
+// updateLabels applies add_labels and remove_labels, and leaves a system note
+// as GitLab does for every label change.
+func (f *fakeGitLab) updateLabels(w http.ResponseWriter, r *http.Request, iid string) {
+	var in struct {
+		Add    string `json:"add_labels"`
+		Remove string `json:"remove_labels"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, `{"message":"400 Bad request"}`, http.StatusBadRequest)
+		return
+	}
+	for i := range f.issues {
+		if strconv.Itoa(f.issues[i].IID) != iid {
+			continue
+		}
+		is := &f.issues[i]
+		for _, l := range strings.Split(in.Remove, ",") {
+			is.Labels = slices.DeleteFunc(is.Labels, func(x string) bool { return x == l })
+		}
+		for _, l := range strings.Split(in.Add, ",") {
+			if l != "" && !slices.Contains(is.Labels, l) {
+				is.Labels = append(is.Labels, l)
+			}
+		}
+		f.addNote(is.IID, "changed labels", true)
+		reply(w, is)
+		return
+	}
+	notFound(w, f)
 }
