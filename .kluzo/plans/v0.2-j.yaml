@@ -1,6 +1,8 @@
 version: 1
 plan_version: 1
 milestone: v0.2-j
+approved_by: "kennyjsa"
+approved_at: 2026-12-23T09:38:12.523Z
 
 # Itens 4–6 da v0.2: MCP do Kluzo, propostas no tracker e escalações (PO, 22/12).
 # Kenny (22/12): concluir a sequência da v0.2; menos fatias e mais cheias.
