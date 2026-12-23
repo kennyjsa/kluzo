@@ -97,7 +97,7 @@ func pickPR(prs []*gh.PullRequest, key string) *gh.PullRequest {
 
 // UpdatePR implements ports.SCM, keeping the hidden marker of the PR.
 func (a *Adapter) UpdatePR(ctx context.Context, ref, body string) error {
-	n, err := number("PR", ref)
+	n, err := ports.RefNumber("PR", ref)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (a *Adapter) UpdatePR(ctx context.Context, ref, body string) error {
 
 // PR implements ports.SCM.
 func (a *Adapter) PR(ctx context.Context, ref string) (ports.PR, error) {
-	n, err := number("PR", ref)
+	n, err := ports.RefNumber("PR", ref)
 	if err != nil {
 		return ports.PR{}, err
 	}
