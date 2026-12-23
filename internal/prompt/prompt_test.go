@@ -226,7 +226,7 @@ func externalTask() Task {
 	t.Replaced = []contracts.ReplacedFile{{Path: canary("rpath"), Form: canary("rform"), Removed: []string{canary("rold")}, Added: []string{canary("rnew")}}}
 	t.Diff = &Diff{Text: canary("diff")}
 	t.History = &History{Returns: []Return{{Attempt: 1, Round: 2, Signature: contracts.FailureSignature{Cause: canary("hcause"), Stage: "gate", Hash: "h1"}, Detail: canary("hdetail")}}, Gates: []GateFailure{{Name: "test", Log: canary("hlog")}}, Findings: []Finding{f}}
-	t.Route = &Route{Areas: []string{"agenda"}, Size: "small"}
+	t.Route = &Route{Areas: []string{"agenda"}, Size: "small", Planned: "implementer sonnet on claude-code, reviewer sonnet on claude-code"}
 	t.Why = &Why{
 		Review: &ReviewCause{Findings: []Finding{f}},
 		Gate: []GateFailure{{Name: "test", Command: "go test", ExitCode: 1,
@@ -776,5 +776,19 @@ func TestReviewerGetsTheTestMap(t *testing.T) {
 	task.ImplementerReport = `{"status":"done","criteria":[{"id":"AC1","evidence":["a.go:1"]}]}`
 	if strings.Contains(render(), "test map") {
 		t.Error("a report without a map must not ask for one")
+	}
+}
+
+// The router sees what the plan runs the node with, so it suggests against it.
+func TestRouterSeesThePlannedModels(t *testing.T) {
+	task := baseTask("router")
+	task.Verify = nil
+	task.Route = &Route{Areas: []string{"agenda"}, Size: "small", Planned: "implementer sonnet on claude-code, reviewer sonnet on claude-code"}
+	p, err := Build(input(t, "router", task), fixedNonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Task, "Planned: implementer sonnet on claude-code, reviewer sonnet on claude-code") {
+		t.Errorf("the router prompt does not show the planned models:\n%s", p.Task)
 	}
 }

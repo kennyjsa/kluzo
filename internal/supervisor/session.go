@@ -822,7 +822,9 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 	}
 	if st.Role == contracts.RouterRole {
 		t.Verify = nil
-		t.Route = &prompt.Route{Areas: n.Areas, Size: core.EstimateSize(len(t.Criteria), len(n.Areas))}
+		pl := s.planned()
+		t.Route = &prompt.Route{Areas: n.Areas, Size: core.EstimateSize(len(t.Criteria), len(n.Areas)),
+			Planned: fmt.Sprintf("implementer %s on %s, reviewer %s on %s", pl.Implementer.Model, pl.Implementer.Harness, pl.Reviewer.Model, pl.Reviewer.Harness)}
 	}
 	if st.Role == contracts.TriageRole {
 		if t.History, err = s.history(ctx, n, r, cmds); err != nil {
