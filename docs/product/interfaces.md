@@ -72,7 +72,7 @@ kluzo clean [--yes] [--images]   lista (padrão --dry-run) ou remove o que o Klu
 kluzo proposal list|approve <id>|reject <id> [--by <login>]   decide as propostas
 kluzo node retry|unblock|cancel <issue> [--by <login>]        tira um nó de blocked, ou o cancela
 kluzo effect retry <id> | --all <milestone> [--by <login>]    devolve efeitos failed a pending (doctor verde)
-kluzo answer <question-id>       responde uma escalação
+kluzo answer <question-id> "<texto>"   responde uma escalação (--by: operador)
 kluzo serve                      sobe a web e o supervisor (v0.3)
 ```
 

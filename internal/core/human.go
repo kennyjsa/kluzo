@@ -57,6 +57,16 @@ type ProposalDecided struct {
 	Changes  []ProposalChange
 }
 
+// Answer is the answer of a person to a question of an agent.
+type Answer struct {
+	QuestionID string `json:"question_id"`
+	By         string `json:"by"`
+	Text       string `json:"text"`
+}
+
+// QuestionAnswered is the answer to the blocking question a node waits for.
+type QuestionAnswered struct{ Answer Answer }
+
 // Unblock is a person who resolved what blocked the node: it goes back to
 // the state it was blocked in, and its current step runs again.
 type Unblock struct{ By string }
@@ -71,10 +81,11 @@ type Retry struct{ By string }
 // the detail the node was blocked or failed with, which the cancel keeps.
 type Cancel struct{ By, Before string }
 
-func (ProposalDecided) isInput() {}
-func (Unblock) isInput()         {}
-func (Retry) isInput()           {}
-func (Cancel) isInput()          {}
+func (ProposalDecided) isInput()  {}
+func (QuestionAnswered) isInput() {}
+func (Unblock) isInput()          {}
+func (Retry) isInput()            {}
+func (Cancel) isInput()           {}
 
 // TriggerRetry starts a new attempt of a blocked node (`kluzo node retry`).
 const TriggerRetry NodeTrigger = "retry"
@@ -118,6 +129,23 @@ func (d *decider) proposalDecided(in ProposalDecided) error {
 	}
 	r.Findings, _ = r.Findings.Add(n.Attempt, n.Round+1, revert...)
 	r.Rejected = true
+	return d.start()
+}
+
+// questionAnswered takes the node back to the state it was blocked in and
+// runs its step again; the implementer's session resumes with the answer.
+func (d *decider) questionAnswered(in QuestionAnswered) error {
+	n := d.node()
+	if n.State != NodeBlocked || n.BlockedReason != BlockedQuestion {
+		return fmt.Errorf("%w: the node is %s, not blocked for a question", ErrInvalidTransition, n.State)
+	}
+	if d.flow.Steps[d.run().Step].Role == RoleImplementer {
+		r := d.run()
+		r.Answers = append(r.Answers, in.Answer)
+	}
+	if err := d.move(NodeEvent{Trigger: TriggerUnblock}, d.lim, "question "+in.Answer.QuestionID+" answered by "+in.Answer.By); err != nil {
+		return err
+	}
 	return d.start()
 }
 

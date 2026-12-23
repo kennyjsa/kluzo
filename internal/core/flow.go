@@ -117,6 +117,9 @@ type Run struct {
 	Implementer *HarnessSession
 	Report      json.RawMessage // the last accepted node-result
 	Responses   []Response      // its answers to the open findings
+	// Answers are the answers to the blocking questions of the implementer,
+	// until its next session ends: the resumed session gets them.
+	Answers []Answer `json:",omitempty"`
 	// Fresh asks for a new worktree before the next implementer session: set
 	// at the start of every attempt.
 	Fresh bool
@@ -394,6 +397,8 @@ func Apply(s NodeFlow, in Input, f Flow, lim Limits) (Decision, error) {
 		err = d.tipMoved()
 	case ProposalDecided:
 		err = d.proposalDecided(in)
+	case QuestionAnswered:
+		err = d.questionAnswered(in)
 	case Unblock:
 		err = d.unblock(in)
 	case Retry:
@@ -633,7 +638,7 @@ func (d *decider) implemented(in SessionDone) error {
 	if res.Status != "done" {
 		return d.block(BlockedTriage, gaveUp(res))
 	}
-	r.Implementer, r.Report, r.Responses, r.Head, r.Note = in.Session, in.Raw, res.Responses, in.Head, nil
+	r.Implementer, r.Report, r.Responses, r.Head, r.Note, r.Answers = in.Session, in.Raw, res.Responses, in.Head, nil, nil
 	if in.Base != "" {
 		r.Base = in.Base
 	}

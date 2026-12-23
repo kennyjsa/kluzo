@@ -54,7 +54,13 @@ const (
 	// EventQuestionAsked records a kluzo_ask escalation: the question, kept
 	// for the answer that comes with a comment on the issue.
 	EventQuestionAsked = "question.asked"
-	EventPlanApproved  = "plan.approved"
+	// EventQuestionAnswered records the answer of a person to a question,
+	// from the CLI or from a comment on the issue.
+	EventQuestionAnswered = "question.answered"
+	// EventDecisionRecorded records a kluzo_decision: a choice an agent took
+	// under ambiguity, without stopping.
+	EventDecisionRecorded = "decision.recorded"
+	EventPlanApproved     = "plan.approved"
 	// EventTestReplaced records the tests an attempt renamed or rewrote in a
 	// test file it kept, and those that moved to another (ADR 0027).
 	EventTestReplaced = "guard.test_replaced"
@@ -151,6 +157,22 @@ type QuestionAsked struct {
 	Why        string   `json:"why"`
 	Options    []string `json:"options,omitempty"`
 	Snippet    *Snippet `json:"snippet,omitempty"`
+}
+
+// DecisionRecorded is the payload of decision.recorded. Author is the role of
+// the session that decided; the node is the one of the event.
+type DecisionRecorded struct {
+	DecisionID string `json:"decision_id"`
+	Author     string `json:"author"`
+	Title      string `json:"title"`
+	Rationale  string `json:"rationale"`
+}
+
+// QuestionAnswered is the payload of question.answered: who answered and what.
+type QuestionAnswered struct {
+	QuestionID string `json:"question_id"`
+	By         string `json:"by"`
+	Answer     string `json:"answer"`
 }
 
 // Snippet is a quoted range of a file of the worktree: lines Start to End,

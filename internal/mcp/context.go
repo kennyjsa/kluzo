@@ -33,7 +33,23 @@ type WorkContext struct {
 	Node      NodeInfo      `json:"node"`
 	Neighbors Neighbors     `json:"neighbors"`
 	Previous  Previous      `json:"previous"`
-	Budget    BudgetInfo    `json:"budget"`
+	// Decisions are those the milestone took so far, by any node.
+	Decisions []DecisionInfo `json:"decisions"`
+	Budget    BudgetInfo     `json:"budget"`
+	// Answers are the answers of people to the questions of this node, read
+	// when the tool is called.
+	Answers []AnswerInfo `json:"answers"`
+}
+
+// AnswersFn reads the answers of the node.
+type AnswersFn func(ctx context.Context) ([]AnswerInfo, error)
+
+// AnswerInfo is the answer of a person to a question of the node, in the
+// untrusted envelope because a person wrote it.
+type AnswerInfo struct {
+	QuestionID string    `json:"question_id"`
+	By         string    `json:"by"`
+	Answer     Untrusted `json:"answer"`
 }
 
 // WorkspaceInfo names the milestone and its branch.
@@ -74,6 +90,15 @@ type Previous struct {
 	TriageNote     *Untrusted  `json:"triage_note"`
 }
 
+// DecisionInfo is a decision of the milestone: who took it and why, in the
+// untrusted envelope because an agent wrote it.
+type DecisionInfo struct {
+	Issue     string    `json:"issue"`
+	Role      string    `json:"role"`
+	Title     Untrusted `json:"title"`
+	Rationale Untrusted `json:"rationale"`
+}
+
 // BudgetInfo is what the node may still spend.
 type BudgetInfo struct {
 	RemainingUSDMicros int64 `json:"remaining_usd_micros"`
@@ -84,6 +109,14 @@ type BudgetInfo struct {
 // are never null in the answer.
 func (s *Session) contextTool(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 	c := *s.spec.Context
+	if s.spec.Answers != nil {
+		var err error
+		if c.Answers, err = s.spec.Answers(ctx); err != nil {
+			s.record(ctx, ToolContext, false)
+			return toolError(errUnavailable, ToolContext), nil
+		}
+	}
+	c.Answers = nonNil(c.Answers)
 	c.Node.Acceptance = nonNil(c.Node.Acceptance)
 	c.Node.Areas = nonNil(c.Node.Areas)
 	c.Neighbors.BlockedBy = nonNil(c.Neighbors.BlockedBy)
@@ -91,6 +124,7 @@ func (s *Session) contextTool(ctx context.Context, _ *sdk.CallToolRequest) (*sdk
 	c.Neighbors.Dependents = nonNil(c.Neighbors.Dependents)
 	c.Previous.ReviewFindings = nonNil(c.Previous.ReviewFindings)
 	c.Previous.GateFailures = nonNil(c.Previous.GateFailures)
+	c.Decisions = nonNil(c.Decisions)
 	body, _ := json.Marshal(c) // plain data
 	s.record(ctx, ToolContext, true)
 	return jsonText(string(body), false), nil

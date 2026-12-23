@@ -114,6 +114,9 @@ type Why struct {
 	Gate        []GateFailure
 	Integration *IntegrationCause
 	Triage      *TriageCause
+	// Answers are what people answered to the blocking questions of the
+	// implementer, which resumes with them.
+	Answers []core.Answer
 }
 
 // ReviewCause carries the findings of the last review.
@@ -339,7 +342,20 @@ func (r *renderer) why() string {
 	if w.Triage != nil {
 		parts = append(parts, "### Triage note\n"+r.triage(*w.Triage))
 	}
+	if len(w.Answers) > 0 {
+		parts = append(parts, "### Answers to your questions\n"+r.answers(w.Answers))
+	}
 	return strings.Join(parts, "\n\n")
+}
+
+// answers puts each answer of a person in an envelope, with the question it
+// answers.
+func (r *renderer) answers(as []core.Answer) string {
+	out := make([]string, len(as))
+	for i, a := range as {
+		out[i] = "Question " + a.QuestionID + ":\n" + r.wrap("answer:"+a.QuestionID, "answer", a.By, a.Text)
+	}
+	return strings.Join(out, "\n\n")
 }
 
 // severityRank orders findings, the most serious first.
@@ -604,6 +620,9 @@ func (r *renderer) instructions() string {
 		}
 		if w.Triage != nil {
 			lines = append(lines, "Follow the instruction of the triage note.")
+		}
+		if len(w.Answers) > 0 {
+			lines = append(lines, "Go on with the work, using the answers to your questions.")
 		}
 	}
 	if len(t.Replaced) > 0 {

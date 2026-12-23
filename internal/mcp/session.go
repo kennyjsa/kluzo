@@ -59,6 +59,9 @@ type SessionSpec struct {
 	Code ports.CodeMapper
 	// Context is what kluzo_context answers; nil does not serve the tool.
 	Context *WorkContext
+	// Answers lists the answers of people to the questions of the node, read
+	// each time kluzo_context is called; nil answers none.
+	Answers AnswersFn
 	// Changes answers kluzo_changes; nil does not serve the tool.
 	Changes ChangesFn
 	// Propose stores what kluzo_propose_node proposes; nil does not serve the
@@ -66,6 +69,8 @@ type SessionSpec struct {
 	Propose Proposer
 	// Ask escalates what kluzo_ask asks; nil does not serve the tool.
 	Ask Asker
+	// Decide records what kluzo_decision decides; nil does not serve the tool.
+	Decide Decider
 	// Secrets are values to mask in what the server records, besides the
 	// session token and the token shapes redact knows.
 	Secrets []string
@@ -142,6 +147,10 @@ func newSession(s *Server, spec SessionSpec) (*Session, error) {
 		srv.AddTool(&sdk.Tool{Name: ToolAsk, Description: "Escalate a question to a person, for what changes scope, contract or security. With blocking true this node waits for the answer and the session ends: stop after the call. Otherwise the answer comes in the answers of kluzo_context.",
 			InputSchema: json.RawMessage(askSchema)}, sess.askTool)
 	}
+	if sess.serves(ToolDecision) {
+		srv.AddTool(&sdk.Tool{Name: ToolDecision, Description: "Record a decision you took under ambiguity, with its rationale. It does not stop the work: keep going.",
+			InputSchema: json.RawMessage(decisionSchema)}, sess.decisionTool)
+	}
 	sess.addCodeTools(srv)
 	srv.AddReceivingMiddleware(sess.guard)
 	sess.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
@@ -162,7 +171,7 @@ func compile(schema []byte) (*jsonschema.Schema, error) {
 }
 
 // Served returns the tools the session serves: kluzo_result, kluzo_context
-// and kluzo_changes when the role declares them and the session has what they
+// kluzo_changes and kluzo_decision when the role declares them and the session has what they
 // answer from, kluzo_propose_node
 // when the role declares it and the session can store proposals, and, with a code
 // index, the kluzo_code_* tools the role declares.
@@ -180,13 +189,16 @@ func (s *Session) Served() []string {
 	if s.asks() {
 		out = append(out, ToolAsk)
 	}
+	if s.serves(ToolDecision) {
+		out = append(out, ToolDecision)
+	}
 	return append(out, s.codeTools()...)
 }
 
 // serves reports whether the role declares tool and the session has what it
 // answers from.
 func (s *Session) serves(tool string) bool {
-	have := map[string]bool{ToolContext: s.spec.Context != nil, ToolChanges: s.spec.Changes != nil}
+	have := map[string]bool{ToolContext: s.spec.Context != nil, ToolChanges: s.spec.Changes != nil, ToolDecision: s.spec.Decide != nil}
 	return have[tool] && slices.Contains(s.spec.Tools, tool)
 }
 

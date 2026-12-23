@@ -364,3 +364,83 @@ func TestPendingProposalsAreInListAndStatus(t *testing.T) {
 		t.Errorf("list = %+v, %v", items, err)
 	}
 }
+
+// AC1: kluzo answer finds the workspace by the question id, takes who answers
+// from tracker.operators, records question.answered and takes the node out of
+// blocked (question).
+func TestAnswerCommand(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	h := e.host.fill()
+	o, err := open(ctx, h, e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var node string
+	for _, n := range o.snap.Nodes {
+		if n.IssueRef == "1" {
+			node = n.ID
+		}
+	}
+	hdr := func() store.Header {
+		id, _ := h.IDs.New(ids.Event, h.Clock.Now())
+		return store.Header{ID: id, TS: h.Clock.Now()}
+	}
+	asked, _ := json.Marshal(contracts.QuestionAsked{QuestionID: "qs_1", Blocking: true, Question: "Which scope?", Why: "Undefined."})
+	if err := o.db.Tx(ctx, func(x *store.Tx) error {
+		for _, ev := range []core.NodeEvent{{Trigger: core.TriggerDepsSatisfied}, {Trigger: core.TriggerDispatched}, {Trigger: core.TriggerBlock, Reason: core.BlockedQuestion}} {
+			if _, err := x.TransitionNode(node, ev, core.Limits{MaxAttempts: 3}, "", hdr()); err != nil {
+				return err
+			}
+		}
+		_, err := x.Append(store.Event{Header: hdr(), Kind: contracts.EventQuestionAsked, NodeID: node, Payload: asked})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = o.db.Close()
+
+	answer := func(id, text, by string) error {
+		return AnswerQuestion{Host: e.host}.Execute(ctx, AnswerQuestionInput{ConfigDir: e.dir, ID: id, Answer: text, By: by})
+	}
+	if err := answer("qs_1", "Same clinic.", ""); !errors.Is(err, ErrNotOperator) {
+		t.Errorf("answered without operators: %v", err)
+	}
+	e.operators(t, "kenny")
+	if err := answer("qs_1", "Same clinic.", "intruder"); !errors.Is(err, ErrNotOperator) {
+		t.Errorf("answered by who is not an operator: %v", err)
+	}
+	if err := answer("qs_9", "Same clinic.", ""); !errors.Is(err, ErrNoWorkspace) {
+		t.Errorf("unknown question: %v", err)
+	}
+	if err := answer("qs_1", "  ", ""); err == nil {
+		t.Error("an empty answer was accepted")
+	}
+	if err := answer("qs_1", "Same clinic.", ""); err != nil {
+		t.Fatal(err)
+	}
+	o, err = open(ctx, h, e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.db.Close() }()
+	for _, n := range o.snap.Nodes {
+		if n.IssueRef == "1" && n.State != core.NodeRunning {
+			t.Errorf("node #1 is %s (%s) after the answer", n.State, n.BlockedReason)
+		}
+	}
+	events, err := o.db.Events(ctx, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs, err := store.Questions(events)
+	if err != nil || len(qs) != 1 || qs[0].Answer == nil || qs[0].Answer.By != "kenny" || qs[0].Answer.Answer != "Same clinic." {
+		t.Errorf("questions %+v, %v", qs, err)
+	}
+	if err := answer("qs_1", "again", ""); !errors.Is(err, ErrRefused) {
+		t.Errorf("answered twice: %v", err)
+	}
+}

@@ -408,6 +408,30 @@ func TestFlowGuaranteesAfterTheRound(t *testing.T) {
 					t.Errorf("effects = %v", kindsOf(ds[1]))
 				}
 			}},
+		{"the answer to a blocking question resumes the implementer with it", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseNoResult, Asked: true, Session: &HarnessSession{Ref: "h1"}},
+			QuestionAnswered{Answer: Answer{QuestionID: "qs_1", By: "kenny", Text: "yes"}}},
+			func(t *testing.T, s NodeFlow, ds []Decision) {
+				if s.Node.State != NodeRunning || s.Run.Step != 0 || len(s.Run.Answers) != 1 || s.Run.Answers[0].Text != "yes" {
+					t.Errorf("node %+v, run %+v", s.Node, s.Run)
+				}
+				if e := lastSession(t, ds[2]); e.Role != RoleImplementer || !e.Resume {
+					t.Errorf("session %+v", e)
+				}
+			}},
+		{"the answers go with the next result of the implementer", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseNoResult, Asked: true, Session: &HarnessSession{Ref: "h1"}},
+			QuestionAnswered{Answer: Answer{QuestionID: "qs_1", By: "kenny", Text: "yes"}}, implDone(0)},
+			func(t *testing.T, s NodeFlow, _ []Decision) {
+				if len(s.Run.Answers) != 0 {
+					t.Errorf("answers kept: %+v", s.Run.Answers)
+				}
+			}},
+		{"a blocking question of the reviewer unblocks without an implementer answer", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), SessionDone{Step: 2, State: ports.StateFailed, Cause: ports.CauseNoResult, Asked: true},
+			QuestionAnswered{Answer: Answer{QuestionID: "qs_1", By: "kenny", Text: "yes"}}},
+			func(t *testing.T, s NodeFlow, _ []Decision) {
+				if s.Node.State != NodeInReview || s.Run.Step != 2 || len(s.Run.Answers) != 0 {
+					t.Errorf("node %+v, run %+v", s.Node, s.Run)
+				}
+			}},
 		{"a blocking proposal of the reviewer blocks the node in review", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), SessionDone{Step: 2, State: ports.StateFailed, Cause: ports.CauseNoResult, Proposed: true}},
 			func(t *testing.T, s NodeFlow, _ []Decision) {
 				if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedProposal || s.Run.Step != 2 {
@@ -767,6 +791,13 @@ func TestFlowHumanExits(t *testing.T) {
 			if _, err := applyTo(t, b, in); !errors.Is(err, ErrInvalidTransition) {
 				t.Errorf("%T of a node blocked for %s: %v", in, b.Node.BlockedReason, err)
 			}
+		}
+	}
+
+	// An answer takes only a node blocked for a question.
+	for _, b := range []NodeFlow{proposal, s, failed} {
+		if _, err := applyTo(t, b, QuestionAnswered{}); !errors.Is(err, ErrInvalidTransition) {
+			t.Errorf("an answer to a node %s (%s): %v", b.Node.State, b.Node.BlockedReason, err)
 		}
 	}
 

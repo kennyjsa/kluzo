@@ -478,5 +478,19 @@
       "first": "2026-11-08T12:05:00Z",
       "last": "2026-11-08T12:05:01Z"
     }
+  ],
+  "decisions": [
+    {
+      "issue": "1",
+      "role": "implementer",
+      "title": "UTC in the database",
+      "rationale": "Convert at the edge."
+    },
+    {
+      "issue": "1",
+      "role": "implementer",
+      "title": "Slots of 15 minutes",
+      "rationale": "Matches the clinic."
+    }
   ]
 }

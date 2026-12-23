@@ -318,6 +318,59 @@ func (u DecideProposal) Execute(ctx context.Context, in DecideProposalInput) err
 	return fmt.Errorf("%w has proposal %s", ErrNoWorkspace, in.ID)
 }
 
+// AnswerQuestion answers a question of an agent (kluzo answer): the answer
+// goes to the session that asked, and takes the node out of blocked (question)
+// when it waited for it.
+type AnswerQuestion struct{ Host Host }
+
+// AnswerQuestionInput names the question and the answer.
+type AnswerQuestionInput struct {
+	ConfigDir string
+	ID        string
+	Answer    string
+	By        string // a login of tracker.operators; empty: the only operator
+}
+
+// Execute records the answer in the workspace of the question.
+func (u AnswerQuestion) Execute(ctx context.Context, in AnswerQuestionInput) error {
+	h := u.Host.fill()
+	p, err := project(in.ConfigDir)
+	if err != nil {
+		return err
+	}
+	by, err := operator(p, in.By)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(in.Answer) == "" {
+		return errors.New("the answer is empty")
+	}
+	ws, err := journalsOf(ctx, h, p, in.ConfigDir)
+	if err != nil {
+		return err
+	}
+	for _, w := range ws {
+		var has bool
+		if err := readJournal(ctx, w, func(db *store.DB) error {
+			events, err := db.Events(ctx, 0, 0)
+			if err != nil {
+				return err
+			}
+			qs, err := store.Questions(events)
+			has = slices.ContainsFunc(qs, func(q store.Question) bool { return q.QuestionID == in.ID })
+			return err
+		}); err != nil {
+			return err
+		}
+		if has {
+			return writeJournal(ctx, w, func(db *store.DB) error {
+				return supervisor.DecideAnswer(ctx, db, h.IDs, h.Clock, p, in.ID, in.Answer, by)
+			})
+		}
+	}
+	return fmt.Errorf("%w has question %s", ErrNoWorkspace, in.ID)
+}
+
 // NodeAction is what a person does to a blocked node.
 type NodeAction string
 

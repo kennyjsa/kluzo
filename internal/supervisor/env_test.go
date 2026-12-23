@@ -469,6 +469,11 @@ type step struct {
 	propose []map[string]any
 	// ask are the kluzo_ask calls made before the result, in order.
 	ask []map[string]any
+	// decide are the kluzo_decision calls made before the result, in order.
+	decide []map[string]any
+	// afterAsk runs after the kluzo_ask calls with a function that calls a
+	// tool without input as an agent would and returns the answer.
+	afterAsk func(call func(tool string) string)
 	// hold, when set, makes the session wait until it is closed or the
 	// session is cancelled, before its result.
 	hold chan struct{}
@@ -646,6 +651,10 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 		}
 		callEach(ctx, t, spec, mcp.ToolPropose, st.propose)
 		callEach(ctx, t, spec, mcp.ToolAsk, st.ask)
+		if st.afterAsk != nil {
+			st.afterAsk(func(tool string) string { return askTool(ctx, t, spec, tool) })
+		}
+		callEach(ctx, t, spec, mcp.ToolDecision, st.decide)
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {
 			p.result.Raw = raw
