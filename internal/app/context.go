@@ -15,10 +15,8 @@ import (
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/gitops"
+	"github.com/kennyjsa/kluzo/internal/supervisor"
 )
-
-// contextDir is the directory of the workspace that holds the frozen context.
-const contextDir = "context"
 
 // freezeContext copies each item of context: of kluzo.yaml into the context
 // directory of the workspace: a repository at its fixed commit, a folder as a
@@ -29,7 +27,7 @@ func freezeContext(ctx context.Context, h Host, p *config.Project, pl Place) (fr
 	if len(items) == 0 {
 		return nil, nil
 	}
-	root := filepath.Join(pl.Dir, contextDir)
+	root := supervisor.Layout{Dir: pl.Dir}.Context()
 	defer func() {
 		if err != nil {
 			_ = os.RemoveAll(root)

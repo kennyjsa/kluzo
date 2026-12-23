@@ -62,6 +62,8 @@ type ContextItem struct {
 	Repo   string `yaml:"repo"`
 	Commit string `yaml:"commit"`
 	Path   string `yaml:"path"`
+	// Note says what the copy is for; it is listed in the Focus of the task.
+	Note string `yaml:"note"`
 }
 
 // ProjectInfo names the project and the language of agent-written text.
