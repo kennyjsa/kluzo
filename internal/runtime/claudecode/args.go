@@ -106,6 +106,9 @@ func argv(spec ports.SessionSpec, ts toolSet, id string, resume bool, f files) [
 	if b := spec.MaxBudgetUSDMicros; b > 0 {
 		args = append(args, "--max-budget-usd", fmt.Sprintf("%.6f", config.USD(b)))
 	}
+	for _, d := range spec.AddDirs {
+		args = append(args, "--add-dir", d)
+	}
 	return append(args,
 		"--append-system-prompt-file", f.system, "--exclude-dynamic-system-prompt-sections",
 		"--tools", strings.Join(ts.available, ","), "--allowedTools", strings.Join(ts.allowed, ","),

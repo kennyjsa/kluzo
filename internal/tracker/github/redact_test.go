@@ -6,7 +6,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/platform/redact/redacttest"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -24,27 +24,6 @@ func secretsEcho(status int, secrets ...string) func(http.ResponseWriter, *http.
 		writeJSON(w, status, map[string]string{"message": "rejected " + strings.Join(secrets, " and ")})
 		return true
 	}
-}
-
-// leaks reports every layer of err (its message, the message of the error
-// wrapped around it again, and every error reachable through Unwrap) that
-// contains one of the secrets.
-func leaks(err error, secrets []string) []string {
-	var found []string
-	check := func(layer string, e error) {
-		for _, s := range secrets {
-			if strings.Contains(e.Error(), s) {
-				found = append(found, layer+" has "+s[:min(len(s), 12)]+"...")
-			}
-		}
-	}
-	check("error", err)
-	check("wrapped again", fmt.Errorf("supervisor: %w", err))
-	check("joined", errors.Join(errors.New("other"), fmt.Errorf("again: %w", err)))
-	for e, i := err, 0; e != nil; e, i = errors.Unwrap(e), i+1 {
-		check(fmt.Sprintf("unwrap level %d", i), e)
-	}
-	return found
 }
 
 // calls is every operation of the adapter that talks to GitHub.
@@ -123,7 +102,7 @@ func TestErrorsNeverCarryTheCredentials(t *testing.T) {
 					if err == nil {
 						t.Fatal("want an error")
 					}
-					if found := leaks(err, secrets); len(found) > 0 {
+					if found := redacttest.Leaks(err, secrets); len(found) > 0 {
 						t.Errorf("leak: %v\nerror: %v", found, err)
 					}
 				})
@@ -148,7 +127,7 @@ func TestNewDoesNotLeakTheKeyWhenTheHandshakeFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error")
 	}
-	if found := leaks(err, []string{string(pemKey), h.f.token}); len(found) > 0 {
+	if found := redacttest.Leaks(err, []string{string(pemKey), h.f.token}); len(found) > 0 {
 		t.Errorf("leak: %v\nerror: %v", found, err)
 	}
 }

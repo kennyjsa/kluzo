@@ -147,7 +147,7 @@ func (a *Adapter) listIssues(ctx context.Context, milestone string) ([]*gh.Issue
 		}
 		nodes, err = connection(ctx, a, repoIssuesQuery, vars, func(d *data) *page[gqlIssue] { return &d.Repository.Issues })
 	} else {
-		n, nerr := number("milestone", milestone)
+		n, nerr := ports.RefNumber("milestone", milestone)
 		if nerr != nil {
 			return nil, nerr
 		}

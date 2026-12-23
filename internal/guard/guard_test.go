@@ -10,6 +10,7 @@ var policy = Policy{
 	Workdir:        "/work/tree",
 	ProtectedPaths: []string{".kluzo/**", "AGENTS.md", "CLAUDE.md", ".claude/**", ".mcp.json", ".golangci.yml", ".github/workflows/**", "Makefile"},
 	SecretPaths:    []string{".env", ".env.*"},
+	ContextDirs:    []string{"/ws/context"},
 }
 
 func call(tool string, in map[string]string) Call {
@@ -70,6 +71,11 @@ func TestBashDenials(t *testing.T) {
 		{"perl -pi -e 's/a/b/' Makefile", RuleProtectedPath},
 		{"rm /work/tree/.kluzo/kluzo.yaml", RuleProtectedPath},
 		{"truncate -s 0 ./Makefile", RuleProtectedPath},
+		// the external context is read-only
+		{"echo x > /ws/context/docs/a.md", RuleContextRO},
+		{"rm -rf /ws/context/docs", RuleContextRO},
+		{"sed -i s/a/b/ /ws/context/docs/a.md", RuleContextRO},
+		{"cp x /ws/context/../context/y", RuleContextRO},
 		// outside the worktree
 		{"echo x > /etc/passwd", RuleOutsideTree},
 		{"rm -rf /home/user/.ssh", RuleOutsideTree},
@@ -134,6 +140,35 @@ func TestFileTools(t *testing.T) {
 				t.Errorf("%+v, want rule %q", d, tt.rule)
 			}
 		})
+	}
+}
+
+func TestContextIsReadOnlyForFileTools(t *testing.T) {
+	for _, tool := range []string{"Edit", "Write", "NotebookEdit", "MultiEdit"} {
+		d := policy.Check(call(tool, map[string]string{"file_path": "/ws/context/docs/a.md"}))
+		if d.Allowed || d.Rule != RuleContextRO {
+			t.Errorf("%s in the context = %+v", tool, d)
+		}
+	}
+	if d := policy.Check(call("Read", map[string]string{"file_path": "/ws/context/docs/a.md"})); !d.Allowed {
+		t.Errorf("read of the context = %+v", d)
+	}
+	if d := policy.Check(bash("cat /ws/context/docs/a.md > /tmp/x")); !d.Allowed {
+		t.Errorf("shell read of the context = %+v", d)
+	}
+	if d := policy.Check(call("Write", map[string]string{"file_path": "/ws/contextual/a.md"})); d.Rule != RuleOutsideTree {
+		t.Errorf("a sibling folder = %+v", d)
+	}
+}
+
+// The check of the diff ignores the folders of the external context.
+func TestCheckChangesIgnoresTheContext(t *testing.T) {
+	p := policy
+	p.Workdir = "/ws/repo"
+	p.ContextDirs = []string{"/ws/repo/ctx"}
+	got := p.CheckChanges([]Change{{Path: "ctx/.kluzo/x.yaml"}, {Path: "ctx/Makefile"}, {Path: "Makefile"}})
+	if len(got.Violations) != 1 || got.Violations[0].Path != "Makefile" {
+		t.Errorf("violations = %+v", got.Violations)
 	}
 }
 

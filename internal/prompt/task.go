@@ -75,6 +75,16 @@ type Focus struct {
 	// References are the recommended reading of the project: the general ones,
 	// then those of the role. Only path and note go in the prompt.
 	References []config.Reference
+	// Context are the frozen external copies handed to the session as extra
+	// read-only directories.
+	Context []ContextDir
+}
+
+// ContextDir is one copy of the external context: its name, the directory the
+// session gets, the note of the project and the bytes it holds.
+type ContextDir struct {
+	Name, Path, Note string
+	Bytes            int64
 }
 
 // AreaGlobs is an area of kluzo.yaml and its globs.
@@ -240,15 +250,21 @@ func (r *renderer) header() string {
 	if len(t.Focus.Contracts) > 0 {
 		focus = append(focus, "neighboring contracts → "+strings.Join(t.Focus.Contracts, ", "))
 	}
-	if len(t.Focus.References) > 0 {
-		refs := make([]string, len(t.Focus.References))
-		for i, ref := range t.Focus.References {
-			refs[i] = ref.Path
-			if note := strings.Join(strings.Fields(ref.Note), " "); note != "" {
-				refs[i] += " (" + note + ")"
-			}
+	refs := make([]string, len(t.Focus.References))
+	for i, ref := range t.Focus.References {
+		refs[i] = withNote(ref.Path, ref.Note)
+	}
+	dirs := make([]string, len(t.Focus.Context))
+	for i, c := range t.Focus.Context {
+		dirs[i] = withNote(c.Path, c.Note)
+	}
+	for _, l := range []struct {
+		label string
+		items []string
+	}{{"recommended reading, read on demand", refs}, {"external context, read-only copies", dirs}} {
+		if len(l.items) > 0 {
+			focus = append(focus, l.label+" → "+strings.Join(l.items, ", "))
 		}
-		focus = append(focus, "recommended reading, read on demand → "+strings.Join(refs, ", "))
 	}
 	if len(focus) > 0 {
 		b.WriteString("\nFocus (a starting point, not a limit): " + strings.Join(focus, "; "))
@@ -658,4 +674,12 @@ func requiredFields(schema []byte) []string {
 		return nil
 	}
 	return s.Required
+}
+
+// withNote is path followed by its note, on one line, in parentheses.
+func withNote(path, note string) string {
+	if note = strings.Join(strings.Fields(note), " "); note != "" {
+		return path + " (" + note + ")"
+	}
+	return path
 }

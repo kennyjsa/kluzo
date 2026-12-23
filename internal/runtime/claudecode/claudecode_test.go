@@ -25,7 +25,7 @@ import (
 
 const goodFlags = "--input-format --output-format --verbose --restricted --strict-mcp-config --disable-slash-commands " +
 	"--session-id --resume --model --effort --max-budget-usd --exclude-dynamic-system-prompt-sections " +
-	"--tools --allowedTools --permission-mode --permission-prompts --mcp-config --settings --include-hook-events"
+	"--tools --allowedTools --permission-mode --permission-prompts --mcp-config --settings --include-hook-events --add-dir"
 
 type counter struct {
 	mu sync.Mutex
@@ -878,5 +878,22 @@ func TestResumeSubtractsUsagePerModel(t *testing.T) {
 	fin := payload[contracts.SessionFinished](t, evs[len(evs)-1])
 	if fin.Tokens != (contracts.Tokens{Input: 40, Output: 20, CacheRead: 800, CacheCreation: 250}) || fin.Turns != 4 || fin.CostUSDMicros != 70_000 {
 		t.Errorf("session.finished = %+v", fin)
+	}
+}
+
+// The directories of the external context go to the CLI as --add-dir, one
+// flag each, in order.
+func TestAddDirsGoAsAddDirFlags(t *testing.T) {
+	spec := ports.SessionSpec{System: "s", AddDirs: []string{"/ws/context/guide", "/ws/context/specs"}, Role: ports.RoleConfig{Tools: []string{"read"}}}
+	ts, _ := mapTools(spec.Role.Tools, nil, nil)
+	args := argv(spec, ts, "id", false, files{mcp: "m", settings: "s", system: "p"})
+	var got []string
+	for i, a := range args {
+		if a == "--add-dir" {
+			got = append(got, args[i+1])
+		}
+	}
+	if !slices.Equal(got, spec.AddDirs) {
+		t.Errorf("--add-dir values = %v, want %v", got, spec.AddDirs)
 	}
 }

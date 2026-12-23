@@ -22,6 +22,13 @@ type Manifest struct {
 	Limits         config.PromptLimits `json:"limits"`
 	Sizes          SegmentSizes        `json:"sizes"`
 	References     int                 `json:"references"`
+	Context        []ContextSize       `json:"context"`
+}
+
+// ContextSize is an external copy handed to the session and the bytes it holds.
+type ContextSize struct {
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
 }
 
 // SegmentSizes are the sizes in bytes of the segments sent; the rules segment
@@ -81,7 +88,7 @@ func (p Prompt) Manifest(rt Runtime) Manifest {
 		ProjectRules: p.files.rules, Skills: p.files.skills,
 		Limits:     p.limits,
 		Sizes:      SegmentSizes{Protocol: len(p.Protocol), Role: len(p.Role), Rules: len(p.Rules), Task: len(p.Task)},
-		References: p.references,
+		References: p.references, Context: p.context,
 	}
 }
 
