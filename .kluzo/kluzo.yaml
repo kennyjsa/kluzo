@@ -96,3 +96,6 @@ runtimes:
 defaults:
   harness: claude-code
   model: sonnet
+
+routing:                            # #79: o papel router só sugere o modelo, medido no report (Kenny, 10/12)
+  mode: suggest

@@ -1,0 +1,78 @@
+version: 1
+plan_version: 1
+milestone: v0.2-j
+
+# Itens 4–6 da v0.2: MCP do Kluzo, propostas no tracker e escalações (PO, 22/12).
+# Kenny (22/12): concluir a sequência da v0.2; menos fatias e mais cheias.
+# Regra do PO: US$ 1,5 por nó planejado. 7 nós = US$ 10,5, arredondado. Teto 3 nos nós maiores.
+# Os papéis em .kluzo/roles só passam a declarar as ferramentas novas depois desta fatia (caminho protegido).
+budget:
+  usd: 11
+
+tag: v0.2.0-j
+tag_message: "v0.2-j: MCP, propostas e escalações"
+
+nodes:
+  - issue: 94
+    title: Serve kluzo_context and enforce the role's mcp list
+    areas: [mcp, core]
+    budget: { usd: 3 }
+    acceptance:
+      - '`kluzo_context` é servido com a saída do contrato (`workspace`, `node`, `neighbors`, `previous`, `budget`); campos com texto externo vão no envelope `untrusted`.'
+      - 'o servidor só lista e aceita as ferramentas de `mcp:` do papel; fora disso, erro `forbidden`. Ferramenta conhecida e declarada mas ainda não servida retorna `unavailable`.'
+      - 'cada chamada gera `mcp.call` no journal, como hoje para `kluzo_result`.'
+      - 'testes em `internal/mcp` (lista por papel, `forbidden`, `unavailable`, envelope) e no supervisor com um nó real do fake.'
+  - issue: 95
+    title: Serve kluzo_changes with what was integrated since dispatch
+    areas: [mcp, gitops]
+    blocks_on: [94]
+    acceptance:
+      - '`kluzo_changes` devolve `since` (commit em que o worktree do nó nasceu), `tip` (ponta da milestone), `integrated` (issue, título, arquivos, resumo `untrusted` do node-result) e `active_in_my_areas`.'
+      - '`symbols` sai vazio sem `CodeMapper` configurado.'
+      - 'teste com dois nós no fake: o segundo vê o primeiro depois da integração e não antes.'
+  - issue: 96
+    title: Record kluzo_decision in the journal and in the milestone log
+    areas: [mcp, core, store]
+    blocks_on: [94]
+    acceptance:
+      - '`kluzo_decision` grava `decision.recorded` (id, nó, papel, título, rationale) e devolve `decision_id`, sem parar a sessão.'
+      - 'as decisões aparecem em `kluzo_context.decisions` dos nós seguintes e no `kluzo report` da milestone.'
+      - 'as decisões de `kluzo_result.decisions` e as de `kluzo_decision` saem num formato só no report, sem duplicar.'
+      - 'testes em `internal/mcp`, `internal/store` e golden do report.'
+  - issue: 97
+    title: Accept kluzo_propose_node over MCP, with blocking proposals
+    areas: [mcp, core]
+    blocks_on: [94]
+    acceptance:
+      - '`kluzo_propose_node` aceita `new_node`, `split` e `edge`, valida a entrada e devolve `proposal_id` com `state: pending`; a proposta aparece em `kluzo proposal list` e `kluzo status`.'
+      - 'com `blocking: true`, o nó vai para `blocked` (motivo `proposal`) e a sessão termina de forma limpa; com `false`, a sessão segue.'
+      - 'nenhuma issue é criada antes da aprovação (teste com o fake do tracker).'
+      - 'testes de entrada inválida (`invalid_input`) e dos dois modos.'
+  - issue: 98
+    title: Post proposals to the tracker and approve them by label
+    areas: [core, tracker-github]
+    blocks_on: [97]
+    acceptance:
+      - 'cada proposta nova vira um comentário idempotente na issue do nó (port `Tracker.Comment` com idemKey), com id, tipo, motivo e como aprovar.'
+      - 'a label `kluzo/approve-<proposal_id curto>` (ou outra definida em `docs/contracts/config.md`) aplicada por quem tem permissão de escrita aprova a proposta no próximo ciclo; `kluzo/reject-…` rejeita. A decisão registra quem aprovou.'
+      - 'label aplicada por quem não tem permissão é ignorada e registrada.'
+      - 'testes com o fake do tracker para os três casos.'
+  - issue: 99
+    title: Escalate kluzo_ask to an issue comment and block the node
+    areas: [mcp, core, tracker-github]
+    blocks_on: [94]
+    budget: { usd: 3 }
+    acceptance:
+      - '`kluzo_ask` grava `question.asked` e publica um comentário idempotente na issue com a pergunta, o porquê, as opções e o trecho citado (redigido), e como responder.'
+      - 'com `blocking: true`, o nó vai para `blocked (question)` e a sessão termina de forma limpa, guardando o id para `Resume`; com `false`, a sessão segue.'
+      - 'testes com o fake do tracker e do runtime para os dois modos.'
+  - issue: 100
+    title: Deliver answers back to the agent session
+    areas: [core, supervisor, tracker-github]
+    blocks_on: [99]
+    budget: { usd: 3 }
+    acceptance:
+      - '`kluzo answer <question_id> "<texto>"` registra `question.answered` (com quem respondeu) e tira o nó de `blocked (question)`.'
+      - 'um comentário na issue com o marcador definido no contrato (ex.: `/kluzo answer qs_…`), de quem tem permissão de escrita, vale como resposta (lido por `CommentsSince`).'
+      - 'pergunta bloqueante: a sessão é retomada com `Resume` e a resposta entra como mensagem no envelope `untrusted`. Não bloqueante: a resposta sai em `kluzo_context.answers`.'
+      - 'testes no supervisor com o fake do runtime (Resume recebe a resposta) e no core (transições).'
