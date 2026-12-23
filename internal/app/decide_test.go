@@ -316,3 +316,51 @@ func TestListWorkspaces(t *testing.T) {
 		t.Errorf("workspaces = %+v, %v", items, err)
 	}
 }
+
+// AC1 of kluzo_propose_node: a pending proposal of any kind is in
+// kluzo proposal list and in kluzo status, until it is decided.
+func TestPendingProposalsAreInListAndStatus(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Status{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil || st.Proposals == nil || len(st.Proposals) != 0 {
+		t.Fatalf("status without proposals: %+v, %v", st.Proposals, err)
+	}
+	proposeFor(t, e, []core.ProposalChange{{Path: "a_test.go", Reason: "a test was deleted"}})
+	h := e.host.fill()
+	o, err := open(ctx, h, e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := o.snap.Nodes[0].ID
+	for _, n := range o.snap.Nodes {
+		if n.IssueRef == "1" {
+			node = n.ID
+		}
+	}
+	id, _ := h.IDs.New(ids.Event, h.Clock.Now())
+	created, _ := json.Marshal(contracts.ProposalCreated{ProposalID: "pp_2", Kind: "new_node", State: contracts.ProposalPending, Payload: json.RawMessage(`{"kind":"new_node","title":"t","why":"w"}`)})
+	if err := o.db.Tx(ctx, func(x *store.Tx) error {
+		_, err := x.Append(store.Event{Header: store.Header{ID: id, TS: h.Clock.Now()}, Kind: contracts.EventProposalCreated, NodeID: node, Payload: created})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = o.db.Close()
+
+	st, err = Status{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
+	if err != nil || len(st.Proposals) != 2 {
+		t.Fatalf("status proposals = %+v, %v", st.Proposals, err)
+	}
+	want := []StatusProposal{{ID: "pp_1", Kind: contracts.ProposalChange, Issue: "1", Blocking: true}, {ID: "pp_2", Kind: "new_node", Issue: "1"}}
+	if !slices.Equal(st.Proposals, want) {
+		t.Errorf("status proposals = %+v, want %+v", st.Proposals, want)
+	}
+	items, err := ListProposals{Host: e.host}.Execute(ctx, e.dir)
+	if err != nil || len(items) != 2 || items[1].ID != "pp_2" || items[1].Kind != "new_node" || items[1].State != "pending" {
+		t.Errorf("list = %+v, %v", items, err)
+	}
+}

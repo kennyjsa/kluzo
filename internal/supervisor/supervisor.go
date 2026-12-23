@@ -706,7 +706,7 @@ func (s *Supervisor) effectSpecs(h store.Header, node, issue string, effects []c
 // proposal: the changes of the session wait for a human (ADR 0020).
 func (s *Supervisor) proposal(d core.Decision, in core.Input) (store.Event, bool, error) {
 	done, ok := in.(core.SessionDone)
-	if !ok || !slices.ContainsFunc(d.Moves, func(m core.Move) bool { return m.Event.Reason == core.BlockedProposal }) {
+	if !ok || len(done.Proposal) == 0 || !slices.ContainsFunc(d.Moves, func(m core.Move) bool { return m.Event.Reason == core.BlockedProposal }) {
 		return store.Event{}, false, nil
 	}
 	id, err := s.d.IDs.New(ids.Proposal, s.d.Clock.Now())

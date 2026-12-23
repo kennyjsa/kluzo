@@ -207,6 +207,9 @@ type SessionDone struct {
 	// Tampered means the session changed the refs, the git configuration or
 	// the hooks (ADR 0024, item 4): the node fails.
 	Tampered bool
+	// Proposed means the session made a blocking kluzo_propose_node and ended
+	// without a result: the node waits for the decision of a person.
+	Proposed bool
 	// Head is the commit of the implementer's work, and Base the commit its
 	// attempt started from (set by the first session of an attempt).
 	Head, Base string
@@ -518,6 +521,8 @@ func (d *decider) session(in SessionDone) error {
 	case in.Tampered:
 		d.failure = NewSignature("tampered", st.Role, "", in.Detail)
 		return d.fail("the session changed the repository outside its branch: " + in.Detail)
+	case in.Proposed:
+		return d.block(BlockedProposal, "the "+st.Role+" proposed a change to the plan and waits for a human decision (kluzo proposal)")
 	case in.State != ports.StateFinished || len(in.Raw) == 0:
 		return d.failed(st, in)
 	case st.Role == RoleImplementer:

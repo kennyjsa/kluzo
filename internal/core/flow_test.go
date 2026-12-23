@@ -390,6 +390,21 @@ func TestFlowGuaranteesAfterTheRound(t *testing.T) {
 				t.Errorf("effects = %v", kindsOf(ds[1]))
 			}
 		}},
+		{"a blocking proposal of the session blocks the node without a result", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseNoResult, Proposed: true}},
+			func(t *testing.T, s NodeFlow, ds []Decision) {
+				if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedProposal || s.Run.Step != 0 || s.Run.Pending != nil || s.Run.Head != "" {
+					t.Errorf("node %+v, run %+v", s.Node, s.Run)
+				}
+				if !slices.Contains(kindsOf(ds[1]), EffectNotify) || slices.Contains(kindsOf(ds[1]), EffectGates) {
+					t.Errorf("effects = %v", kindsOf(ds[1]))
+				}
+			}},
+		{"a blocking proposal of the reviewer blocks the node in review", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), SessionDone{Step: 2, State: ports.StateFailed, Cause: ports.CauseNoResult, Proposed: true}},
+			func(t *testing.T, s NodeFlow, _ []Decision) {
+				if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedProposal || s.Run.Step != 2 {
+					t.Errorf("node %+v, run %+v", s.Node, s.Run)
+				}
+			}},
 		{"a suppression is an automatic blocking finding", []Input{Dispatch{}, withAuto(0, suppression), gates(1, ports.GatePassed), review(2, true)},
 			func(t *testing.T, s NodeFlow, _ []Decision) {
 				open := s.Run.Findings.Open()
