@@ -144,11 +144,6 @@ func newTracker(spec ports.SessionSpec, harness string, expected, argv []string,
 	}
 }
 
-func event(kind string, payload any) ports.Event {
-	b, _ := json.Marshal(payload)
-	return ports.Event{Kind: kind, Payload: b}
-}
-
 // handle processes one raw line. Lines that are not JSON, and types the
 // adapter does not know, only count: they stay in the raw log.
 func (t *tracker) handle(raw []byte) ([]ports.Event, *abort) {
@@ -193,7 +188,7 @@ var initAlias = map[string]string{"Task": "Agent"}
 // runs: the list must be exactly the expected one (ADR 0024, item 5).
 func (t *tracker) init(l line) ([]ports.Event, *abort) {
 	t.version = l.Version
-	started := event(contracts.EventSessionStarted, contracts.SessionStarted{
+	started := ports.NewEvent(contracts.EventSessionStarted, contracts.SessionStarted{
 		Role: t.role, Harness: t.harness, Model: l.Model, Attempt: t.attempt, Round: t.round,
 		HarnessVersion: l.Version, PermissionMode: l.PermissionMode, Argv: t.argv,
 	})
@@ -245,7 +240,7 @@ func (t *tracker) assistant(l line) ([]ports.Event, *abort) {
 	for _, b := range blocks(l.Message.Content) {
 		switch b.Type {
 		case "text":
-			evs = append(evs, event(contracts.EventSessionMessage, contracts.SessionMessage{Role: "assistant", Text: t.redact(b.Text)}))
+			evs = append(evs, ports.NewEvent(contracts.EventSessionMessage, contracts.SessionMessage{Role: "assistant", Text: t.redact(b.Text)}))
 		case "tool_use":
 			t.toolNames[b.ID] = b.Name
 			t.calledAt[b.ID] = t.now()
@@ -266,7 +261,7 @@ func (t *tracker) assistant(l line) ([]ports.Event, *abort) {
 
 // toolCall is tool.call plus the more specific file.edited or command.run.
 func (t *tracker) toolCall(b block) []ports.Event {
-	evs := []ports.Event{event(contracts.EventToolCall, contracts.ToolCall{Tool: b.Name, InputSummary: t.summary(string(b.Input))})}
+	evs := []ports.Event{ports.NewEvent(contracts.EventToolCall, contracts.ToolCall{Tool: b.Name, InputSummary: t.summary(string(b.Input))})}
 	var in struct {
 		FilePath     string `json:"file_path"`
 		NotebookPath string `json:"notebook_path"`
@@ -279,11 +274,11 @@ func (t *tracker) toolCall(b block) []ports.Event {
 	_ = json.Unmarshal(b.Input, &in)
 	switch b.Name {
 	case "Edit":
-		evs = append(evs, event(contracts.EventFileEdited, contracts.FileEdited{Path: in.FilePath, Added: lines(in.NewString), Removed: lines(in.OldString)}))
+		evs = append(evs, ports.NewEvent(contracts.EventFileEdited, contracts.FileEdited{Path: in.FilePath, Added: text.Lines(in.NewString), Removed: text.Lines(in.OldString)}))
 	case "Write":
-		evs = append(evs, event(contracts.EventFileEdited, contracts.FileEdited{Path: in.FilePath, Added: lines(in.Content)}))
+		evs = append(evs, ports.NewEvent(contracts.EventFileEdited, contracts.FileEdited{Path: in.FilePath, Added: text.Lines(in.Content)}))
 	case "NotebookEdit":
-		evs = append(evs, event(contracts.EventFileEdited, contracts.FileEdited{Path: in.NotebookPath, Added: lines(in.NewSource)}))
+		evs = append(evs, ports.NewEvent(contracts.EventFileEdited, contracts.FileEdited{Path: in.NotebookPath, Added: text.Lines(in.NewSource)}))
 	case "Bash":
 		t.commands[b.ID] = t.summary(in.Command) // command.run waits for the result: it carries the duration and the exit code
 	}
@@ -296,7 +291,7 @@ func (t *tracker) user(l line) ([]ports.Event, *abort) {
 	}
 	var msg string
 	if json.Unmarshal(l.Message.Content, &msg) == nil { // a plain string: a user message
-		return []ports.Event{event(contracts.EventSessionMessage, contracts.SessionMessage{Role: "user", Text: text.Clip(t.redact(msg), userTextMax, text.Ellipsis)})}, nil
+		return []ports.Event{ports.NewEvent(contracts.EventSessionMessage, contracts.SessionMessage{Role: "user", Text: text.Clip(t.redact(msg), userTextMax, text.Ellipsis)})}, nil
 	}
 	var evs []ports.Event
 	var ab *abort
@@ -341,14 +336,14 @@ func (t *tracker) user(l line) ([]ports.Event, *abort) {
 						run.ExitCode = &n
 					}
 				}
-				evs = append(evs, event(contracts.EventCommandRun, run))
+				evs = append(evs, ports.NewEvent(contracts.EventCommandRun, run))
 				delete(t.commands, b.ToolUseID)
 			}
-			evs = append(evs, event(contracts.EventToolResult, contracts.ToolResult{
+			evs = append(evs, ports.NewEvent(contracts.EventToolResult, contracts.ToolResult{
 				Tool: t.toolNames[b.ToolUseID], OK: !b.IsError, OutputSummary: t.summary(out), DurationMS: took,
 			}))
 		case "text":
-			evs = append(evs, event(contracts.EventSessionMessage, contracts.SessionMessage{Role: "user", Text: text.Clip(t.redact(b.Text), userTextMax, text.Ellipsis)}))
+			evs = append(evs, ports.NewEvent(contracts.EventSessionMessage, contracts.SessionMessage{Role: "user", Text: text.Clip(t.redact(b.Text), userTextMax, text.Ellipsis)}))
 		default:
 			t.unknown["user/"+b.Type]++
 		}
@@ -399,7 +394,7 @@ func (t *tracker) result(l line) []ports.Event {
 			t.unknown["system/hook_started-unmatched"] += n // hook events no tool_result took (diagnosis only)
 		}
 	}
-	return append(evs, event(contracts.EventCost, contracts.Cost{
+	return append(evs, ports.NewEvent(contracts.EventCost, contracts.Cost{
 		InputTokens: session.InputTokens, OutputTokens: session.OutputTokens, CacheReadTokens: session.CacheReadTokens,
 		CacheCreationTokens: session.CacheCreationTokens, Turns: session.Turns, CostUSDMicros: session.CostUSD, Models: session.Models,
 	}))
@@ -428,11 +423,4 @@ func resultText(raw json.RawMessage) string {
 		parts = append(parts, b.Text)
 	}
 	return strings.Join(parts, "\n")
-}
-
-func lines(s string) int {
-	if s == "" {
-		return 0
-	}
-	return strings.Count(strings.TrimSuffix(s, "\n"), "\n") + 1
 }

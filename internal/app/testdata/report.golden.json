@@ -323,6 +323,16 @@
         "cache_rate": 0.75
       }
     ],
+    "by_harness": [
+      {
+        "key": "",
+        "sessions": 4,
+        "finished": 0,
+        "failed": 0,
+        "turns": 17,
+        "cost_usd": 1.85
+      }
+    ],
     "top_sessions": [
       {
         "id": "ss_a",

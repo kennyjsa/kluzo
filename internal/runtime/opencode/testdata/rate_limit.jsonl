@@ -1,0 +1,2 @@
+{"type":"session.init","version":"2.0.4","model":"openrouter/qwen/qwen3-coder:free","tools":["bash","edit","glob","grep","kluzo_result","read","write"],"mcp_connected":true}
+{"type":"session.end","status":"error","error_status":429,"error":"too many requests"}

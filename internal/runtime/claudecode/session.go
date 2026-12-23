@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/platform/exec"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/platform/sessionlog"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -62,7 +62,7 @@ func (rt *Runtime) launch(ctx context.Context, spec ports.SessionSpec, ref strin
 		cleanup()
 		return nil, fmt.Errorf("start claude: %w", err)
 	}
-	logf, err := rt.openLog(spec.SessionID)
+	logf, err := sessionlog.Open(rt.cfg.LogDir, spec.SessionID)
 	if err != nil {
 		proc.Terminate(0)
 		_, _ = io.Copy(io.Discard, proc.Stdout())
@@ -141,7 +141,7 @@ func (s *session) pump() {
 	if res.State == ports.StateFinished {
 		fin.Result = res.Raw
 	}
-	s.emit(event(contracts.EventSessionFinished, fin))
+	s.emit(ports.NewEvent(contracts.EventSessionFinished, fin))
 	s.mu.Lock()
 	s.result = res
 	s.mu.Unlock()
@@ -239,15 +239,4 @@ func (s *session) Cancel() error {
 	s.mu.Unlock()
 	s.proc.Terminate(s.grace)
 	return nil
-}
-
-func (rt *Runtime) openLog(sessionID string) (*os.File, error) {
-	if err := os.MkdirAll(rt.cfg.LogDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create the session log dir: %w", err)
-	}
-	f, err := os.OpenFile(filepath.Join(rt.cfg.LogDir, sessionID+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("open the session log: %w", err)
-	}
-	return f, nil
 }

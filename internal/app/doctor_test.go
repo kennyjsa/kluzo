@@ -11,6 +11,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/codemap/lsp"
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 	"github.com/kennyjsa/kluzo/internal/tracker/github"
 )
@@ -162,10 +163,10 @@ func TestDoctorPermissions(t *testing.T) {
 	}
 }
 
-// Without a model credential the real check of Claude Code fails, and an
-// unknown harness is refused in v0.1.
+// Without a model credential the real check of Claude Code fails, and so
+// does the one of OpenCode when its service does not answer.
 func TestCheckRuntime(t *testing.T) {
-	if _, err := checkRuntime(context.Background(), config.OpenCode, config.Runtime{}, nil); err == nil || !strings.Contains(err.Error(), "not supported") {
+	if _, err := checkRuntime(context.Background(), config.OpenCode, config.Runtime{URL: "http://127.0.0.1:1"}, nil); !errors.Is(err, ports.ErrRuntimeMissing) {
 		t.Errorf("opencode: %v", err)
 	}
 	missing := filepath.Join(t.TempDir(), "claude")
@@ -254,5 +255,42 @@ func TestDoctorCodeMapVersion(t *testing.T) {
 		if err != nil || out.OK() != (c.problem == "") || (c.problem != "" && !strings.Contains(strings.Join(out.Problems, "\n"), c.problem)) {
 			t.Errorf("%s: %+v %v", name, out, err)
 		}
+	}
+}
+
+// free_models: allow is a warning, and a role that falls back to another
+// harness has that harness checked too (AC3, AC4).
+func TestDoctorOpenCode(t *testing.T) {
+	dir, cfg, raw := doctorConfig(t)
+	none := func(context.Context, string, string) ([]string, error) { return nil, nil }
+	var checked []config.Harness
+	d := greenDoctor(t, []string{"HOME=" + t.TempDir()}, none)
+	d.Runtime = func(_ context.Context, h config.Harness, _ config.Runtime, _ []string) (RuntimeCheck, error) {
+		checked = append(checked, h)
+		return RuntimeCheck{Version: "2.0.4"}, nil
+	}
+	out, err := d.Execute(context.Background(), DoctorInput{Dir: dir})
+	if err != nil || !out.OK() || len(out.Warnings) != 0 || len(checked) != 1 || checked[0] != config.ClaudeCode {
+		t.Fatalf("deny: %+v %v %v", out, err, checked)
+	}
+	allow := strings.Replace(string(raw), "free_models: deny", "free_models: allow", 1)
+	role, err := os.ReadFile(filepath.Join(dir, "roles", "implementer.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withFallback := strings.Replace(string(role), "\n---\n", "\nharness: opencode\nmodel: openrouter/qwen/qwen3-coder:free\nfallback: { harness: claude-code, model: sonnet }\n---\n", 1)
+	if err := os.WriteFile(cfg, []byte(allow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "roles", "implementer.md"), []byte(withFallback), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checked = nil
+	out, err = d.Execute(context.Background(), DoctorInput{Dir: dir})
+	if err != nil || !out.OK() || len(out.Warnings) != 1 || !strings.Contains(out.Warnings[0], "free_models is allow") {
+		t.Errorf("allow: %+v %v", out, err)
+	}
+	if len(checked) != 2 || checked[0] != config.ClaudeCode || checked[1] != config.OpenCode {
+		t.Errorf("harnesses checked = %v", checked)
 	}
 }

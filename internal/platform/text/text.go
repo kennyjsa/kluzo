@@ -2,7 +2,10 @@
 // from outside Kluzo in events, prompts and summaries.
 package text
 
-import "unicode/utf8"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // Ellipsis is the mark of the *_summary fields and the other short cuts.
 const Ellipsis = "…"
@@ -23,4 +26,12 @@ func Clip(s string, max int, mark string) string {
 		return string(m[:max])
 	}
 	return string([]rune(s)[:keep]) + mark
+}
+
+// Lines counts the lines of s; a final newline does not start another.
+func Lines(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(strings.TrimSuffix(s, "\n"), "\n") + 1
 }

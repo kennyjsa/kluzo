@@ -40,7 +40,7 @@ func classify(o outcome) ports.Result {
 		// No result message: the harness total is lost, but the session was
 		// paid for. Price what the stream reported, so the journal records it.
 		res.Session = o.t.estimate()
-		res.CostUSD, res.Cumulative = res.Session.CostUSD, plus(o.t.prior, res.Session)
+		res.CostUSD, res.Cumulative = res.Session.CostUSD, o.t.prior.Plus(res.Session)
 	}
 	// The turns of the session are the assistant messages the stream carried:
 	// the result message may be missing (the process was stopped), or its

@@ -763,6 +763,12 @@ func printCost(w io.Writer, c app.ReportCost) {
 			printf(w, "\n")
 		}
 	}
+	if len(c.ByHarness) > 0 {
+		printf(w, "\nby harness:\n")
+	}
+	for _, h := range c.ByHarness {
+		printf(w, "  %-22s %d sessions (%d finished, %d failed), turns %d, US$ %.2f\n", h.Key, h.Sessions, h.Finished, h.Failed, h.Turns, h.CostUSD)
+	}
 	if len(c.TopSessions) > 0 {
 		printf(w, "\nmost expensive sessions:\n")
 	}

@@ -1,11 +1,13 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
 // SwitchModel applies the triage action switch_model to a node: the next
@@ -31,4 +33,18 @@ func (s *Supervisor) roleModel(ro *config.Role) string {
 		return ro.Model
 	}
 	return s.cfg.Project.Config.Defaults.Model
+}
+
+// runtimeFor is the runtime a role runs on: the one of its harness (its own,
+// else the project default; after a switch_model, the one of its fallback)
+// when Others has it, else Runtime.
+func (s *Supervisor) runtimeFor(ro *config.Role, r core.Run) ports.Runtime {
+	h := cmp.Or(ro.Harness, s.cfg.Project.Config.Defaults.Harness)
+	if r.Switched != nil && r.Switched.Role == ro.Name {
+		h = cmp.Or(ro.Fallback.Harness, h)
+	}
+	if rt := s.d.Others[string(h)]; rt != nil {
+		return rt
+	}
+	return s.d.Runtime
 }
