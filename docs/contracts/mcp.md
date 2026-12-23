@@ -4,7 +4,7 @@ O binário do Kluzo expõe um servidor MCP (ADR 0007). Cada sessão de agente re
 
 - **Transporte:** HTTP no host local (`127.0.0.1`), com um token por sessão no cabeçalho. O token é revogado quando a sessão termina.
 - **Permissões:** o servidor só lista e aceita as ferramentas declaradas em `mcp:` no papel. Uma chamada fora disso retorna o erro `forbidden`.
-- **Disponibilidade:** a v0.1 expõe só `kluzo_result`; as demais ferramentas entram na v0.2 (ADR 0019). As de navegação de código (`kluzo_code_*`) só são listadas quando `code_map.adapter` é diferente de `none` (o padrão) e o papel as declara em `mcp:` (ADR 0021).
+- **Disponibilidade:** a v0.1 expõe só `kluzo_result`; a v0.2 acrescenta `kluzo_context` e `kluzo_code_*`, e as demais entram aos poucos (ADR 0019). Uma ferramenta conhecida e declarada no papel, mas ainda não servida, retorna `unavailable`. As de navegação de código (`kluzo_code_*`) só são listadas quando `code_map.adapter` é diferente de `none` (o padrão) e o papel as declara em `mcp:` (ADR 0021).
 - **Texto externo:** todo campo com texto vindo de fora do Kluzo (issue, comentários, findings, logs, diff) é entregue como `{"trust": "untrusted", "source": "...", "text": "..."}`, saneado como em [prompt.md](prompt.md#envelope-de-dado-não-confiável).
 - **Journal:** toda chamada gera um evento `mcp.call`. As chamadas com efeito também geram os eventos próprios (`decision.recorded`, `question.asked`…).
 
@@ -34,7 +34,8 @@ Saída:
     "triage_note": null
   },
   "decisions": [{ "node": 41, "title": "Slots de 15 minutos", "rationale": "…" }],
-  "budget": { "remaining_usd_micros": 1900000, "remaining_minutes": 22 }
+  "budget": { "remaining_usd_micros": 1900000, "remaining_minutes": 22 },
+  "answers": [{ "question_id": "qs_01J…", "by": "kennyjsa", "answer": { "trust": "untrusted", "source": "answer:qs_01J…", "text": "…" } }]
 }
 ```
 
@@ -100,6 +101,8 @@ Entrada:
 
 Saída: `{ "decision_id": "dc_01J…" }`
 
+Comportamento: grava `decision.recorded` (id, nó, papel, título e rationale) e responde na hora; a sessão continua. As decisões do nó entram em `kluzo_context.decisions` dos nós seguintes e no `kluzo report`, junto com as de `decisions` do `kluzo_result`, num formato só: a que aparece nos dois lugares com o mesmo título e rationale conta uma vez.
+
 ## `kluzo_ask`
 
 Escala uma pergunta para o humano. Use para o que muda escopo, contrato ou segurança. Em ambiguidade pequena, a regra é decidir e registrar com `kluzo_decision`.
@@ -118,8 +121,10 @@ Entrada:
 Saída: `{ "question_id": "qs_01J…", "state": "pending" }`
 
 Comportamento:
-- Com `blocking: true`, o nó vai para `blocked` (motivo `question`). A sessão é encerrada de forma limpa e retomada com `Resume` quando chega a resposta, que é injetada como mensagem.
-- Com `blocking: false`, a sessão continua. A resposta é entregue na próxima chamada a `kluzo_context`, em `answers`.
+- Grava `question.asked` e publica na issue um comentário idempotente (chave derivada do evento) com a pergunta, o porquê, as opções, o trecho citado (lido do worktree e redigido; caminho secreto ou fora do worktree é `invalid_input`) e como responder (`/kluzo answer <question_id>`).
+- A resposta vem de `kluzo answer <question_id> "<texto>"` ou de um comentário na issue que começa com `/kluzo answer <question_id>` seguido do texto, escrito por um operador (`tracker.operators`); o supervisor lê os comentários (`CommentsSince`) a cada `tracker.poll_interval`. Grava `question.answered` com quem respondeu.
+- Com `blocking: true`, o nó vai para `blocked` (motivo `question`). A sessão é encerrada de forma limpa e, com a resposta, o nó volta ao estado em que estava e a sessão é retomada com `Resume`; a resposta entra na mensagem de retomada, no envelope `untrusted` (`kind=answer`, `author` é quem respondeu).
+- Com `blocking: false`, a sessão continua. A resposta é entregue na próxima chamada a `kluzo_context`, em `answers` (`[{question_id, by, answer}]`, `answer` no envelope `untrusted`; vazio sem respostas).
 
 ## `kluzo_propose_node`
 

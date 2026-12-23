@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,6 +91,8 @@ type envOpts struct {
 	// code_map.adapter of the project ("": cartog with an index, none without).
 	codeMap     ports.CodeMapper
 	codeAdapter string
+	// log receives the logs of the supervisor (nil: discarded).
+	log *slog.Logger
 }
 
 func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
@@ -110,7 +113,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 	gen := ids.NewGenerator(rand.Reader)
 	tracker := fakes.NewTracker(clk)
 	tracker.AddMilestone("v1", "") // ref "1", the one the workspace is created with
-	issue, err := tracker.CreateIssue(context.Background(), ports.NewIssue{Title: "Agenda API", Body: "Create the agenda endpoints."}, "seed")
+	issue, err := tracker.CreateIssue(context.Background(), ports.NewIssue{Title: "Agenda API", Body: "Create the agenda endpoints.", MilestoneRef: "1"}, "seed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +135,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 		gates = o.gates(repo, dir)
 	}
 	e.sup = build(t, dir, deps{db: db, clock: clk, ids: gen, tracker: tracker, runtime: e.runtime, gates: gates, notifier: e.notifier, host: o.host,
-		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage, codeMap: o.codeMap, codeAdapter: o.codeAdapter}, issue.Ref)
+		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage, codeMap: o.codeMap, codeAdapter: o.codeAdapter, log: o.log}, issue.Ref)
 	return e
 }
 
@@ -188,6 +191,7 @@ type deps struct {
 	tag, tagMessage string
 	codeMap         ports.CodeMapper // nil: no index
 	codeAdapter     string           // code_map.adapter; "": cartog with an index
+	log             *slog.Logger     // nil: discarded
 }
 
 // build starts the MCP server and returns the supervisor of the workspace
@@ -239,7 +243,7 @@ func assemble(t *testing.T, dir string, d deps, issue, model string) (supervisor
 		DB: d.db, Clock: d.clock, IDs: d.ids, Tracker: d.tracker, Runtime: d.runtime, MCP: srv,
 		Git: gitops.New(gitops.Config{ParentEnv: os.Environ()}), Gates: d.gates, Notifier: d.notifier,
 		Nonce: func() (string, error) { return "0123abcd", nil }, HostCredentials: d.host,
-		SCM: d.scm, Docker: docker.New(d.docker.bin, nil), CodeMap: d.codeMap,
+		SCM: d.scm, Docker: docker.New(d.docker.bin, nil), CodeMap: d.codeMap, Log: d.log,
 	}
 	if d.codeAdapter == "" && d.codeMap != nil {
 		d.codeAdapter = "cartog"
@@ -455,6 +459,21 @@ type step struct {
 	tamper  bool              // the session creates a branch outside its own
 	lock    bool              // the session leaves the index of its worktree locked: the commit fails
 	hang    bool              // the session runs until it is cancelled
+	// context, when set, receives the answer of kluzo_context, asked
+	// before the result.
+	context chan<- string
+	// changes, when set, runs before the result with a function that calls
+	// kluzo_changes as an agent would and returns the answer.
+	changes func(spec ports.SessionSpec, ask func() string)
+	// propose are the kluzo_propose_node calls made before the result, in order.
+	propose []map[string]any
+	// ask are the kluzo_ask calls made before the result, in order.
+	ask []map[string]any
+	// decide are the kluzo_decision calls made before the result, in order.
+	decide []map[string]any
+	// afterAsk runs after the kluzo_ask calls with a function that calls a
+	// tool without input as an agent would and returns the answer.
+	afterAsk func(call func(tool string) string)
 	// hold, when set, makes the session wait until it is closed or the
 	// session is cancelled, before its result.
 	hold chan struct{}
@@ -624,6 +643,18 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 	case st.cause != "":
 		p.result = ports.Result{State: ports.StateFailed, Cause: st.cause, Detail: cmp.Or(st.detail, "scripted "+string(st.cause)), CostUSD: 10_000, Cumulative: usage}
 	default:
+		if st.context != nil {
+			st.context <- askContext(ctx, t, spec)
+		}
+		if st.changes != nil {
+			st.changes(spec, func() string { return askTool(ctx, t, spec, mcp.ToolChanges) })
+		}
+		callEach(ctx, t, spec, mcp.ToolPropose, st.propose)
+		callEach(ctx, t, spec, mcp.ToolAsk, st.ask)
+		if st.afterAsk != nil {
+			st.afterAsk(func(tool string) string { return askTool(ctx, t, spec, tool) })
+		}
+		callEach(ctx, t, spec, mcp.ToolDecision, st.decide)
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {
 			p.result.Raw = raw
@@ -633,6 +664,47 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 	}
 	finished, _ := json.Marshal(contracts.SessionFinished{State: p.result.State, Cause: string(p.result.Cause), CostUSDMicros: p.result.CostUSD, Result: p.result.Raw})
 	p.events <- ports.Event{Kind: contracts.EventSessionFinished, Payload: finished}
+}
+
+// askContext calls kluzo_context as an agent would and returns the answer.
+func askContext(ctx context.Context, t *testing.T, spec ports.SessionSpec) string {
+	return askTool(ctx, t, spec, mcp.ToolContext)
+}
+
+// askTool calls a tool without input as an agent would and returns the answer.
+func askTool(ctx context.Context, t *testing.T, spec ports.SessionSpec, tool string) string {
+	c := sdk.NewClient(&sdk.Implementation{Name: "agent", Version: "1"}, nil)
+	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: spec.MCPEndpoint, HTTPClient: &http.Client{Transport: bearer(spec.MCPToken)}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	if err != nil {
+		t.Errorf("connect to the MCP of the session: %v", err)
+		return ""
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: map[string]any{}})
+	if err != nil || res.IsError || len(res.Content) != 1 {
+		t.Errorf("%s: %v %+v", tool, err, res)
+		return ""
+	}
+	return res.Content[0].(*sdk.TextContent).Text
+}
+
+// callEach calls the tool with each of the arguments, as an agent would.
+func callEach(ctx context.Context, t *testing.T, spec ports.SessionSpec, tool string, calls []map[string]any) {
+	if len(calls) == 0 {
+		return
+	}
+	c := sdk.NewClient(&sdk.Implementation{Name: "agent", Version: "1"}, nil)
+	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: spec.MCPEndpoint, HTTPClient: &http.Client{Transport: bearer(spec.MCPToken)}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	if err != nil {
+		t.Errorf("connect to the MCP of the session: %v", err)
+		return
+	}
+	defer func() { _ = cs.Close() }()
+	for _, args := range calls {
+		if res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args}); err != nil || res.IsError {
+			t.Errorf("%s: %v %+v", tool, err, res)
+		}
+	}
 }
 
 // deliver calls kluzo_result with each result, as an agent would.

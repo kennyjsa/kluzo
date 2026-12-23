@@ -290,12 +290,8 @@ func short(sha string) string { return sha[:min(len(sha), 12)] }
 // milestone → main was merged, and then moves the workspace to merged. A
 // failure to ask is logged and asked again at the next interval.
 func (s *Supervisor) watchMerge(ctx context.Context, w *store.WorkspaceRow) (bool, error) {
-	interval := s.cfg.Project.Config.Tracker.PollInterval
-	if interval == 0 {
-		interval = defaultPollInterval
-	}
 	now := s.d.Clock.Now()
-	if w.PR.Ref == "" || (!s.polled.IsZero() && now.Sub(s.polled) < interval) {
+	if w.PR.Ref == "" || (!s.polled.IsZero() && now.Sub(s.polled) < s.pollInterval()) {
 		return false, nil
 	}
 	s.polled = now

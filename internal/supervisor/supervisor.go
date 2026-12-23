@@ -117,6 +117,14 @@ type Supervisor struct {
 	flow core.Flow
 	// polled is when the merge on main was last observed.
 	polled time.Time
+	// labelsPolled and labelCursor pace and position the read of the label
+	// changes that decide proposals.
+	labelsPolled time.Time
+	labelCursor  string
+	// answersPolled is when the comments of the questions were last read, and
+	// cursors the last comment read of each issue.
+	answersPolled time.Time
+	cursors       map[string]string
 	// impasse is the body of the last impasse notified; empty when none.
 	impasse string
 
@@ -267,6 +275,12 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 	w := snap.Workspace
 	if trigger, ok := core.MilestoneTrigger(w.State, w.Milestone); ok {
 		return true, s.moveWorkspace(ctx, trigger)
+	}
+	s.watchProposalLabels(ctx, w)
+	if w.State.Active() {
+		if answered, err := s.watchAnswers(ctx); answered || err != nil {
+			return answered, err
+		}
 	}
 	work := core.WorkOf(w.State, w.Milestone, w.PauseReason)
 	var busy bool
@@ -605,7 +619,8 @@ func (s *Supervisor) decideOnce(ctx context.Context, n store.NodeRow, in core.In
 		if err != nil {
 			return err
 		}
-		extra = append(extra, p)
+		extra = append(extra, store.Event{Kind: contracts.EventProposalCreated, Payload: createdBody(p)})
+		d.Effects = append(slices.Clone(d.Effects), proposalEffect(p))
 	}
 	if tr := d.Triage; tr != nil {
 		body, _ := json.Marshal(tr) // plain data
@@ -704,18 +719,29 @@ func (s *Supervisor) effectSpecs(h store.Header, node, issue string, effects []c
 
 // proposal is the proposal.created of a decision that blocks the node for a
 // proposal: the changes of the session wait for a human (ADR 0020).
-func (s *Supervisor) proposal(d core.Decision, in core.Input) (store.Event, bool, error) {
+func (s *Supervisor) proposal(d core.Decision, in core.Input) (contracts.ProposalCreated, bool, error) {
 	done, ok := in.(core.SessionDone)
-	if !ok || !slices.ContainsFunc(d.Moves, func(m core.Move) bool { return m.Event.Reason == core.BlockedProposal }) {
-		return store.Event{}, false, nil
+	if !ok || len(done.Proposal) == 0 || !slices.ContainsFunc(d.Moves, func(m core.Move) bool { return m.Event.Reason == core.BlockedProposal }) {
+		return contracts.ProposalCreated{}, false, nil
 	}
 	id, err := s.d.IDs.New(ids.Proposal, s.d.Clock.Now())
 	if err != nil {
-		return store.Event{}, false, err
+		return contracts.ProposalCreated{}, false, err
 	}
-	payload, _ := json.Marshal(core.ChangeProposal{Changes: done.Proposal})                                                                                                // plain data
-	body, _ := json.Marshal(contracts.ProposalCreated{ProposalID: id, Kind: contracts.ProposalChange, State: contracts.ProposalPending, Blocking: true, Payload: payload}) // plain data
-	return store.Event{Kind: contracts.EventProposalCreated, Payload: body}, true, nil
+	payload, _ := json.Marshal(core.ChangeProposal{Changes: done.Proposal}) // plain data
+	return contracts.ProposalCreated{ProposalID: id, Kind: contracts.ProposalChange, State: contracts.ProposalPending, Blocking: true, Payload: payload}, true, nil
+}
+
+// proposalEffect is the comment on the issue that announces a new proposal;
+// its key makes a repeat post it once.
+func proposalEffect(p contracts.ProposalCreated) core.Effect {
+	return core.Effect{Kind: core.EffectComment, Key: "proposal-" + p.ProposalID, Body: core.ProposalComment(p)}
+}
+
+// createdBody is the payload of the proposal.created event.
+func createdBody(p contracts.ProposalCreated) json.RawMessage {
+	body, _ := json.Marshal(p) // plain data
+	return body
 }
 
 // node reads the current row of a node.

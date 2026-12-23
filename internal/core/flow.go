@@ -117,6 +117,9 @@ type Run struct {
 	Implementer *HarnessSession
 	Report      json.RawMessage // the last accepted node-result
 	Responses   []Response      // its answers to the open findings
+	// Answers are the answers to the blocking questions of the implementer,
+	// until its next session ends: the resumed session gets them.
+	Answers []Answer `json:",omitempty"`
 	// Fresh asks for a new worktree before the next implementer session: set
 	// at the start of every attempt.
 	Fresh bool
@@ -207,6 +210,13 @@ type SessionDone struct {
 	// Tampered means the session changed the refs, the git configuration or
 	// the hooks (ADR 0024, item 4): the node fails.
 	Tampered bool
+	// Proposed means the session made a blocking kluzo_propose_node and ended
+	// without a result: the node waits for the decision of a person.
+	Proposed bool
+	// Asked means the session made a blocking kluzo_ask and ended without a
+	// result: the node waits for the answer, and the conversation is kept for
+	// the Resume that delivers it.
+	Asked bool
 	// Head is the commit of the implementer's work, and Base the commit its
 	// attempt started from (set by the first session of an attempt).
 	Head, Base string
@@ -387,6 +397,8 @@ func Apply(s NodeFlow, in Input, f Flow, lim Limits) (Decision, error) {
 		err = d.tipMoved()
 	case ProposalDecided:
 		err = d.proposalDecided(in)
+	case QuestionAnswered:
+		err = d.questionAnswered(in)
 	case Unblock:
 		err = d.unblock(in)
 	case Retry:
@@ -518,6 +530,13 @@ func (d *decider) session(in SessionDone) error {
 	case in.Tampered:
 		d.failure = NewSignature("tampered", st.Role, "", in.Detail)
 		return d.fail("the session changed the repository outside its branch: " + in.Detail)
+	case in.Proposed:
+		return d.block(BlockedProposal, "the "+st.Role+" proposed a change to the plan and waits for a human decision (kluzo proposal)")
+	case in.Asked:
+		if st.Role == RoleImplementer {
+			r.Implementer = in.Session
+		}
+		return d.block(BlockedQuestion, "the "+st.Role+" asked a question and waits for the answer (see the comment on the issue)")
 	case in.State != ports.StateFinished || len(in.Raw) == 0:
 		return d.failed(st, in)
 	case st.Role == RoleImplementer:
@@ -619,7 +638,7 @@ func (d *decider) implemented(in SessionDone) error {
 	if res.Status != "done" {
 		return d.block(BlockedTriage, gaveUp(res))
 	}
-	r.Implementer, r.Report, r.Responses, r.Head, r.Note = in.Session, in.Raw, res.Responses, in.Head, nil
+	r.Implementer, r.Report, r.Responses, r.Head, r.Note, r.Answers = in.Session, in.Raw, res.Responses, in.Head, nil, nil
 	if in.Base != "" {
 		r.Base = in.Base
 	}

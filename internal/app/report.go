@@ -66,11 +66,23 @@ type ReportOutput struct {
 	Routing *ReportRouting `json:"routing,omitempty"`
 	// Failures are the failures by signature, the most frequent first.
 	Failures []ReportFailure `json:"failures_by_signature"`
+	// Decisions are the decisions the agents took, oldest first: those of
+	// kluzo_decision and those of the decisions of kluzo_result, in one format.
+	Decisions []ReportDecision `json:"decisions"`
 	// MigratedFrom and MigratedTo are the schema versions of the journal and of
 	// the binary when the report was read from a migrated copy of an older
 	// journal; absent otherwise.
 	MigratedFrom int `json:"migrated_from,omitempty"`
 	MigratedTo   int `json:"migrated_to,omitempty"`
+}
+
+// ReportDecision is a decision of an agent: the issue of its node, the role
+// that took it, and why.
+type ReportDecision struct {
+	Issue     string `json:"issue"`
+	Role      string `json:"role,omitempty"`
+	Title     string `json:"title"`
+	Rationale string `json:"rationale"`
 }
 
 // ReportFailure is one failure signature: how many returns have it, in which
@@ -226,7 +238,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	out := ReportOutput{Milestone: milestone, Workspace: w.ID, State: string(w.State),
 		CostUSD: config.USD(w.CostUSDMicros), BudgetUSD: config.USD(w.BudgetUSDMicros),
 		OriginalBudgetUSD: config.USD(w.BudgetUSDMicros), BudgetRaises: []ReportBudgetRaise{},
-		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}, Failures: []ReportFailure{}}
+		NodesByState: []ReportCount{}, Nodes: []ReportNode{}, Gates: []ReportGate{}, Syncs: []contracts.MilestoneSynced{}, DeletedBranches: []string{}, Failures: []ReportFailure{}, Decisions: []ReportDecision{}}
 	var start, end time.Time
 	if len(events) > 0 {
 		start, end = events[0].TS, events[len(events)-1].TS
@@ -270,7 +282,17 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 	}
 	sort.SliceStable(out.Nodes, func(i, j int) bool { return issueLess(out.Nodes[i].Issue, out.Nodes[j].Issue) })
 	out.Failures = failureReport(out.Nodes)
-	var err error
+	decisions, err := store.Decisions(events)
+	if err != nil {
+		return out, err
+	}
+	for _, d := range decisions {
+		n, err := snap.Node(d.NodeID)
+		if err != nil {
+			return out, err
+		}
+		out.Decisions = append(out.Decisions, ReportDecision{Issue: n.IssueRef, Role: d.Role, Title: d.Title, Rationale: d.Rationale})
+	}
 	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
 		return out, err
 	}

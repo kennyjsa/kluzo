@@ -41,9 +41,10 @@ type issue struct {
 }
 
 type comment struct {
-	id   int
-	body string
-	at   time.Time
+	id     int
+	author string
+	body   string
+	at     time.Time
 }
 
 type event struct {
@@ -262,6 +263,20 @@ func (t *Tracker) AddLabels(_ context.Context, issueRef string, labels []string)
 	return nil
 }
 
+// LabelAs applies label to the issue the way a person does, recording actor
+// as who applied it (the other writes record Actor, the bot).
+func (t *Tracker) LabelAs(issueRef, label, actor string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	is, err := t.find(issueRef)
+	if err != nil {
+		return err
+	}
+	t.addLabel(is, label)
+	t.events[len(t.events)-1].change.Actor = actor
+	return nil
+}
+
 // Comment implements ports.Tracker.
 func (t *Tracker) Comment(_ context.Context, issueRef, body, idemKey string) (ports.CommentRef, error) {
 	t.mu.Lock()
@@ -277,10 +292,23 @@ func (t *Tracker) Comment(_ context.Context, issueRef, body, idemKey string) (po
 		return ref, nil
 	}
 	t.nextID++
-	is.comments = append(is.comments, comment{id: t.nextID, body: body, at: t.clock.Now()})
+	is.comments = append(is.comments, comment{id: t.nextID, author: Actor, body: body, at: t.clock.Now()})
 	ref := ports.CommentRef{ID: strconv.Itoa(t.nextID), URL: fmt.Sprintf("fake://issue/%s#comment-%d", issueRef, t.nextID)}
 	is.idemKeys[idemKey] = ref
 	return ref, nil
+}
+
+// CommentAs adds a comment of a person on the issue, as a user would write it.
+func (t *Tracker) CommentAs(issueRef, author, body string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	is, err := t.find(issueRef)
+	if err != nil {
+		return err
+	}
+	t.nextID++
+	is.comments = append(is.comments, comment{id: t.nextID, author: author, body: body, at: t.clock.Now()})
+	return nil
 }
 
 // CommentsSince implements ports.Tracker.
@@ -299,7 +327,7 @@ func (t *Tracker) CommentsSince(_ context.Context, issueRef, cursor string) ([]p
 	var out []ports.Comment
 	for _, c := range is.comments {
 		if c.id > after {
-			out = append(out, ports.Comment{ID: strconv.Itoa(c.id), Author: Actor, Body: c.body, CreatedAt: c.at})
+			out = append(out, ports.Comment{ID: strconv.Itoa(c.id), Author: c.author, Body: c.body, CreatedAt: c.at})
 			next = c.id
 		}
 	}

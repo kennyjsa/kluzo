@@ -19,8 +19,6 @@ const (
 	ToolCodeRefs = "kluzo_code_refs"
 )
 
-const errInvalidInput = "invalid_input"
-
 // codeTool describes one kluzo_code_* tool: its input schema and how it
 // answers from the index.
 type codeTool struct {

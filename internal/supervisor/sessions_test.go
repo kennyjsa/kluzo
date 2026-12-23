@@ -4,16 +4,20 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/mcp"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/prompt"
 	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
@@ -271,4 +275,325 @@ func TestSessionFocusListsTheReferences(t *testing.T) {
 	if strings.Contains(calls[1].prompt, "docs/development.md") || !strings.Contains(calls[1].prompt, "docs/contracts/ (contracts rule), docs/architecture/packages.md") {
 		t.Errorf("the reviewer gets the general references only:\n%s", calls[1].prompt)
 	}
+}
+
+// AC1, AC3: a real node of the fake serves kluzo_context to a role that
+// declares it, with the node's data in the untrusted envelope, and the call
+// is in the journal.
+func TestSessionServesKluzoContext(t *testing.T) {
+	answer := make(chan string, 1)
+	first := impl(implemented())
+	first.context = answer
+	e := newEnvWith(t, envOpts{prepare: func(repo string) {
+		role := filepath.Join(repo, ".kluzo", "roles", "implementer.md")
+		raw, err := os.ReadFile(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(role, []byte(strings.Replace(string(raw), "mcp: [kluzo_result]", "mcp: [kluzo_result, kluzo_context]", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}}, first, rev(reviewed(true, nil)))
+	e.drain()
+
+	var got struct {
+		Workspace struct{ Milestone, Branch string }
+		Node      struct {
+			Issue      string
+			Title      map[string]string
+			Acceptance []map[string]string
+			Attempt    int
+		}
+		Neighbors map[string][]any
+		Budget    struct {
+			USD int64 `json:"remaining_usd_micros"`
+		}
+	}
+	if err := json.Unmarshal([]byte(<-answer), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Workspace.Milestone != "v1" || got.Workspace.Branch != "milestone/v1" || got.Node.Issue != e.issue || got.Node.Attempt != 1 {
+		t.Errorf("context = %+v", got)
+	}
+	if got.Node.Title["trust"] != "untrusted" || len(got.Node.Acceptance) != 1 || got.Node.Acceptance[0]["trust"] != "untrusted" || !strings.Contains(got.Node.Acceptance[0]["text"], "AC1") {
+		t.Errorf("node = %+v, want the envelope", got.Node)
+	}
+	if got.Neighbors["blocked_by"] == nil || got.Budget.USD <= 0 {
+		t.Errorf("neighbors %v budget %d", got.Neighbors, got.Budget.USD)
+	}
+	var found bool
+	for _, ev := range e.events(contracts.EventMCPCall) {
+		found = found || strings.Contains(string(ev.Payload), mcp.ToolContext)
+	}
+	if !found {
+		t.Error("no mcp.call for kluzo_context in the journal")
+	}
+}
+
+// withTool declares an MCP tool in the implementer role of the repository.
+func withTool(tool string) func(repo string) {
+	return func(repo string) {
+		role := filepath.Join(repo, ".kluzo", "roles", "implementer.md")
+		raw, err := os.ReadFile(role)
+		if err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(role, []byte(strings.Replace(string(raw), "mcp: [kluzo_result]", "mcp: [kluzo_result, "+tool+"]", 1)), 0o644); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// issueCount is how many issues the tracker holds in the milestone.
+func (e *env) issueCount() int {
+	e.t.Helper()
+	is, err := e.tracker.MilestoneIssues(context.Background(), "1")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return len(is)
+}
+
+// AC1, AC3: a non-blocking proposal is stored as pending, with the id it was
+// answered with, and the session goes on to its result; no issue is created.
+func TestProposeNodeNonBlockingKeepsTheSessionGoing(t *testing.T) {
+	first := impl(implemented())
+	first.propose = []map[string]any{{"kind": "new_node", "title": "Idempotency", "why": "Redeliveries duplicate payments.", "areas": []string{"payments"}}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolPropose)}, first, rev(reviewed(true, nil)))
+	before := e.issueCount()
+	e.drain()
+
+	ps, err := e.db.Proposals(context.Background())
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("proposals %+v, err %v", ps, err)
+	}
+	if p := ps[0]; p.Kind != mcp.ProposeNewNode || p.State != contracts.ProposalPending || p.Blocking || p.Node != e.node || !strings.Contains(string(p.Payload), "Idempotency") {
+		t.Errorf("proposal = %+v", p)
+	}
+	if st := e.nodeState(e.node); st == core.NodeBlocked {
+		t.Errorf("node %s: a non-blocking proposal blocked it", st)
+	}
+	if _, r := e.nodeRow(); r.Report == nil {
+		t.Error("the implementer's result was not accepted")
+	}
+	if got := e.issueCount(); got != before {
+		t.Errorf("issues %d, want %d: nothing is created before the approval", got, before)
+	}
+}
+
+// AC2, AC3: a blocking proposal ends the session cleanly: the node is blocked
+// for the proposal, with no triage and no retry, and nothing is created.
+func TestProposeNodeBlockingBlocksTheNode(t *testing.T) {
+	first := impl()
+	first.propose = []map[string]any{{"kind": "split", "title": "Too big", "why": "Two concerns.", "blocking": true,
+		"subtasks_as_nodes": []any{map[string]any{"title": "a"}, map[string]any{"title": "b"}}}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolPropose)}, first)
+	before := e.issueCount()
+	e.drain()
+
+	n, _ := e.nodeRow()
+	if n.State != core.NodeBlocked || n.BlockedReason != core.BlockedProposal {
+		t.Fatalf("node %s (%s), want blocked for a proposal", n.State, n.BlockedReason)
+	}
+	ps, _ := e.db.Proposals(context.Background())
+	if len(ps) != 1 || ps[0].Kind != mcp.ProposeSplit || !ps[0].Blocking || ps[0].State != contracts.ProposalPending {
+		t.Fatalf("proposals %+v", ps)
+	}
+	if got := len(e.runtime.Calls()); got != 1 {
+		t.Errorf("%d sessions ran, want 1: the session ended cleanly, without a retry", got)
+	}
+	if len(e.events(contracts.EventTriageDecided)) != 0 {
+		t.Error("the blocked session went through triage")
+	}
+	if got := e.issueCount(); got != before {
+		t.Errorf("issues %d, want %d: nothing is created before the approval", got, before)
+	}
+}
+
+// AC1, AC3: kluzo_ask records question.asked and posts one comment on the
+// issue with the question, why, options, the redacted code and how to answer;
+// a non-blocking question lets the session go on to its result.
+func TestAskNonBlockingEscalatesAndKeepsTheSessionGoing(t *testing.T) {
+	first := impl(implemented())
+	first.files = maps.Clone(work)
+	first.files["acl.go"] = "package acl\n\nvar token = \"ghp_" + strings.Repeat("a", 36) + "\"\n"
+	first.ask = []map[string]any{{"question": "Can a professional see another's agenda?", "why": "The criteria do not say.",
+		"options": []string{"No", "Yes, same clinic"}, "snippet": map[string]any{"file": "acl.go", "start": 1, "end": 3}}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolAsk)}, first, rev(reviewed(true, nil)))
+	e.drain()
+
+	evs := e.events(contracts.EventQuestionAsked)
+	if len(evs) != 1 || evs[0].NodeID != e.node {
+		t.Fatalf("question.asked events %+v", evs)
+	}
+	var asked contracts.QuestionAsked
+	if err := json.Unmarshal(evs[0].Payload, &asked); err != nil || asked.Blocking || asked.Snippet == nil {
+		t.Fatalf("payload %s, err %v", evs[0].Payload, err)
+	}
+	var posted []string
+	for _, c := range e.comments() {
+		if strings.Contains(c, "question `"+asked.QuestionID+"`") {
+			posted = append(posted, c)
+		}
+	}
+	if len(posted) != 1 {
+		t.Fatalf("%d question comments, want 1: %q", len(posted), e.comments())
+	}
+	for _, want := range []string{"Can a professional see another's agenda?", "The criteria do not say.", "2. Yes, same clinic", "`acl.go` lines 1-3", "package acl", "/kluzo answer " + asked.QuestionID} {
+		if !strings.Contains(posted[0], want) {
+			t.Errorf("comment lacks %q:\n%s", want, posted[0])
+		}
+	}
+	if strings.Contains(posted[0], "ghp_") {
+		t.Errorf("the quoted code was not redacted:\n%s", posted[0])
+	}
+	if st := e.nodeState(e.node); st == core.NodeBlocked {
+		t.Errorf("node %s: a non-blocking question blocked it: %q", st, e.comments())
+	}
+	if _, r := e.nodeRow(); r.Report == nil {
+		t.Error("the implementer's result was not accepted")
+	}
+}
+
+// AC1: kluzo_decision journals decision.recorded with the node, the role, the
+// title and the rationale, and the session goes on to its result.
+func TestDecisionIsJournaledAndKeepsTheSessionGoing(t *testing.T) {
+	first := impl(implemented())
+	first.decide = []map[string]any{{"title": "UTC in the database", "rationale": "Convert at the edge."}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolDecision)}, first, rev(reviewed(true, nil)))
+	e.drain()
+
+	evs := e.events(contracts.EventDecisionRecorded)
+	if len(evs) != 1 || evs[0].NodeID != e.node || evs[0].SessionID == "" {
+		t.Fatalf("decision.recorded events %+v", evs)
+	}
+	var got contracts.DecisionRecorded
+	if err := json.Unmarshal(evs[0].Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got.DecisionID, "dc_") || got.Author != "implementer" || got.Title != "UTC in the database" || got.Rationale != "Convert at the edge." {
+		t.Errorf("payload %+v", got)
+	}
+	if _, r := e.nodeRow(); r.Report == nil {
+		t.Error("the implementer's result was not accepted")
+	}
+}
+
+// AC2, AC3: a blocking question ends the session cleanly: the node is blocked
+// for the question, with no triage and no retry, the harness conversation is
+// kept for the Resume and the comment is on the issue.
+func TestAskBlockingBlocksTheNodeAndKeepsTheConversation(t *testing.T) {
+	first := impl()
+	first.ask = []map[string]any{{"question": "Which clinic scope?", "why": "Undefined.", "blocking": true}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolAsk)}, first)
+	e.drain()
+
+	n, r := e.nodeRow()
+	if n.State != core.NodeBlocked || n.BlockedReason != core.BlockedQuestion {
+		t.Fatalf("node %s (%s), want blocked for a question", n.State, n.BlockedReason)
+	}
+	if r.Implementer == nil || r.Implementer.Ref == "" {
+		t.Errorf("the conversation was not kept for the Resume: %+v", r.Implementer)
+	}
+	if got := len(e.runtime.Calls()); got != 1 {
+		t.Errorf("%d sessions ran, want 1: the session ended cleanly, without a retry", got)
+	}
+	if len(e.events(contracts.EventTriageDecided)) != 0 {
+		t.Error("the blocked session went through triage")
+	}
+	if len(e.events(contracts.EventQuestionAsked)) != 1 || !slices.ContainsFunc(e.comments(), func(c string) bool { return strings.Contains(c, "Which clinic scope?") }) {
+		t.Errorf("question.asked %d, comments %q", len(e.events(contracts.EventQuestionAsked)), e.comments())
+	}
+}
+
+// AC1, AC2, AC3: of two nodes at work together, the second sees the first in
+// kluzo_changes after the first is integrated and not before; the commit it
+// was born at stays the same, the tip moves, and symbols are empty without a
+// CodeMapper.
+func TestChangesShowsWhatWasIntegratedSinceDispatch(t *testing.T) {
+	e, before, after := twoNodesAsk(t, nil)
+	b, a := parseChanges(t, before), parseChanges(t, after)
+	if len(b.Since) != 40 || b.Tip != b.Since || len(b.Integrated) != 0 || b.Active == nil {
+		t.Errorf("before the integration: %+v", b)
+	}
+	if a.Since != b.Since || a.Tip == a.Since || len(a.Integrated) != 1 {
+		t.Fatalf("after the integration: %+v", a)
+	}
+	got := a.Integrated[0]
+	if got.Issue != e.issue || got.Title != "Agenda API" || len(got.Files) == 0 || got.Symbols == nil || len(got.Symbols) != 0 ||
+		got.Summary["trust"] != "untrusted" || got.Summary["source"] != "node-result:"+e.issue || got.Summary["text"] != "done" {
+		t.Errorf("integrated = %+v", got)
+	}
+}
+
+// symbolIndex is a code index whose Find answers the same symbols at any tip.
+type symbolIndex struct {
+	ports.CodeMapper
+	symbols []ports.Symbol
+}
+
+func (symbolIndex) Update(context.Context, string) error { return nil }
+
+func (m symbolIndex) Find(context.Context, ports.FindQuery) ([]ports.Symbol, error) {
+	return m.symbols, nil
+}
+
+// AC1, AC2: with a CodeMapper, symbols are those of the files the integrated
+// node changed, and none of other files.
+func TestChangesListsTheSymbolsOfTheIntegratedFiles(t *testing.T) {
+	index := symbolIndex{symbols: []ports.Symbol{{Symbol: "agenda.Book", Path: "agenda.go"}, {Symbol: "billing.Charge", Path: "billing.go"}}}
+	_, _, after := twoNodesAsk(t, index)
+	if got := parseChanges(t, after).Integrated; len(got) != 1 || !slices.Equal(got[0].Symbols, []string{"agenda.Book"}) {
+		t.Errorf("integrated = %+v, want only agenda.Book", got)
+	}
+}
+
+type changesAnswer struct {
+	Since, Tip string
+	Integrated []struct {
+		Issue, Title string
+		Files        []string
+		Symbols      []string
+		Summary      map[string]string
+	}
+	Active []any `json:"active_in_my_areas"`
+}
+
+func parseChanges(t *testing.T, raw string) changesAnswer {
+	t.Helper()
+	var c changesAnswer
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// twoNodesAsk runs two nodes together; the second asks kluzo_changes once at
+// the start and once after the first is integrated, and the answers are
+// returned.
+func twoNodesAsk(t *testing.T, index ports.CodeMapper) (e *env, before, after string) {
+	t.Helper()
+	e = newEnvWith(t, envOpts{codeMap: index, prepare: func(repo string) { maxParallel(t, repo, "2"); withTool(mcp.ToolChanges)(repo) }})
+	node := e.addNode("Settings", "ui")
+	secondRef := "2"
+	asked1, asked2, gate := make(chan string, 1), make(chan string, 1), make(chan struct{})
+	step1 := impl(implemented())
+	step1.changes = func(spec ports.SessionSpec, ask func() string) {
+		if filepath.Base(spec.Workdir) != secondRef {
+			return
+		}
+		asked1 <- ask()
+		<-gate
+		asked2 <- ask()
+	}
+	e.runtime.byRole = map[string]step{core.RoleImplementer: step1, core.RoleReviewer: rev(reviewed(true, nil))}
+
+	e.stepUntil("the first node integrated", func() bool { return e.nodeState(e.node) == core.NodeIntegrated }, nil)
+	close(gate)
+	e.drain()
+	if s := e.nodeState(node); s != core.NodeIntegrated {
+		t.Fatalf("second node is %s", s)
+	}
+
+	return e, <-asked1, <-asked2
 }

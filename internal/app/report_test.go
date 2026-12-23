@@ -98,6 +98,11 @@ func reportJournal() []store.Event {
 	turn(132, "ss_b", 1, 2, 0, 900, 5, contracts.TurnTool{Name: "Read", Bytes: 600})
 	// A session from before the manifest and the tokens existed.
 	add(51, contracts.EventSessionStarted, "n2", "ss_old", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1})
+	// Decisions by both ways: n1 records one with kluzo_decision and delivers
+	// it again, with another, in its result; the result of n2 repeats none.
+	add(36, contracts.EventDecisionRecorded, "n1", "ss_a", contracts.DecisionRecorded{DecisionID: "dc_1", Author: "implementer", Title: "UTC in the database", Rationale: "Convert at the edge."})
+	add(130, contracts.EventSessionFinished, "n1", "ss_a", contracts.SessionFinished{State: "finished", Result: json.RawMessage(
+		`{"decisions":[{"title":"UTC in the database","rationale":"Convert at the edge."},{"title":"Slots of 15 minutes","rationale":"Matches the clinic."}]}`)})
 	// The journal is in time order; the ids stay unique.
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS.Before(out[j].TS) })
 	return out
@@ -149,6 +154,22 @@ func TestReportGolden(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("report:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// AC2, AC3: the decisions of kluzo_decision and of the result come in one
+// format, and the one delivered by both ways counts once.
+func TestReportDecisionsHaveOneFormat(t *testing.T) {
+	out, err := buildReport("v1", reportSnapshot(), reportJournal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ReportDecision{
+		{Issue: "1", Role: "implementer", Title: "UTC in the database", Rationale: "Convert at the edge."},
+		{Issue: "1", Role: "implementer", Title: "Slots of 15 minutes", Rationale: "Matches the clinic."},
+	}
+	if !reflect.DeepEqual(out.Decisions, want) {
+		t.Errorf("decisions = %+v, want %+v", out.Decisions, want)
 	}
 }
 
