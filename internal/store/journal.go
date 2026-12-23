@@ -177,6 +177,60 @@ func MilestoneSyncs(events []Event) ([]contracts.MilestoneSynced, error) {
 	return out, nil
 }
 
+// Decision is a choice an agent took under ambiguity, from the journal.
+type Decision struct {
+	NodeID    string
+	Role      string
+	Title     string
+	Rationale string
+}
+
+// Decisions lists the decisions of the events, oldest first, in one format:
+// those recorded by kluzo_decision (decision.recorded) and those the sessions
+// delivered in the decisions of their kluzo_result (session.finished). A
+// decision that comes by both ways, or twice, with the same node, title and
+// rationale counts once.
+func Decisions(events []Event) ([]Decision, error) {
+	var out []Decision
+	seen := map[Decision]bool{}
+	add := func(d Decision) {
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	roles := map[string]string{} // session id -> role
+	for _, e := range events {
+		switch e.Kind {
+		case contracts.EventSessionStarted:
+			var p contracts.SessionStarted
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			roles[e.SessionID] = p.Role
+		case contracts.EventDecisionRecorded:
+			var p contracts.DecisionRecorded
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			add(Decision{NodeID: e.NodeID, Role: p.Author, Title: p.Title, Rationale: p.Rationale})
+		case contracts.EventSessionFinished:
+			var p struct {
+				Result struct {
+					Decisions []struct{ Title, Rationale string } `json:"decisions"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal(e.Payload, &p); err != nil {
+				return nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			for _, d := range p.Result.Decisions {
+				add(Decision{NodeID: e.NodeID, Role: roles[e.SessionID], Title: d.Title, Rationale: d.Rationale})
+			}
+		}
+	}
+	return out, nil
+}
+
 // MilestoneClosing is what the closing of a merged milestone did, read from
 // the events: the tag put on the merge commit (nil when the plan has none, or
 // the tag is not done) and the branches deleted from the remote.

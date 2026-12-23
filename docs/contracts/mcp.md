@@ -100,6 +100,8 @@ Entrada:
 
 Saída: `{ "decision_id": "dc_01J…" }`
 
+Comportamento: grava `decision.recorded` (id, nó, papel, título e rationale) e responde na hora; a sessão continua. As decisões do nó entram em `kluzo_context.decisions` dos nós seguintes e no `kluzo report`, junto com as de `decisions` do `kluzo_result`, num formato só: a que aparece nos dois lugares com o mesmo título e rationale conta uma vez.
+
 ## `kluzo_ask`
 
 Escala uma pergunta para o humano. Use para o que muda escopo, contrato ou segurança. Em ambiguidade pequena, a regra é decidir e registrar com `kluzo_decision`.
