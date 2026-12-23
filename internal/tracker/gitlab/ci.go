@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"slices"
 
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
@@ -61,25 +60,6 @@ func checkState(s string) string {
 	}
 	return ports.CheckError
 }
-
-// WaitChecks reads the checks until none is pending, the timeout
-// (Options.CITimeout) has passed on the adapter's clock, or ctx ends. It reads
-// once per Options.CIPollInterval, and each read goes through the rate limiter.
-// When the time is up it returns the last reading, still with pending checks.
-func (a *Adapter) WaitChecks(ctx context.Context, sha string, required []string) ([]ports.CheckRun, error) {
-	deadline := a.clock.Now().Add(a.ciTimeout)
-	for {
-		runs, err := a.Checks(ctx, sha, required)
-		if err != nil || !slices.ContainsFunc(runs, isPending) || !a.clock.Now().Add(a.ciInterval).Before(deadline) {
-			return runs, err
-		}
-		if err := a.sleep(ctx, a.ciInterval); err != nil {
-			return nil, err
-		}
-	}
-}
-
-func isPending(r ports.CheckRun) bool { return r.State == ports.CheckPending }
 
 // LogURL implements ports.CI: the page where the job shows its log.
 func (a *Adapter) LogURL(_ context.Context, check ports.CheckRun) (string, error) {

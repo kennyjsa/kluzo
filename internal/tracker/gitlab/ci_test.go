@@ -92,80 +92,21 @@ func TestChecksOfAnUnknownCommitAreNotFound(t *testing.T) {
 	}
 }
 
-// WaitChecks reads once per poll interval, stops when nothing is pending, and
-// gives up, with the last reading, at the timeout.
-func TestWaitChecks(t *testing.T) {
-	newWaiter := func(t *testing.T) (*harness, *Adapter) {
-		h := newHarness(t)
-		a, err := New(Options{
-			Project: "acme/payments", Token: fakeToken, BaseURL: h.f.srv.URL, HTTPClient: h.f.srv.Client(), Clock: h.clock,
-			CITimeout: 10 * time.Minute, CIPollInterval: time.Minute,
-			Sleep: func(_ context.Context, d time.Duration) error {
-				h.sleeps = append(h.sleeps, d)
-				h.clock.Advance(d)
-				return nil
-			},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return h, a
+// Polling the checks (the gates runner does it, at its own interval and with
+// its own timeout) goes through the rate limiter: a 429 is waited out, as
+// GitLab asks, instead of being hammered.
+func TestChecksWaitOutARateLimit(t *testing.T) {
+	h := newHarness(t)
+	sha := h.f.commit("issue/3")
+	h.f.addPipeline(sha, "running")
+	h.f.limited, h.f.retryAfter = 2, "7"
+	got, err := h.a.Checks(context.Background(), sha, []string{PipelineCheck})
+	if err != nil || got[0].State != ports.CheckPending {
+		t.Fatalf("got %+v, %v", got, err)
 	}
-
-	t.Run("returns at once when nothing is pending", func(t *testing.T) {
-		h, a := newWaiter(t)
-		sha := h.f.commit("issue/3")
-		h.f.addPipeline(sha, "success")
-		got, err := a.WaitChecks(context.Background(), sha, []string{PipelineCheck})
-		if err != nil || got[0].State != ports.CheckPassed || len(h.sleeps) != 0 {
-			t.Errorf("got %+v, %v, sleeps %v", got, err, h.sleeps)
-		}
-	})
-
-	t.Run("waits until the pipeline finishes", func(t *testing.T) {
-		h, a := newWaiter(t)
-		sha := h.f.commit("issue/4")
-		h.f.addPipeline(sha, "running")
-		a.sleep = func(_ context.Context, d time.Duration) error {
-			h.sleeps = append(h.sleeps, d)
-			h.clock.Advance(d)
-			if len(h.sleeps) == 3 {
-				h.f.addPipeline(sha, "failed")
-			}
-			return nil
-		}
-		got, err := a.WaitChecks(context.Background(), sha, []string{PipelineCheck})
-		if err != nil || got[0].State != ports.CheckFailed {
-			t.Fatalf("got %+v, %v", got, err)
-		}
-		if len(h.sleeps) != 3 || h.sleeps[0] != time.Minute || h.f.countRequests("/api/v4/projects/acme%2Fpayments/pipelines") != 4 {
-			t.Errorf("sleeps = %v, pipeline reads = %d; want 3 sleeps of a minute and 4 reads", h.sleeps, h.f.countRequests("/api/v4/projects/acme%2Fpayments/pipelines"))
-		}
-	})
-
-	t.Run("gives up at the timeout without hammering the API", func(t *testing.T) {
-		h, a := newWaiter(t)
-		sha := h.f.commit("issue/5")
-		h.f.addPipeline(sha, "running")
-		got, err := a.WaitChecks(context.Background(), sha, []string{PipelineCheck})
-		if err != nil || got[0].State != ports.CheckPending {
-			t.Fatalf("got %+v, %v", got, err)
-		}
-		if reads := h.f.countRequests("/api/v4/projects/acme%2Fpayments/pipelines"); reads != 10 {
-			t.Errorf("reads = %d, want 10 (one a minute for ten minutes)", reads)
-		}
-	})
-
-	t.Run("a cancelled context ends the wait", func(t *testing.T) {
-		h, a := newWaiter(t)
-		sha := h.f.commit("issue/6")
-		h.f.addPipeline(sha, "running")
-		boom := errors.New("cancelled")
-		a.sleep = func(context.Context, time.Duration) error { return boom }
-		if _, err := a.WaitChecks(context.Background(), sha, nil); !errors.Is(err, boom) {
-			t.Errorf("err = %v, want the sleep error", err)
-		}
-	})
+	if len(h.sleeps) != 2 || h.sleeps[0] < 7*time.Second {
+		t.Errorf("sleeps = %v, want two waits of at least 7s", h.sleeps)
+	}
 }
 
 func TestLogURL(t *testing.T) {

@@ -1,7 +1,5 @@
 package gitlab
 
-import "strings"
-
 type fakeStatus struct {
 	Name      string `json:"name"`
 	Status    string `json:"status"`
@@ -36,17 +34,4 @@ func (f *fakeGitLab) addPipeline(sha, status string) {
 	defer f.mu.Unlock()
 	id := len(f.pipelines[sha]) + 1
 	f.pipelines[sha] = append(f.pipelines[sha], fakePipeline{ID: id, Status: status, WebURL: "https://gitlab.test/pipelines/" + sha[:7]})
-}
-
-// countRequests is how many requests the path prefix received.
-func (f *fakeGitLab) countRequests(prefix string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := 0
-	for _, r := range f.requests {
-		if strings.HasPrefix(r, prefix) {
-			n++
-		}
-	}
-	return n
 }
