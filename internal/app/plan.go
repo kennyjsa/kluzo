@@ -98,6 +98,10 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 	if err := checkReferences(ctx, h, p, pl, integ, base); err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
+	frozen, err := freezeContext(ctx, h, p, pl)
+	if err != nil {
+		return PlanWorkspaceOutput{}, err
+	}
 	now := h.Clock.Now()
 	wsID, err := h.IDs.New(ids.Workspace, now)
 	if err != nil {
@@ -110,6 +114,7 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 	w := supervisor.NewWorkspace{
 		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), NodeTargetUSDMicros: config.USDMicros(g.Plan.Budget.NodeTargetUSD), MilestoneRef: ref, PlanSource: text.source},
 		Edges:   g.Graph.Edges,
+		Context: frozen,
 	}
 	for _, n := range g.Plan.Nodes {
 		ref := strconv.Itoa(n.Issue)

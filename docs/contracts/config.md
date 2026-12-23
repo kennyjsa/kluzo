@@ -113,6 +113,10 @@ references:                      # F33 parte 1: leitura recomendada, listada no 
   - { path: "docs/contracts/", note: "contratos; valem sobre os outros docs" }
   - { path: "docs/architecture/packages.md" }
 
+context:                         # F33 parte 2: material externo copiado, congelado, para o workspace pelo `kluzo plan`
+  - { name: guia, repo: "https://github.com/org/guia.git", commit: "0123456789abcdef0123456789abcdef01234567" }
+  - { name: specs, path: "docs/specs" }
+
 retention:
   logs: 90d                      # logs de sessão e de gate: compactados (.gz) após metade do prazo, removidos após o prazo; vazio é 90d, 0d desliga
   disk_warn: 20GB                # aviso do doctor
@@ -246,6 +250,10 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 - Toda ferramenta em `tools` pertence ao vocabulário canônico.
 - O `fallback.model`, se houver, é válido para o harness efetivo do papel, ou o de `fallback.harness` (mesma checagem de `model`).
 - `runtimes.opencode.env` lista nomes de variáveis (`^[A-Za-z_][A-Za-z0-9_]*$`); as sessões do OpenCode recebem os valores, e o `doctor` só confere que estão definidos. `free_models` é `deny` ou `allow`: um modelo grátis (id terminado em `:free`, OpenRouter, ou `-free`, OpenCode Zen) só inicia sessão com `allow`, porque o provedor pode usar os dados para treino; o `doctor` avisa quando `allow` está ligado. Use `allow` só em repositório público.
+
+### `context`
+
+Lista de itens copiados para `<workspace>/context/<name>` quando o `kluzo plan` cria o workspace. Cada item tem `name` (nome da pasta; único; letras, dígitos, `.`, `_`, `-`) e **ou** `repo` + `commit`, **ou** `path`. `commit` é o id completo (40 ou 64 dígitos hexadecimais minúsculos): branch, tag ou id abreviado são recusados, porque não ficariam congelados. `path` é uma pasta do projeto, relativa à raiz, sem `..`; links simbólicos dentro dela são erro. O repositório é buscado no commit fixo e exportado sem `.git`; a pasta é copiada. O hash sha256 de cada árvore copiada vai para o journal em `context.frozen` ([events.md](events.md)).
 
 ### `references`
 

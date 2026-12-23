@@ -128,6 +128,16 @@ func TestLoadErrors(t *testing.T) {
 			{"kluzo.yaml", 100, "references[5].path", "not a valid glob"},
 			{"kluzo.yaml", 101, "references[6].note", "single line"},
 		}},
+		{"cfg-bad-context", []want{
+			{"kluzo.yaml", 96, "context[1].commit", "not a full commit id"},
+			{"kluzo.yaml", 97, "context[2].commit", "not a full commit id"},
+			{"kluzo.yaml", 98, "context[3].name", `duplicate name "ok"`},
+			{"kluzo.yaml", 99, "context[4]", "either repo and commit, or path"},
+			{"kluzo.yaml", 100, "context[5]", "either repo and commit, or path"},
+			{"kluzo.yaml", 101, "context[6].commit", "only a repo has a commit"},
+			{"kluzo.yaml", 102, "context[7].path", "not absolute"},
+			{"kluzo.yaml", 103, "context[8].name", "directory name"},
+		}},
 		// roles: frontmatter
 		{"role-bad-references", []want{
 			{"roles/implementer.md", 10, "references[1].path", "not absolute"},
