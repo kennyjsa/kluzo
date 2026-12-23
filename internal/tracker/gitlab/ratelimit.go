@@ -9,13 +9,10 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
+	"github.com/kennyjsa/kluzo/internal/platform/ratelimit"
 )
 
-const (
-	maxRateLimitRetries = 3
-	// A refusal without a reset time asks for a pause of at least this.
-	rateLimitPad = time.Second
-)
+const maxRateLimitRetries = 3
 
 // rateLimiter is an http.RoundTripper that respects GitLab's rate limits: a
 // request refused with 429 is repeated after the time GitLab asks for
@@ -51,11 +48,11 @@ func (r *rateLimiter) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // waitFor is how long GitLab asks to wait before the request is repeated.
 func (r *rateLimiter) waitFor(resp *http.Response) time.Duration {
-	if sec, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
-		return time.Duration(sec)*time.Second + rateLimitPad
+	if wait, ok := ratelimit.RetryAfter(resp); ok {
+		return wait
 	}
 	if sec, err := strconv.ParseInt(resp.Header.Get("RateLimit-Reset"), 10, 64); err == nil {
-		return max(time.Unix(sec, 0).Sub(r.clock.Now()), 0) + rateLimitPad
+		return max(time.Unix(sec, 0).Sub(r.clock.Now()), 0) + ratelimit.Pad
 	}
-	return rateLimitPad
+	return ratelimit.Pad
 }

@@ -1,7 +1,9 @@
 package ports
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
@@ -90,4 +92,14 @@ func DependenciesOf(issueRef string, nativeBlockers []string, body string) []Dep
 		}
 	}
 	return deps
+}
+
+// RefNumber parses a ref that is a number (an issue, milestone or PR number),
+// failing with ErrInvalid otherwise.
+func RefNumber(kind, ref string) (int, error) {
+	n, err := strconv.Atoi(ref)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s ref %q is not a number: %w", kind, ref, ErrInvalid)
+	}
+	return n, nil
 }

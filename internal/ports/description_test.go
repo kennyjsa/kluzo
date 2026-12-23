@@ -1,6 +1,7 @@
 package ports_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -45,5 +46,16 @@ func TestDependenciesOf(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("DependenciesOf (-want +got):\n%s", diff)
+	}
+}
+
+func TestRefNumber(t *testing.T) {
+	if n, err := ports.RefNumber("issue", "12"); err != nil || n != 12 {
+		t.Errorf("RefNumber(12) = %d, %v", n, err)
+	}
+	for _, ref := range []string{"", "0", "-1", "v0.2"} {
+		if _, err := ports.RefNumber("issue", ref); !errors.Is(err, ports.ErrInvalid) {
+			t.Errorf("RefNumber(%q): err = %v, want ErrInvalid", ref, err)
+		}
 	}
 }

@@ -16,7 +16,7 @@ import (
 
 // Milestone implements ports.Tracker. A milestone ref is its number.
 func (a *Adapter) Milestone(ctx context.Context, ref string) (ports.Milestone, error) {
-	n, err := number("milestone", ref)
+	n, err := ports.RefNumber("milestone", ref)
 	if err != nil {
 		return ports.Milestone{}, err
 	}
@@ -30,7 +30,7 @@ func (a *Adapter) Milestone(ctx context.Context, ref string) (ports.Milestone, e
 // CloseMilestone implements ports.Tracker: setting "closed" on a closed
 // milestone changes nothing.
 func (a *Adapter) CloseMilestone(ctx context.Context, ref string) error {
-	n, err := number("milestone", ref)
+	n, err := ports.RefNumber("milestone", ref)
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (a *Adapter) Issue(ctx context.Context, ref string) (ports.Issue, error) {
 
 // getIssue fetches an issue; a pull request is not an issue for the Kluzo.
 func (a *Adapter) getIssue(ctx context.Context, ref string) (*gh.Issue, error) {
-	n, err := number("issue", ref)
+	n, err := ports.RefNumber("issue", ref)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (a *Adapter) CreateIssue(ctx context.Context, in ports.NewIssue, idemKey st
 		req.Labels = in.Labels
 	}
 	if in.MilestoneRef != "" {
-		m, err := number("milestone", in.MilestoneRef)
+		m, err := ports.RefNumber("milestone", in.MilestoneRef)
 		if err != nil {
 			return ports.Issue{}, err
 		}
@@ -167,7 +167,7 @@ func (a *Adapter) AddLabels(ctx context.Context, issueRef string, labels []strin
 	if i := slices.IndexFunc(labels, isStateLabel); i >= 0 {
 		return a.fail("add labels", fmt.Errorf("label %q is an orch/* label, use SetStateLabel: %w", labels[i], ports.ErrInvalid))
 	}
-	n, err := number("issue", issueRef)
+	n, err := ports.RefNumber("issue", issueRef)
 	if err != nil {
 		return err
 	}
@@ -186,7 +186,7 @@ func (a *Adapter) Comment(ctx context.Context, issueRef, body, idemKey string) (
 	if err := checkKey(idemKey); err != nil {
 		return ports.CommentRef{}, a.fail("comment", err)
 	}
-	n, err := number("issue", issueRef)
+	n, err := ports.RefNumber("issue", issueRef)
 	if err != nil {
 		return ports.CommentRef{}, err
 	}
@@ -225,7 +225,7 @@ func (a *Adapter) listComments(ctx context.Context, issue int) ([]*gh.IssueComme
 // CommentsSince implements ports.Tracker. The cursor is the id of the last
 // comment seen.
 func (a *Adapter) CommentsSince(ctx context.Context, issueRef, cursor string) ([]ports.Comment, string, error) {
-	n, err := number("issue", issueRef)
+	n, err := ports.RefNumber("issue", issueRef)
 	if err != nil {
 		return nil, "", err
 	}

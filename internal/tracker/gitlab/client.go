@@ -85,7 +85,7 @@ func New(opts Options) (*Adapter, error) {
 		limiter.clock = clock.System{}
 	}
 	if limiter.sleep == nil {
-		limiter.sleep = sleepContext
+		limiter.sleep = clock.Sleep
 	}
 	if limiter.maxWait == 0 {
 		limiter.maxWait = defaultMaxWait
@@ -188,24 +188,4 @@ func (a *Adapter) fail(op string, err error) error {
 func isStatus(err error, status int) bool {
 	var api *apiError
 	return errors.As(err, &api) && api.Status == status
-}
-
-// number checks that a ref (a milestone id or an issue iid) is a number.
-func number(kind, ref string) (int, error) {
-	n, err := strconv.Atoi(ref)
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("%s ref %q is not a number: %w", kind, ref, ports.ErrInvalid)
-	}
-	return n, nil
-}
-
-func sleepContext(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
 }

@@ -57,7 +57,7 @@ func toIssue(is glIssue) ports.Issue {
 
 // Milestone reads a milestone by its id.
 func (a *Adapter) Milestone(ctx context.Context, ref string) (ports.Milestone, error) {
-	n, err := number("milestone", ref)
+	n, err := ports.RefNumber("milestone", ref)
 	if err != nil {
 		return ports.Milestone{}, err
 	}
@@ -89,7 +89,7 @@ func (a *Adapter) MilestonesByTitle(ctx context.Context, title string) ([]ports.
 
 // MilestoneIssues lists every issue of the milestone, open or closed, oldest first.
 func (a *Adapter) MilestoneIssues(ctx context.Context, ref string) ([]ports.Issue, error) {
-	n, err := number("milestone", ref)
+	n, err := ports.RefNumber("milestone", ref)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (a *Adapter) Issue(ctx context.Context, ref string) (ports.Issue, error) {
 }
 
 func (a *Adapter) getIssue(ctx context.Context, ref string) (glIssue, error) {
-	n, err := number("issue", ref)
+	n, err := ports.RefNumber("issue", ref)
 	if err != nil {
 		return glIssue{}, err
 	}
