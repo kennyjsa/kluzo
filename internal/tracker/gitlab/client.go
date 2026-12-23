@@ -1,6 +1,7 @@
 package gitlab
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -112,16 +113,38 @@ func (e *apiError) Error() string { return fmt.Sprintf("status %d: %s", e.Status
 // get decodes the JSON answer of GET path (relative to the project) into out
 // and returns the next page number, 0 at the last page.
 func (a *Adapter) get(ctx context.Context, path string, query url.Values, out any) (next int, err error) {
-	target := a.root + path
+	target := path
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	return a.do(ctx, http.MethodGet, target, nil, out)
+}
+
+// send makes a POST or PUT of the JSON form of in to path and decodes the
+// answer into out.
+func (a *Adapter) send(ctx context.Context, method, path string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	_, err = a.do(ctx, method, path, body, out)
+	return err
+}
+
+func (a *Adapter) do(ctx context.Context, method, path string, payload []byte, out any) (next int, err error) {
+	var reader io.Reader
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.root+path, reader)
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("PRIVATE-TOKEN", a.token)
 	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := a.http.Do(req)
 	if err != nil {
 		return 0, err
