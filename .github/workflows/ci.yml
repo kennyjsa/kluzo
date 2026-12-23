@@ -26,6 +26,10 @@ jobs:
           version: v2.15
       - name: Architecture rules
         run: make arch
+      # The Go code map adapter (#81) drives gopls; without it its tests skip.
+      # The version must match lsp.PinnedVersion.
+      - name: gopls
+        run: go install golang.org/x/tools/gopls@v0.21.1
       - name: Tests
         run: make test
       - name: Vulnerabilities
