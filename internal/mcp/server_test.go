@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -831,5 +832,48 @@ func TestContextAnswersWithTheContractAndTheEnvelope(t *testing.T) {
 	}
 	if evs := e.rec.all(); len(evs) != 1 || evs[0].Tool != ToolContext || !evs[0].OK {
 		t.Errorf("events = %v, want one ok mcp.call for kluzo_context", evs)
+	}
+}
+
+func (e env) openChanges(t *testing.T, fn ChangesFn, tools ...string) *Session {
+	t.Helper()
+	schema, _ := contracts.OutputSchema("report-result")
+	s, err := e.srv.Open(SessionSpec{ID: "c1", Workspace: "v1", Node: "42", Role: "reporter", Tools: tools, Schema: schema, Guard: testGuard, Changes: fn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// AC1, AC2: kluzo_changes is served when the role declares it and the session
+// can compute it; lists are never null, and a failure is unavailable.
+func TestChangesIsServedWhenDeclared(t *testing.T) {
+	e := newEnv(t)
+	fn := func(context.Context) (Changes, error) {
+		return Changes{Since: "c0ffee1", Tip: "f00dbab", Integrated: []Integrated{{Issue: "41", Title: "Slots", Summary: Wrap("node-result:41", "ok")}}}, nil
+	}
+	s := e.openChanges(t, fn, ToolResult)
+	if !slices.Equal(s.Served(), []string{ToolResult}) {
+		t.Errorf("served = %v without the declaration", s.Served())
+	}
+	s.Close()
+	s = e.openChanges(t, fn, ToolResult, ToolChanges)
+	if !slices.Equal(s.Served(), []string{ToolResult, ToolChanges}) {
+		t.Errorf("served = %v", s.Served())
+	}
+	cs, _ := connect(t, s.URL(), s.Token())
+	got, isErr := call(t, cs, ToolChanges, map[string]any{})
+	if isErr || got["since"] != "c0ffee1" || got["tip"] != "f00dbab" || got["active_in_my_areas"] == nil {
+		t.Fatalf("answer = %v", got)
+	}
+	in := got["integrated"].([]any)[0].(map[string]any)
+	if in["files"] == nil || in["symbols"] == nil || in["summary"].(map[string]any)["trust"] != "untrusted" {
+		t.Errorf("integrated = %v", in)
+	}
+	s.Close()
+	s = e.openChanges(t, func(context.Context) (Changes, error) { return Changes{}, errors.New("git down") }, ToolResult, ToolChanges)
+	cs, _ = connect(t, s.URL(), s.Token())
+	if got, isErr := call(t, cs, ToolChanges, map[string]any{}); !isErr || got["error"] != errUnavailable {
+		t.Errorf("failure = %v", got)
 	}
 }
