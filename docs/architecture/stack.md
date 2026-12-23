@@ -20,6 +20,7 @@ Cada peça da stack, com o motivo da escolha. As versões exatas ficam fixadas e
 | GitLab | `gitlab.com/gitlab-org/api/client-go` | Cliente oficial |
 | Tailnet | `tailscale.com/tsnet` | ADR 0006 |
 | Git | Binário `git` (2.38+) via `platform/exec` | Fidelidade total ao git do usuário; bibliotecas Go de git não cobrem worktree e rebase bem |
+| Mapa de código (Go) | Binário `gopls` fixado em `lsp.PinnedVersion`, por LSP via `platform/exec` | Índice do compilador de Go, atualização incremental, sem módulo novo no `go.mod`; licença BSD-3 (comparação em `research/code-maps.md`) |
 | Comparação em testes | `github.com/google/go-cmp` | Diffs legíveis; sem framework de asserção |
 | Lint | `golangci-lint` (v2), configurado em `.golangci.yml` | Agrega vet, staticcheck, errcheck, revive, dupl (código duplicado) e unused (código morto) |
 

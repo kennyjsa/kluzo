@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kennyjsa/kluzo/internal/codemap/lsp"
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/platform/hostcred"
@@ -21,7 +22,7 @@ var ErrDoctor = errors.New("kluzo doctor is not green")
 
 // Doctor checks that this machine may run the agents of the project
 // (`kluzo doctor`, F29): the configuration (roles included), the CLIs at
-// their minimum versions, the token of the tracker and the credentials of the
+// their minimum versions (and the pinned gopls when code_map.adapter is lsp), the token of the tracker and the credentials of the
 // host (ADR 0020), and, as warnings, what Kluzo left on the machine: orphan
 // checkouts, Docker resources marked by Kluzo without an active workspace and
 // a disk use above retention.disk_warn (ADR 0025).
@@ -34,6 +35,8 @@ type Doctor struct {
 	Git func(ctx context.Context) (string, error)
 	// Runtime checks the CLI of a harness (checkRuntime when nil).
 	Runtime func(ctx context.Context, h config.Harness, rt config.Runtime, env []string) (RuntimeCheck, error)
+	// CodeMap returns the version of the code map binary (lsp.Version when nil).
+	CodeMap func(ctx context.Context, env []string) (string, error)
 }
 
 // RuntimeCheck is what the check of a harness CLI found: its version, and
@@ -105,6 +108,18 @@ func (d Doctor) Execute(ctx context.Context, in DoctorInput) (DoctorOutput, erro
 		if rc.HostLogin {
 			logins = append(logins, hostLoginFinding(harness))
 		}
+	}
+
+	if p.Config.CodeMap.Adapter == "lsp" {
+		codeMap := d.CodeMap
+		if codeMap == nil {
+			codeMap = lsp.Version
+		}
+		v, err := codeMap(ctx, h.Env)
+		if err == nil && v != lsp.PinnedVersion {
+			err = fmt.Errorf("version %s, want the pinned %s (go install golang.org/x/tools/gopls@v%s)", v, lsp.PinnedVersion, lsp.PinnedVersion)
+		}
+		check(lsp.Bin+" (code_map.adapter lsp)", v, err)
 	}
 
 	integ, err := h.Connect(ctx, p, h.Env)

@@ -25,7 +25,7 @@ kluzo/
 │   ├── runtime/claudecode/     # Runtime
 │   ├── runtime/opencode/
 │   ├── notify/{log,ntfy}/      # Notifier
-│   ├── codemap/{cartog,lsp}/   # CodeMapper (v0.3, ADR 0021)
+│   ├── codemap/{lsp,cartog}/   # CodeMapper: lsp (gopls, v0.2), cartog (v0.3), ADR 0021
 │   ├── web/                    # REST, SSE, tsnet, autorização, SPA embutida
 │   ├── platform/               # utilitários técnicos sem domínio: clock, ids (ULID), exec, redact, sessionenv, hostcred, text, docker, version, paths, glob
 │   └── archtest/               # testes das regras de dependência
