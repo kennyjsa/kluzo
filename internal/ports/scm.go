@@ -1,6 +1,14 @@
 package ports
 
-import "context"
+import (
+	"context"
+	"regexp"
+)
+
+var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// IsFullSHA reports whether ref is a full commit sha rather than a branch name.
+func IsFullSHA(ref string) bool { return fullSHA.MatchString(ref) }
 
 // SCM manages remote branches and pull requests. Merging into the main branch
 // is human: this port only observes it (ADR 0003).

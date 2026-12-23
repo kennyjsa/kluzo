@@ -4,15 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 
 	gh "github.com/google/go-github/v93/github"
 
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
-
-var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // branchRef is the name go-github's Git API expects for a branch.
 func branchRef(name string) string { return "heads/" + name }
@@ -25,7 +22,7 @@ func (a *Adapter) EnsureBranch(ctx context.Context, name, fromRef string) (strin
 		return "", err
 	}
 	sha := fromRef
-	if !fullSHA.MatchString(fromRef) {
+	if !ports.IsFullSHA(fromRef) {
 		var err error
 		if sha, err = a.BranchHead(ctx, fromRef); err != nil {
 			return "", err
