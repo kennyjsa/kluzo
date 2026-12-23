@@ -36,6 +36,20 @@ type WorkContext struct {
 	// Decisions are those the milestone took so far, by any node.
 	Decisions []DecisionInfo `json:"decisions"`
 	Budget    BudgetInfo     `json:"budget"`
+	// Answers are the answers of people to the questions of this node, read
+	// when the tool is called.
+	Answers []AnswerInfo `json:"answers"`
+}
+
+// AnswersFn reads the answers of the node.
+type AnswersFn func(ctx context.Context) ([]AnswerInfo, error)
+
+// AnswerInfo is the answer of a person to a question of the node, in the
+// untrusted envelope because a person wrote it.
+type AnswerInfo struct {
+	QuestionID string    `json:"question_id"`
+	By         string    `json:"by"`
+	Answer     Untrusted `json:"answer"`
 }
 
 // WorkspaceInfo names the milestone and its branch.
@@ -95,6 +109,14 @@ type BudgetInfo struct {
 // are never null in the answer.
 func (s *Session) contextTool(ctx context.Context, _ *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 	c := *s.spec.Context
+	if s.spec.Answers != nil {
+		var err error
+		if c.Answers, err = s.spec.Answers(ctx); err != nil {
+			s.record(ctx, ToolContext, false)
+			return toolError(errUnavailable, ToolContext), nil
+		}
+	}
+	c.Answers = nonNil(c.Answers)
 	c.Node.Acceptance = nonNil(c.Node.Acceptance)
 	c.Node.Areas = nonNil(c.Node.Areas)
 	c.Neighbors.BlockedBy = nonNil(c.Neighbors.BlockedBy)

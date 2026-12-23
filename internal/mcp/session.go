@@ -59,6 +59,9 @@ type SessionSpec struct {
 	Code ports.CodeMapper
 	// Context is what kluzo_context answers; nil does not serve the tool.
 	Context *WorkContext
+	// Answers lists the answers of people to the questions of the node, read
+	// each time kluzo_context is called; nil answers none.
+	Answers AnswersFn
 	// Changes answers kluzo_changes; nil does not serve the tool.
 	Changes ChangesFn
 	// Propose stores what kluzo_propose_node proposes; nil does not serve the

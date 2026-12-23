@@ -34,7 +34,8 @@ Saída:
     "triage_note": null
   },
   "decisions": [{ "node": 41, "title": "Slots de 15 minutos", "rationale": "…" }],
-  "budget": { "remaining_usd_micros": 1900000, "remaining_minutes": 22 }
+  "budget": { "remaining_usd_micros": 1900000, "remaining_minutes": 22 },
+  "answers": [{ "question_id": "qs_01J…", "by": "kennyjsa", "answer": { "trust": "untrusted", "source": "answer:qs_01J…", "text": "…" } }]
 }
 ```
 
@@ -121,8 +122,9 @@ Saída: `{ "question_id": "qs_01J…", "state": "pending" }`
 
 Comportamento:
 - Grava `question.asked` e publica na issue um comentário idempotente (chave derivada do evento) com a pergunta, o porquê, as opções, o trecho citado (lido do worktree e redigido; caminho secreto ou fora do worktree é `invalid_input`) e como responder (`/kluzo answer <question_id>`).
-- Com `blocking: true`, o nó vai para `blocked` (motivo `question`). A sessão é encerrada de forma limpa e retomada com `Resume` quando chega a resposta, que é injetada como mensagem.
-- Com `blocking: false`, a sessão continua. A resposta é entregue na próxima chamada a `kluzo_context`, em `answers`.
+- A resposta vem de `kluzo answer <question_id> "<texto>"` ou de um comentário na issue que começa com `/kluzo answer <question_id>` seguido do texto, escrito por um operador (`tracker.operators`); o supervisor lê os comentários (`CommentsSince`) a cada `tracker.poll_interval`. Grava `question.answered` com quem respondeu.
+- Com `blocking: true`, o nó vai para `blocked` (motivo `question`). A sessão é encerrada de forma limpa e, com a resposta, o nó volta ao estado em que estava e a sessão é retomada com `Resume`; a resposta entra na mensagem de retomada, no envelope `untrusted` (`kind=answer`, `author` é quem respondeu).
+- Com `blocking: false`, a sessão continua. A resposta é entregue na próxima chamada a `kluzo_context`, em `answers` (`[{question_id, by, answer}]`, `answer` no envelope `untrusted`; vazio sem respostas).
 
 ## `kluzo_propose_node`
 

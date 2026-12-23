@@ -253,3 +253,38 @@ func MilestoneClosing(events []Event) (tag *contracts.MilestoneTagged, deleted [
 	}
 	return tag, deleted, nil
 }
+
+// Question is a question of an agent (question.asked) with its answer, once a
+// person gave it (question.answered).
+type Question struct {
+	contracts.QuestionAsked
+	NodeID, SessionID string
+	Answer            *contracts.QuestionAnswered
+}
+
+// Questions lists the questions of the events, oldest first. An answer to a
+// question the events do not have is ignored; the first answer stands.
+func Questions(events []Event) ([]Question, error) {
+	var out []Question
+	for _, e := range events {
+		switch e.Kind {
+		case contracts.EventQuestionAsked:
+			q := Question{NodeID: e.NodeID, SessionID: e.SessionID}
+			if err := json.Unmarshal(e.Payload, &q.QuestionAsked); err != nil {
+				return nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			out = append(out, q)
+		case contracts.EventQuestionAnswered:
+			var a contracts.QuestionAnswered
+			if err := json.Unmarshal(e.Payload, &a); err != nil {
+				return nil, fmt.Errorf("event %s: %w", e.ID, err)
+			}
+			for i := range out {
+				if out[i].QuestionID == a.QuestionID && out[i].Answer == nil {
+					out[i].Answer = &a
+				}
+			}
+		}
+	}
+	return out, nil
+}
