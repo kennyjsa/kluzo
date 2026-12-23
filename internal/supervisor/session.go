@@ -350,7 +350,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		Context: wc, ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID),
+		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {

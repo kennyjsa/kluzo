@@ -458,6 +458,9 @@ type step struct {
 	// context, when set, receives the answer of kluzo_context, asked
 	// before the result.
 	context chan<- string
+	// changes, when set, runs before the result with a function that calls
+	// kluzo_changes as an agent would and returns the answer.
+	changes func(spec ports.SessionSpec, ask func() string)
 	// propose are the kluzo_propose_node calls made before the result, in order.
 	propose []map[string]any
 	// ask are the kluzo_ask calls made before the result, in order.
@@ -634,6 +637,9 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 		if st.context != nil {
 			st.context <- askContext(ctx, t, spec)
 		}
+		if st.changes != nil {
+			st.changes(spec, func() string { return askTool(ctx, t, spec, mcp.ToolChanges) })
+		}
 		callEach(ctx, t, spec, mcp.ToolPropose, st.propose)
 		callEach(ctx, t, spec, mcp.ToolAsk, st.ask)
 		deliver(ctx, t, spec, st.results)
@@ -649,6 +655,11 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 
 // askContext calls kluzo_context as an agent would and returns the answer.
 func askContext(ctx context.Context, t *testing.T, spec ports.SessionSpec) string {
+	return askTool(ctx, t, spec, mcp.ToolContext)
+}
+
+// askTool calls a tool without input as an agent would and returns the answer.
+func askTool(ctx context.Context, t *testing.T, spec ports.SessionSpec, tool string) string {
 	c := sdk.NewClient(&sdk.Implementation{Name: "agent", Version: "1"}, nil)
 	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: spec.MCPEndpoint, HTTPClient: &http.Client{Transport: bearer(spec.MCPToken)}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
 	if err != nil {
@@ -656,9 +667,9 @@ func askContext(ctx context.Context, t *testing.T, spec ports.SessionSpec) strin
 		return ""
 	}
 	defer func() { _ = cs.Close() }()
-	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: mcp.ToolContext, Arguments: map[string]any{}})
+	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: map[string]any{}})
 	if err != nil || res.IsError || len(res.Content) != 1 {
-		t.Errorf("kluzo_context: %v %+v", err, res)
+		t.Errorf("%s: %v %+v", tool, err, res)
 		return ""
 	}
 	return res.Content[0].(*sdk.TextContent).Text

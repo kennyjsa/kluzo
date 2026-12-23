@@ -17,6 +17,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/mcp"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/prompt"
 	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
@@ -479,4 +480,96 @@ func TestAskBlockingBlocksTheNodeAndKeepsTheConversation(t *testing.T) {
 	if len(e.events(contracts.EventQuestionAsked)) != 1 || !slices.ContainsFunc(e.comments(), func(c string) bool { return strings.Contains(c, "Which clinic scope?") }) {
 		t.Errorf("question.asked %d, comments %q", len(e.events(contracts.EventQuestionAsked)), e.comments())
 	}
+}
+
+// AC1, AC2, AC3: of two nodes at work together, the second sees the first in
+// kluzo_changes after the first is integrated and not before; the commit it
+// was born at stays the same, the tip moves, and symbols are empty without a
+// CodeMapper.
+func TestChangesShowsWhatWasIntegratedSinceDispatch(t *testing.T) {
+	e, before, after := twoNodesAsk(t, nil)
+	b, a := parseChanges(t, before), parseChanges(t, after)
+	if len(b.Since) != 40 || b.Tip != b.Since || len(b.Integrated) != 0 || b.Active == nil {
+		t.Errorf("before the integration: %+v", b)
+	}
+	if a.Since != b.Since || a.Tip == a.Since || len(a.Integrated) != 1 {
+		t.Fatalf("after the integration: %+v", a)
+	}
+	got := a.Integrated[0]
+	if got.Issue != e.issue || got.Title != "Agenda API" || len(got.Files) == 0 || got.Symbols == nil || len(got.Symbols) != 0 ||
+		got.Summary["trust"] != "untrusted" || got.Summary["source"] != "node-result:"+e.issue || got.Summary["text"] != "done" {
+		t.Errorf("integrated = %+v", got)
+	}
+}
+
+// symbolIndex is a code index whose Find answers the same symbols at any tip.
+type symbolIndex struct {
+	ports.CodeMapper
+	symbols []ports.Symbol
+}
+
+func (symbolIndex) Update(context.Context, string) error { return nil }
+
+func (m symbolIndex) Find(context.Context, ports.FindQuery) ([]ports.Symbol, error) {
+	return m.symbols, nil
+}
+
+// AC1, AC2: with a CodeMapper, symbols are those of the files the integrated
+// node changed, and none of other files.
+func TestChangesListsTheSymbolsOfTheIntegratedFiles(t *testing.T) {
+	index := symbolIndex{symbols: []ports.Symbol{{Symbol: "agenda.Book", Path: "agenda.go"}, {Symbol: "billing.Charge", Path: "billing.go"}}}
+	_, _, after := twoNodesAsk(t, index)
+	if got := parseChanges(t, after).Integrated; len(got) != 1 || !slices.Equal(got[0].Symbols, []string{"agenda.Book"}) {
+		t.Errorf("integrated = %+v, want only agenda.Book", got)
+	}
+}
+
+type changesAnswer struct {
+	Since, Tip string
+	Integrated []struct {
+		Issue, Title string
+		Files        []string
+		Symbols      []string
+		Summary      map[string]string
+	}
+	Active []any `json:"active_in_my_areas"`
+}
+
+func parseChanges(t *testing.T, raw string) changesAnswer {
+	t.Helper()
+	var c changesAnswer
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// twoNodesAsk runs two nodes together; the second asks kluzo_changes once at
+// the start and once after the first is integrated, and the answers are
+// returned.
+func twoNodesAsk(t *testing.T, index ports.CodeMapper) (e *env, before, after string) {
+	t.Helper()
+	e = newEnvWith(t, envOpts{codeMap: index, prepare: func(repo string) { maxParallel(t, repo, "2"); withTool(mcp.ToolChanges)(repo) }})
+	node := e.addNode("Settings", "ui")
+	secondRef := "2"
+	asked1, asked2, gate := make(chan string, 1), make(chan string, 1), make(chan struct{})
+	step1 := impl(implemented())
+	step1.changes = func(spec ports.SessionSpec, ask func() string) {
+		if filepath.Base(spec.Workdir) != secondRef {
+			return
+		}
+		asked1 <- ask()
+		<-gate
+		asked2 <- ask()
+	}
+	e.runtime.byRole = map[string]step{core.RoleImplementer: step1, core.RoleReviewer: rev(reviewed(true, nil))}
+
+	e.stepUntil("the first node integrated", func() bool { return e.nodeState(e.node) == core.NodeIntegrated }, nil)
+	close(gate)
+	e.drain()
+	if s := e.nodeState(node); s != core.NodeIntegrated {
+		t.Fatalf("second node is %s", s)
+	}
+
+	return e, <-asked1, <-asked2
 }
