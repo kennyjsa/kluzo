@@ -1,0 +1,5 @@
+{"type":"session.init","version":"2.0.4","model":"openrouter/qwen/qwen3-coder:free","tools":["bash","edit","glob","grep","kluzo_result","read","write"],"mcp_connected":true}
+{"type":"message","id":"m1","usage":{"input_tokens":10,"output_tokens":5},"tool_calls":[{"id":"u1","name":"bash","input":{"command":"ls"}}]}
+{"type":"tool.result","call_id":"u1","output":"a.go"}
+{"type":"message","id":"m2","usage":{"input_tokens":10,"output_tokens":5}}
+{"type":"session.end","status":"completed"}

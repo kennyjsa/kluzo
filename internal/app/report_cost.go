@@ -3,11 +3,13 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -21,8 +23,11 @@ const topSessions = 5
 // ReportCost is the cost and context part of kluzo report --json. Fields a
 // journal from before they existed cannot fill are null (printed as n/d).
 type ReportCost struct {
-	ByRole      []ReportUsage   `json:"by_role"`
-	ByModel     []ReportUsage   `json:"by_model"`
+	ByRole  []ReportUsage `json:"by_role"`
+	ByModel []ReportUsage `json:"by_model"`
+	// ByHarness compares the harnesses a node ran on: cost, turns and how the
+	// sessions ended (an opencode node that failed retries on claude-code).
+	ByHarness   []ReportHarness `json:"by_harness"`
 	TopSessions []ReportSession `json:"top_sessions"`
 	// NodeTargetUSD is budget.node_target_usd of the plan; absent without one.
 	NodeTargetUSD *float64 `json:"node_target_usd,omitempty"`
@@ -42,6 +47,16 @@ type ReportUsage struct {
 	// Prompt is the size of the prompts sent, from the manifest; null without
 	// manifests. Only the by-role list fills it.
 	Prompt *ReportPrompt `json:"prompt,omitempty"`
+}
+
+// ReportHarness is what the sessions of one harness cost and delivered.
+type ReportHarness struct {
+	Key      string  `json:"key"`
+	Sessions int     `json:"sessions"`
+	Finished int     `json:"finished"` // sessions that delivered an accepted result
+	Failed   int     `json:"failed"`   // sessions that ended failed, cancelled or timed out
+	Turns    int64   `json:"turns"`
+	CostUSD  float64 `json:"cost_usd"`
 }
 
 // ReportPrompt is the size in bytes of the prompts sent.
@@ -258,7 +273,7 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 		issue[n.ID], id[n.IssueRef] = n.IssueRef, n.ID
 	}
 	byNode, byRole, byModel := map[string]*usageSum{}, map[string]*usageSum{}, map[string]*usageSum{}
-	rework := map[string]int64{}
+	rework, nodeTurns, nodeCalls := map[string]int64{}, map[string]int64{}, map[string]int{}
 	sum := func(m map[string]*usageSum, k string) *usageSum {
 		if m[k] == nil {
 			m[k] = &usageSum{}
@@ -268,6 +283,10 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 	for _, s := range snap.Sessions {
 		if s.NodeID != "" {
 			sum(byNode, s.NodeID).add(s)
+			nodeTurns[s.NodeID] += s.Turns
+			if t := turns[s.ID]; t != nil {
+				nodeCalls[s.NodeID] += t.calls()
+			}
 			if s.Attempt > 1 || s.Round > 0 {
 				rework[s.NodeID] += s.CostUSDMicros
 			}
@@ -293,9 +312,38 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 		}
 		n.Cost = u.report("")
 		n.ReworkCostUSD = config.USD(rework[id[n.Issue]])
+		n.Turns, n.ToolCalls = nodeTurns[id[n.Issue]], nodeCalls[id[n.Issue]]
 	}
-	out.Cost = ReportCost{ByRole: sorted(byRole), ByModel: sorted(byModel), TopSessions: top(snap.Sessions, issue, turns), NodeTargetUSD: target}
+	out.Cost = ReportCost{ByRole: sorted(byRole), ByModel: sorted(byModel), ByHarness: byHarness(snap.Sessions), TopSessions: top(snap.Sessions, issue, turns), NodeTargetUSD: target}
 	return nil
+}
+
+// byHarness sums the sessions per harness, by name.
+func byHarness(sessions []store.SessionRow) []ReportHarness {
+	sums := map[string]*ReportHarness{}
+	micros := map[string]int64{}
+	for _, s := range sessions {
+		h := sums[s.Harness]
+		if h == nil {
+			h = &ReportHarness{Key: s.Harness}
+			sums[s.Harness] = h
+		}
+		h.Sessions++
+		h.Turns += s.Turns
+		micros[s.Harness] += s.CostUSDMicros
+		switch s.State {
+		case ports.StateFinished:
+			h.Finished++
+		case ports.StateFailed, ports.StateCancelled, ports.StateTimeout:
+			h.Failed++
+		}
+	}
+	out := []ReportHarness{}
+	for _, k := range slices.Sorted(maps.Keys(sums)) {
+		sums[k].CostUSD = config.USD(micros[k])
+		out = append(out, *sums[k])
+	}
+	return out
 }
 
 // sorted lists the sums by key.
@@ -338,6 +386,15 @@ func top(sessions []store.SessionRow, issue map[string]string, turns map[string]
 		out = append(out, r)
 	}
 	return out
+}
+
+// calls is how many tools the session called.
+func (s *sessionTurns) calls() int {
+	n := 0
+	for _, b := range s.bytes {
+		n += b.Calls
+	}
+	return n
 }
 
 // heaviest lists the tools with the most response bytes, the heaviest first.

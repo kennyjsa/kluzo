@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -86,9 +87,13 @@ func (p PromptLimits) Resolved() PromptLimits {
 }
 
 // Fallback is the reserve of a role: the model `switch_model` moves the next
-// sessions of the node to, in the same harness, until the end of the attempt.
+// sessions of the node to, in the harness of the role unless Harness is set,
+// until the end of the attempt.
 type Fallback struct {
-	Model string `yaml:"model"`
+	// Harness is the harness of the fallback model; empty keeps the harness
+	// of the role. An opencode role falls back to claude-code with it.
+	Harness Harness `yaml:"harness"`
+	Model   string  `yaml:"model"`
 }
 
 var (
@@ -241,7 +246,7 @@ func (ro *Role) validateFallback(r report, harness Harness) {
 	if ro.Fallback.Model == "" {
 		return
 	}
-	if msg := checkPair(harness, ro.Fallback.Model); msg != "" {
+	if msg := checkPair(cmp.Or(ro.Fallback.Harness, harness), ro.Fallback.Model); msg != "" {
 		r.add("fallback.model", msg)
 	}
 }

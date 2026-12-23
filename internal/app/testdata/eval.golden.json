@@ -1,0 +1,90 @@
+{
+  "nodes": [
+    {
+      "issue": "77",
+      "title": "Node n1",
+      "baseline": {
+        "cost_usd": 1.75,
+        "turns": 17,
+        "cache_read_tokens": 830,
+        "tool_calls": 7,
+        "seconds": 548,
+        "passed": false
+      },
+      "indexed": {
+        "cost_usd": 0.4,
+        "turns": 4,
+        "cache_read_tokens": 300,
+        "tool_calls": 6,
+        "seconds": 548,
+        "passed": true
+      }
+    },
+    {
+      "issue": "79",
+      "title": "Node n2",
+      "baseline": {
+        "cost_usd": 0.1,
+        "turns": 0,
+        "cache_read_tokens": 0,
+        "tool_calls": 0,
+        "seconds": 547,
+        "passed": false
+      },
+      "indexed": {
+        "cost_usd": 0,
+        "turns": 0,
+        "cache_read_tokens": 0,
+        "tool_calls": 0,
+        "seconds": 547,
+        "passed": false
+      }
+    },
+    {
+      "issue": "64",
+      "title": "Node n3",
+      "baseline": {
+        "cost_usd": 0,
+        "turns": 0,
+        "cache_read_tokens": 0,
+        "tool_calls": 0,
+        "seconds": 546,
+        "passed": false
+      },
+      "indexed": {
+        "cost_usd": 0,
+        "turns": 0,
+        "cache_read_tokens": 0,
+        "tool_calls": 0,
+        "seconds": 546,
+        "passed": false
+      }
+    },
+    {
+      "issue": "92",
+      "title": "Node n4",
+      "baseline": null,
+      "indexed": null
+    }
+  ],
+  "baseline_total": {
+    "cost_usd": 1.85,
+    "turns": 17,
+    "cache_read_tokens": 830,
+    "tool_calls": 7,
+    "seconds": 1641,
+    "passed": false,
+    "nodes": 3,
+    "passed_nodes": 0
+  },
+  "indexed_total": {
+    "cost_usd": 0.4,
+    "turns": 4,
+    "cache_read_tokens": 300,
+    "tool_calls": 6,
+    "seconds": 1641,
+    "passed": false,
+    "nodes": 3,
+    "passed_nodes": 1
+  }
+}

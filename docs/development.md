@@ -8,6 +8,7 @@ Como compilar, testar e contribuir com o Kluzo. Vale para humanos e agentes.
 - `git` 2.38 ou mais novo (worktrees e `merge --no-ff`).
 - Node LTS, só para desenvolver a web (`web/`).
 - `golangci-lint`.
+- `gopls` na versão fixada, só para o adaptador de mapa de código (`code_map.adapter: lsp`, ADR 0021) e para os testes dele, que pulam, dizendo o motivo, quando o binário falta: `go install golang.org/x/tools/gopls@v0.21.1`. A versão fica na constante `lsp.PinnedVersion` (`internal/codemap/lsp`), e o `kluzo doctor` falha quando o binário falta ou é outro. A v0.21.1 é a última que compila com o Go do `go.mod`; subir a versão é mudar a constante, este texto e a imagem. Imagem do runner: a instalação acima entra na imagem com essa versão (a troca da imagem é da operação).
 - Para os testes de integração: `claude` e `opencode` instalados e autenticados, e um token de teste do GitHub (abaixo).
 - Os testes de integração e os ensaios rodam numa máquina com acesso direto ao GitHub (a do operador ou uma VM). Sessões de nuvem com proxy que bloqueia GraphQL ou escrita na API não servem para isso, e o adaptador não ganha caminho alternativo só REST por causa delas.
 - Durante um `kluzo run`, o clone do projeto é do Kluzo: o operador não faz checkout, commit, fetch nem push nele. O Kluzo confere as refs desse clone depois de cada sessão e não distingue uma mudança humana de uma do agente; qualquer mudança falha o nó como adulteração. Ações de operador (um push de provocação num ensaio, por exemplo) saem de um clone separado.
@@ -31,6 +32,7 @@ O token da sandbox precisa das permissões do bot ([integrations.md](architectur
 | Comando | O que faz |
 |---|---|
 | `make build` | Compila a web (se existir) e o binário em `bin/kluzo` |
+| `make eval` | A/B do mapa de código num conjunto de nós de referência (`SET`, `OUT`, `ARGS=--prepare`); ver [code-map-ab](research/code-map-ab.md) |
 | `make test` | Testes unitários (`go test ./...`), sem rede e sem LLM |
 | `make lint` | `golangci-lint run` e `go vet` |
 | `make arch` | Teste de regras de dependência (`internal/archtest`) |
@@ -50,6 +52,7 @@ kluzo plan <título> [--ref n]    # cria o workspace, aguardando aprovação
 kluzo approve <título> [--by l]  # aprova (um dos tracker.operators); o plano vai em commit na branch da milestone
 kluzo run <título>               # executa até o PR milestone → main ser mergeado (por você)
 kluzo status <título> [--json] [--follow]
+kluzo eval <conjunto> --out <dir> [--prepare] [--json]   # A/B do mapa de código: prepara os dois braços ou compara os journals
 kluzo pause|resume <título>
 kluzo proposal list|approve <id>|reject <id>
 kluzo node retry|unblock|cancel <issue>

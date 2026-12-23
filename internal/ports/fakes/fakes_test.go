@@ -65,3 +65,17 @@ func TestRuntimeContract(t *testing.T) {
 func TestFilesContract(t *testing.T) {
 	contracttest.RunFiles(t, func(_ *testing.T, files map[string]string) ports.Files { return fakes.Files(files) })
 }
+
+func TestCodeMapperContract(t *testing.T) {
+	known := ports.Symbol{Symbol: "agenda.NewSlot", Kind: "func", Path: "internal/agenda/slot.go", Line: 12, Signature: "func NewSlot(at time.Time) Slot"}
+	caller := ports.Ref{Symbol: "api.Book", Path: "internal/api/book.go", Line: 30}
+	tree := fakes.CodeTree{
+		Symbols: []ports.Symbol{known, {Symbol: "api.Book", Kind: "func", Path: caller.Path, Line: 28}},
+		Callers: map[string][]ports.Ref{known.Symbol: {caller}},
+		Callees: map[string][]ports.Ref{caller.Symbol: {{Symbol: known.Symbol, Path: known.Path, Line: known.Line}}},
+	}
+	contracttest.RunCodeMapper(t, contracttest.CodeMapperEnv{
+		Mapper: fakes.NewCodeMapper(map[string]fakes.CodeTree{"abc123": tree}),
+		Tip:    "abc123", Known: known, Caller: caller,
+	})
+}

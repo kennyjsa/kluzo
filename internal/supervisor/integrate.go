@@ -125,6 +125,7 @@ func (s *Supervisor) merge(ctx context.Context, f store.Effect, p effectPayload)
 		}
 		return err
 	}
+	s.indexCode(ctx, sha)
 	body, _ := json.Marshal(contracts.MergeDone{MergeSHA: sha}) // plain data
 	return s.decide(ctx, n, core.Merged{SHA: sha}, completed(f), store.Event{Kind: contracts.EventMergeDone, Payload: body})
 }

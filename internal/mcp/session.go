@@ -19,6 +19,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/guard"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
 // Tool errors (docs/contracts/mcp.md#erros).
@@ -52,6 +53,9 @@ type SessionSpec struct {
 	Check func(result json.RawMessage) []string
 	// Guard judges the tool calls the harness reports to the hook endpoint.
 	Guard guard.Policy
+	// Code is the index of the workspace's code behind the kluzo_code_* tools;
+	// nil when code_map.adapter is none: the tools are then not listed.
+	Code ports.CodeMapper
 	// Secrets are values to mask in what the server records, besides the
 	// session token and the token shapes redact knows.
 	Secrets []string
@@ -106,6 +110,7 @@ func newSession(s *Server, spec SessionSpec) (*Session, error) {
 		Description: "Deliver the final result of this step. Call it once, with the JSON of the output schema of your role. If it is rejected you may correct it up to " + strconv.Itoa(maxCorrections) + " times.",
 		InputSchema: inputSchema,
 	}, sess.result)
+	sess.addCodeTools(srv)
 	srv.AddReceivingMiddleware(sess.guard)
 	sess.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -122,6 +127,12 @@ func compile(schema []byte) (*jsonschema.Schema, error) {
 		return nil, err
 	}
 	return c.Compile("mem:///output.json")
+}
+
+// Served returns the tools the session serves: kluzo_result and, with a code
+// index, the kluzo_code_* tools the role declares.
+func (s *Session) Served() []string {
+	return append([]string{ToolResult}, s.codeTools()...)
 }
 
 // URL is the MCP endpoint of the session.
@@ -189,12 +200,12 @@ func (s *Session) record(ctx context.Context, tool string, ok bool) {
 	s.server.rec.Call(ctx, CallEvent{Session: s.spec.ID, Workspace: s.spec.Workspace, Node: s.spec.Node, Tool: tool, OK: ok})
 }
 
-// guard answers a call to any tool other than kluzo_result: forbidden when the
+// guard answers a call to any tool the session does not serve: forbidden when the
 // role does not declare it, unavailable when it does but this version does not
 // serve it yet.
 func (s *Session) guard(next sdk.MethodHandler) sdk.MethodHandler {
 	return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
-		if p, ok := req.GetParams().(*sdk.CallToolParamsRaw); ok && method == "tools/call" && p.Name != ToolResult {
+		if p, ok := req.GetParams().(*sdk.CallToolParamsRaw); ok && method == "tools/call" && !slices.Contains(s.Served(), p.Name) {
 			code := errForbidden
 			if slices.Contains(s.spec.Tools, p.Name) && slices.Contains(contracts.MCPTools(), p.Name) {
 				code = errUnavailable

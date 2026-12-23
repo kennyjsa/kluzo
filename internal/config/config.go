@@ -192,7 +192,22 @@ type Runtime struct {
 	Bin        string   `yaml:"bin"`
 	MinVersion string   `yaml:"min_version"`
 	EnvAllow   []string `yaml:"env_allow"`
+	// URL is where the local service of OpenCode 2.x listens (opencode only).
+	URL string `yaml:"url"`
+	// Env names the variables of Kluzo that hold the provider and its
+	// credential (OPENROUTER_API_KEY); the sessions get them, and the doctor
+	// checks they are set without printing the value (opencode only).
+	Env []string `yaml:"env"`
+	// FreeModels is deny (the default) or allow: free models may use the
+	// data for training, so they run only where allow is set (opencode only).
+	FreeModels string `yaml:"free_models"`
 }
+
+// Values of runtimes.opencode.free_models.
+const (
+	FreeModelsDeny  = "deny"
+	FreeModelsAllow = "allow"
+)
 
 // Defaults are the harness and model used by roles that do not set their own.
 type Defaults struct {
@@ -289,6 +304,14 @@ func (c *Config) validate(r report) {
 			r.add(join(p, "min_version"), fmt.Sprintf("%q is not a version like 2.1.186", rt.MinVersion))
 		}
 		validateEnvAllow(r, join(p, "env_allow"), rt.EnvAllow, secrets)
+		for i, name := range rt.Env {
+			if !envName.MatchString(name) {
+				r.add(idx(join(p, "env"), i), fmt.Sprintf("%q is not an environment variable name", name))
+			}
+		}
+		if f := rt.FreeModels; f != "" && f != FreeModelsDeny && f != FreeModelsAllow {
+			r.add(join(p, "free_models"), fmt.Sprintf("%q is not deny or allow", f))
+		}
 	}
 	if d := c.Defaults; d.Harness != "" && d.Model != "" {
 		if msg := checkPair(d.Harness, d.Model); msg != "" {

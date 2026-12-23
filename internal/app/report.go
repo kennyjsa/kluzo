@@ -115,6 +115,10 @@ type ReportNode struct {
 	// spent after the first attempt and the first round.
 	Cost          ReportUsage `json:"cost"`
 	ReworkCostUSD float64     `json:"rework_cost_usd"`
+	// Turns are the turns of the sessions of the node; ToolCalls the tools
+	// they called, from the turn events (zero for a journal without them).
+	Turns     int64 `json:"turns"`
+	ToolCalls int   `json:"tool_calls"`
 	// Route compares the suggestion of the router with the outcome; absent
 	// when the node was not routed.
 	Route *ReportRoute `json:"route,omitempty"`

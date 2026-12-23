@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/guard"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 )
 
@@ -602,5 +604,138 @@ func TestNodeResultExampleIsAccepted(t *testing.T) {
 	problems, err := core.CheckNodeResult(example, core.NodeCheck{Criteria: []core.Criterion{{ID: "AC1"}}, Files: files})
 	if err != nil || len(problems) != 0 {
 		t.Errorf("check problems: %v, err %v", problems, err)
+	}
+}
+
+func codeFake() *fakes.CodeMapper {
+	return fakes.NewCodeMapper(map[string]fakes.CodeTree{"tip1": {
+		Symbols: []ports.Symbol{{Symbol: "agenda.NewSlot", Kind: "func", Path: "internal/agenda/slot.go", Line: 12, Signature: "func NewSlot()"}},
+		Callers: map[string][]ports.Ref{"agenda.NewSlot": {{Symbol: "api.Book", Path: "internal/api/book.go", Line: 30}}},
+	}})
+}
+
+func (e env) openCode(t *testing.T, id string, code ports.CodeMapper, tools ...string) *Session {
+	t.Helper()
+	schema, _ := contracts.OutputSchema("report-result")
+	s, err := e.srv.Open(SessionSpec{ID: id, Workspace: "v1", Node: "42", Role: "reporter", Tools: tools, Schema: schema, Guard: testGuard, Code: code})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func listed(t *testing.T, cs *sdk.ClientSession) []string {
+	t.Helper()
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range res.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
+// AC2: the code tools are listed only with an index and when the role declares them.
+func TestCodeToolsAreListedOnlyWithAnIndexAndTheRoleDeclaringThem(t *testing.T) {
+	e := newEnv(t)
+	all := []string{ToolResult, ToolCodeMap, ToolCodeFind, ToolCodeRefs}
+	tests := []struct {
+		name  string
+		code  ports.CodeMapper
+		tools []string
+		want  []string
+	}{
+		{"index and role", codeFake(), all, []string{ToolCodeFind, ToolCodeMap, ToolCodeRefs, ToolResult}},
+		{"role declares one", codeFake(), []string{ToolResult, ToolCodeFind}, []string{ToolCodeFind, ToolResult}},
+		{"no index (adapter none)", nil, all, []string{ToolResult}},
+		{"role declares none", codeFake(), []string{ToolResult}, []string{ToolResult}},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := e.openCode(t, fmt.Sprint("s", i), tt.code, tt.tools...)
+			cs, _ := connect(t, s.URL(), s.Token())
+			got := listed(t, cs)
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("listed %v, want %v", got, tt.want)
+			}
+			served := s.Served()
+			slices.Sort(served)
+			if !slices.Equal(served, tt.want) {
+				t.Errorf("Served = %v, want %v", served, tt.want)
+			}
+		})
+	}
+}
+
+// AC2: answers are untrusted envelopes and every call is journaled.
+func TestCodeToolsAnswerInTheUntrustedEnvelopeAndRecordEveryCall(t *testing.T) {
+	e := newEnv(t)
+	code := codeFake()
+	s := e.openCode(t, "s1", code, ToolResult, ToolCodeMap, ToolCodeFind, ToolCodeRefs)
+	cs, _ := connect(t, s.URL(), s.Token())
+
+	// The index is still being built.
+	if got, isErr := call(t, cs, ToolCodeFind, map[string]any{"query": "Slot"}); !isErr || got["error"] != errUnavailable {
+		t.Errorf("before the index: %v (isError %v), want unavailable", got, isErr)
+	}
+	if err := code.Update(context.Background(), "tip1"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{ToolCodeFind, map[string]any{"query": "NewSlot", "kind": "func"}, `"path":"internal/agenda/slot.go","line":12`},
+		{ToolCodeRefs, map[string]any{"symbol": "agenda.NewSlot", "direction": "callers"}, `"symbol":"api.Book"`},
+		{ToolCodeMap, map[string]any{"paths": []string{"internal/agenda/**"}, "max_tokens": 100}, "internal/agenda/slot.go:12 func agenda.NewSlot"},
+	} {
+		got, isErr := call(t, cs, tt.tool, tt.args)
+		text, _ := got["text"].(string)
+		if isErr || got["trust"] != "untrusted" || got["source"] != "code_map:"+tt.tool || !strings.Contains(text, tt.want) {
+			t.Errorf("%s = %v (isError %v), want an untrusted envelope with %q", tt.tool, got, isErr, tt.want)
+		}
+	}
+	if got, _ := call(t, cs, ToolCodeFind, map[string]any{"query": "Nothing"}); got["text"] != "[]" {
+		t.Errorf("empty find = %v, want an empty list", got)
+	}
+	for _, tt := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{ToolCodeFind, map[string]any{}},
+		{ToolCodeRefs, map[string]any{"symbol": "agenda.NewSlot", "direction": "sideways"}},
+	} {
+		if got, isErr := call(t, cs, tt.tool, tt.args); !isErr || got["error"] != errInvalidInput {
+			t.Errorf("%s with bad input = %v (isError %v), want invalid_input", tt.tool, got, isErr)
+		}
+	}
+
+	var ok, failed int
+	for _, ev := range e.rec.all() {
+		if ev.OK {
+			ok++
+		} else {
+			failed++
+		}
+	}
+	if ok != 4 || failed != 3 || len(e.rec.all()) != 7 {
+		t.Errorf("mcp.call events = %v, want 4 ok and 3 failed", e.rec.all())
+	}
+}
+
+func TestCodeToolsTextIsSanitized(t *testing.T) {
+	e := newEnv(t)
+	code := fakes.NewCodeMapper(map[string]fakes.CodeTree{"t": {Symbols: []ports.Symbol{{Symbol: "a.B\u202e", Kind: "func", Path: "a.go", Line: 1}}}})
+	_ = code.Update(context.Background(), "t")
+	s := e.openCode(t, "s1", code, ToolResult, ToolCodeMap)
+	cs, _ := connect(t, s.URL(), s.Token())
+	got, _ := call(t, cs, ToolCodeMap, map[string]any{})
+	if text, _ := got["text"].(string); strings.ContainsRune(text, '\u202e') || !strings.Contains(text, "a.B") {
+		t.Errorf("text = %q, want it sanitized", text)
 	}
 }
