@@ -351,7 +351,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
 		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n, sessionID), Ask: s.asker(n, sessionID), Decide: s.decider(n.ID, sessionID, role.Name), Answers: s.answers(n.ID),
-		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
+		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths, ContextDirs: []string{s.layout().Context()}},
 	})
 	if err != nil {
 		return ports.Result{}, nil, err

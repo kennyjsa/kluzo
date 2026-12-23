@@ -78,7 +78,7 @@ func (s *Supervisor) checkWork(ctx context.Context, n store.NodeRow, base, head 
 			changes[i].Removed = append(changes[i].Removed, guard.Line{N: l.N, Text: l.Text})
 		}
 	}
-	policy := guard.Policy{ProtectedPaths: frozen.ProtectedPaths}
+	policy := guard.Policy{Workdir: s.cfg.Repo, ProtectedPaths: frozen.ProtectedPaths, ContextDirs: []string{s.layout().Context()}}
 	res := policy.CheckChanges(changes)
 	for _, v := range res.Violations {
 		if v.Proposal() {
