@@ -54,7 +54,8 @@ type Prompt struct {
 
 	limits     config.PromptLimits
 	files      projectHashes
-	references int // recommended readings listed in Task
+	references int           // recommended readings listed in Task
+	context    []ContextSize // external copies listed in Task
 }
 
 // System joins the segments of the system prompt, in order: protocol, role and
@@ -98,6 +99,9 @@ func Build(in Input, nonce func() (string, error)) (Prompt, error) {
 	}
 	if !in.Task.Reduced {
 		p.references = len(in.Task.Focus.References)
+		for _, c := range in.Task.Focus.Context {
+			p.context = append(p.context, ContextSize{Name: c.Name, Bytes: c.Bytes})
+		}
 	}
 	for range maxNonceTries {
 		n, err := nonce()

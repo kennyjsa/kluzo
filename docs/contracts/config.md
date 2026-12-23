@@ -115,7 +115,7 @@ references:                      # F33 parte 1: leitura recomendada, listada no 
 
 context:                         # F33 parte 2: material externo copiado, congelado, para o workspace pelo `kluzo plan`
   - { name: guia, repo: "https://github.com/org/guia.git", commit: "0123456789abcdef0123456789abcdef01234567" }
-  - { name: specs, path: "docs/specs" }
+  - { name: specs, path: "docs/specs", note: "contratos de API do parceiro" }   # note é opcional e aparece no Focus
 
 retention:
   logs: 90d                      # logs de sessão e de gate: compactados (.gz) após metade do prazo, removidos após o prazo; vazio é 90d, 0d desliga

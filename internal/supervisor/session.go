@@ -366,6 +366,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	spec := ports.SessionSpec{
+		AddDirs:   addDirs(in.Task.Focus.Context),
 		SessionID: sessionID, Counter: runNo - 1, Attempt: n.Attempt, Round: n.Round,
 		Role:   ports.RoleConfig{Name: role.Name, Model: model, Effort: role.Effort, Tools: role.Tools, MaxTurns: role.MaxTurns},
 		System: pr.System(), Segments: segments, Workdir: wt, Verify: verify(in.Task.Verify),
@@ -795,12 +796,16 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 			cmds = append(cmds, prompt.Command{Name: g.Name, Command: g.Run})
 		}
 	}
+	external, err := s.externalContext()
+	if err != nil {
+		return prompt.Input{}, err
+	}
 	review := s.flow.Steps[reviewStep(s.flow)]
 	t := prompt.Task{
 		Step: st.ID, Attempt: n.Attempt, MaxAttempts: s.limits(n).MaxAttempts, Round: n.Round, MaxRounds: review.MaxRounds,
 		Issue: n.IssueRef, Branch: s.branch(n), IssueTitle: issue.Title, IssueBody: issue.Body,
 		Criteria: s.cfg.Criteria[n.IssueRef], Verify: cmds,
-		Focus: prompt.Focus{References: append(slices.Clone(s.cfg.Project.Config.References), role.References...)},
+		Focus: prompt.Focus{References: append(slices.Clone(s.cfg.Project.Config.References), role.References...), Context: external},
 	}
 	// Back for review findings, red gates, a failed integration: the findings stay in the
 	// task until the reviewer judges them, because the coverage asks for an
