@@ -1,12 +1,15 @@
 version: 1
 plan_version: 1
 milestone: v0.2-h
+approved_by: "kennyjsa"
+approved_at: 2026-12-22T00:10:18.439Z
 
 # Frente de custo (Kenny, 10/12): meta de -50% no custo por nó (≈ US$ 1,25 → ≈ 0,62).
-# Regra do PO (06/12): US$ 1,5 por nó planejado. 6 nós = US$ 9.
+# Regra do PO (06/12): US$ 1,5 por nó planejado. 7 nós (com a #92, achado da revisão
+# do PR 91, 17/12) = US$ 10,5, arredondado.
 # Teto de nó: US$ 2 (.kluzo/kluzo.yaml).
 budget:
-  usd: 9
+  usd: 11
 
 tag: v0.2.0-h
 tag_message: "v0.2-h: custo, medir e cortar desperdício"
@@ -62,3 +65,11 @@ nodes:
       - 'o `kluzo report` compara a sugestão com o resultado real do nó (passou de primeira, rodadas, custo) e mostra o custo do próprio roteador e a economia estimada, se a sugestão tivesse sido seguida.'
       - 'falha ou saída inválida do roteador não bloqueia o nó: grava o evento e segue sem sugestão.'
       - 'contrato `route-result` em `docs/contracts/results.md`. Testes em `internal/supervisor` e `internal/core` com harness falso.'
+  - issue: 92
+    title: Let the triage role run under the built-in triage table
+    areas: [core, supervisor]
+    acceptance:
+      - 'com a tabela embutida e o papel `triage` presente, uma falha que nenhuma regra específica cobre abre a sessão de triagem (uma por tentativa); sem o papel, vai para `blocked (triage)` como hoje.'
+      - 'a coringa `block` sai da `DefaultTriage` ou passa a valer só quando o projeto não tem o papel `triage`; o caminho escolhido fica em `docs/contracts/config.md#triage` e `state-machine.md#triagem`.'
+      - 'teste no supervisor com a tabela embutida e o papel presente, com uma causa não coberta (ex.: `refusal` ou `timeout`): a sessão de triagem roda.'
+      - 'os testes atuais da tabela continuam verdes.'

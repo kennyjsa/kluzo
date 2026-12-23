@@ -43,7 +43,7 @@ func reportJournal() []store.Event {
 	tr := func(at int, node, from, to, reason string, attempt, round int, blocked, detail string) {
 		add(at, contracts.EventNodeTransition, node, "", contracts.NodeTransition{From: from, To: to, Reason: reason, Attempt: attempt, Round: round, BlockedReason: blocked, Detail: detail})
 	}
-	add(0, contracts.EventWorkspaceCreated, "", "", contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "abc", BudgetUSDMicros: 10_000_000})
+	add(0, contracts.EventWorkspaceCreated, "", "", contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "abc", BudgetUSDMicros: 10_000_000, NodeTargetUSDMicros: 620_000})
 	add(1, contracts.EventWorkspaceTransition, "", "", contracts.WorkspaceTransition{From: "", To: "refining", Reason: "create"})
 	for i, n := range []string{"n1", "n2", "n3"} {
 		add(2+i, contracts.EventNodeAdded, n, "", contracts.NodeAdded{IssueRef: string(rune('1' + i)), Title: "Node " + n, Areas: []string{"app"}})
@@ -87,6 +87,15 @@ func reportJournal() []store.Event {
 	add(31, contracts.EventSessionStarted, "n1", "ss_a", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1, Manifest: manifest(4000)})
 	add(161, contracts.EventSessionStarted, "n1", "ss_a", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1, Round: 1, Manifest: manifest(2000)})
 	add(131, contracts.EventSessionStarted, "n1", "ss_b", contracts.SessionStarted{Role: "reviewer", Model: "m2", Attempt: 1, Manifest: manifest(1000)})
+	// The turns of ss_a: the context grows, and the first turns read.
+	turn := func(at int, session string, n int, in, read, write, out int64, tools ...contracts.TurnTool) {
+		add(at, contracts.EventTurn, "n1", session, contracts.Turn{N: n, InputTokens: in, CacheReadTokens: read, CacheCreationTokens: write, OutputTokens: out, Tools: tools})
+	}
+	turn(32, "ss_a", 1, 10, 0, 5000, 20, contracts.TurnTool{Name: "Read", Bytes: 4000}, contracts.TurnTool{Name: "Grep", Bytes: 300})
+	turn(33, "ss_a", 2, 5, 5000, 800, 30, contracts.TurnTool{Name: "Glob", Bytes: 100}, contracts.TurnTool{Name: "Read", Bytes: 9000})
+	turn(34, "ss_a", 3, 5, 5800, 1200, 40, contracts.TurnTool{Name: "Edit", Bytes: 50}, contracts.TurnTool{Name: "Bash", Bytes: 700})
+	turn(35, "ss_a", 4, 5, 7000, 100, 10)
+	turn(132, "ss_b", 1, 2, 0, 900, 5, contracts.TurnTool{Name: "Read", Bytes: 600})
 	// A session from before the manifest and the tokens existed.
 	add(51, contracts.EventSessionStarted, "n2", "ss_old", contracts.SessionStarted{Role: "implementer", Model: "m1", Attempt: 1})
 	// The journal is in time order; the ids stay unique.
@@ -355,5 +364,55 @@ func TestReportRefusesANewerJournal(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(tmp, "*")); len(left) != 0 {
 		t.Errorf("temporary copy left: %v", left)
+	}
+}
+
+// The report compares the suggestion of the router with the outcome of the
+// node, and shows what the router cost and what following it would have saved.
+func TestReportRouting(t *testing.T) {
+	cc := func(m string) contracts.RouteChoice { return contracts.RouteChoice{Harness: "claude-code", Model: m} }
+	planned := contracts.RoutePair{Implementer: cc("sonnet"), Reviewer: cc("sonnet")}
+	suggestion := &contracts.RouteSuggestion{RoutePair: contracts.RoutePair{Implementer: cc("haiku"), Reviewer: cc("sonnet")}, Confidence: 0.8, Reason: "small"}
+	routedEvent := func(id, node string, p contracts.NodeRouted) store.Event {
+		b, _ := json.Marshal(p)
+		return store.Event{Header: store.Header{ID: id, TS: reportEpoch}, Kind: contracts.EventNodeRouted, NodeID: node, Payload: b}
+	}
+	events := []store.Event{
+		routedEvent("ev_1", "n1", contracts.NodeRouted{Planned: planned, Suggestion: suggestion}),
+		routedEvent("ev_2", "n2", contracts.NodeRouted{Planned: planned, Error: "the router did not deliver (max_turns)"}),
+	}
+	snap := store.Snapshot{
+		Workspace: &store.WorkspaceRow{ID: "ws_1", State: "running"},
+		Nodes: []store.NodeRow{
+			{ID: "n1", IssueRef: "1", State: "integrated", Attempt: 1},
+			{ID: "n2", IssueRef: "2", State: "running", Attempt: 1},
+			{ID: "n3", IssueRef: "3", State: "running", Attempt: 1},
+		},
+		Sessions: []store.SessionRow{
+			{ID: "ss_r", NodeID: "n1", Role: contracts.RouterRole, Model: "haiku", CostUSDMicros: 100_000},
+			{ID: "ss_i", NodeID: "n1", Role: "implementer", Model: "sonnet", CostUSDMicros: 3_100_000},
+			{ID: "ss_r2", NodeID: "n2", Role: contracts.RouterRole, Model: "haiku", CostUSDMicros: 50_000},
+		},
+	}
+	out, err := buildReport("v1", snap, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := out.Nodes[0].Route
+	if r == nil || !r.FirstPass || r.SameAsPlan || r.Attempts != 1 || r.CostUSD != 3.1 || r.RouterCostUSD != 0.1 || r.SavingsUSD == nil || *r.SavingsUSD < 2.06 || *r.SavingsUSD > 2.07 {
+		t.Fatalf("node 1 route = %+v", r)
+	}
+	if f := out.Nodes[1].Route; f == nil || f.Suggestion != nil || f.Error == "" || f.SavingsUSD != nil || f.RouterCostUSD != 0.05 {
+		t.Errorf("node 2 route = %+v", f)
+	}
+	if out.Nodes[2].Route != nil {
+		t.Errorf("an unrouted node has a route: %+v", out.Nodes[2].Route)
+	}
+	tot := out.Routing
+	if tot == nil || tot.Nodes != 2 || tot.Suggestions != 1 || tot.Failures != 1 || tot.RouterCostUSD < 0.149 || tot.RouterCostUSD > 0.151 || tot.NetSavingsUSD < 1.9 || tot.NetSavingsUSD > 1.92 {
+		t.Errorf("routing = %+v", tot)
+	}
+	if out, _ := buildReport("v1", snap, nil); out.Routing != nil {
+		t.Errorf("a milestone with no router has routing totals: %+v", out.Routing)
 	}
 }

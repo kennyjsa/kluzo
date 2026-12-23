@@ -88,7 +88,7 @@ func Build(in Input, nonce func() (string, error)) (Prompt, error) {
 	limits := in.Role.PromptLimits.Resolved()
 	p := Prompt{
 		Protocol: Protocol(ProtocolInput{
-			Role: in.Role.Name, Issue: in.Task.Issue, Milestone: in.Milestone,
+			Role:     in.Role.Name,
 			Language: in.Language, MCP: in.Role.MCP, Output: in.Role.Output,
 		}),
 		Role:   in.Role.Body,

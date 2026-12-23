@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -14,8 +15,10 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
+	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/guard"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 )
 
 // counter is a deterministic entropy source: every read returns distinct bytes.
@@ -188,12 +191,19 @@ func TestOneCorrectionIsAllowed(t *testing.T) {
 	}
 }
 
-func TestSecondInvalidResultEndsTheStep(t *testing.T) {
+func TestInvalidResultEndsTheStepOnlyAfterTheCorrectionBudget(t *testing.T) {
 	e := newEnv(t)
 	s := e.open(t, "s1", ToolResult)
 	cs, _ := connect(t, s.URL(), s.Token())
 
-	call(t, cs, ToolResult, invalidReport)
+	for i := 0; i < maxCorrections; i++ {
+		call(t, cs, ToolResult, invalidReport)
+		select {
+		case <-s.Done():
+			t.Fatalf("the step ended after %d invalid results; %d corrections are allowed", i+1, maxCorrections)
+		default:
+		}
+	}
 	got, _ := call(t, cs, ToolResult, map[string]any{"v": 2, "summary": "x", "markdown": "m"})
 	if got["accepted"] != false {
 		t.Fatalf("reply = %v", got)
@@ -201,13 +211,13 @@ func TestSecondInvalidResultEndsTheStep(t *testing.T) {
 	select {
 	case <-s.Done():
 	default:
-		t.Fatal("the step must end after the second invalid result")
+		t.Fatal("the step must end after the invalid result that follows the corrections")
 	}
-	if out := s.Outcome(); out.Accepted || len(out.Errors) == 0 || out.Calls != 2 || len(out.Result) != 0 {
+	if out := s.Outcome(); out.Accepted || len(out.Errors) == 0 || out.Calls != maxCorrections+1 || len(out.Result) != 0 {
 		t.Errorf("outcome = %+v", out)
 	}
 	if again, isErr := call(t, cs, ToolResult, validReport); !isErr || again["error"] != errSessionClosed {
-		t.Errorf("third call = %v", again)
+		t.Errorf("last call = %v", again)
 	}
 }
 
@@ -340,14 +350,17 @@ func TestCoverageAndSchemaShareTheSingleCorrection(t *testing.T) {
 	if got["accepted"] != false || s.Outcome().Invalid != 1 {
 		t.Fatalf("coverage rejection = %v, outcome %+v", got, s.Outcome())
 	}
-	// The schema failure that follows is the second invalid call: the step ends.
-	call(t, cs, ToolResult, invalidReport)
+	// Schema and coverage failures share the budget: the step ends on the
+	// invalid call that follows it.
+	for i := 1; i <= maxCorrections; i++ {
+		call(t, cs, ToolResult, invalidReport)
+	}
 	select {
 	case <-s.Done():
 	default:
 		t.Fatal("schema + coverage failures must end the step")
 	}
-	if out := s.Outcome(); out.Accepted || out.Invalid != 2 {
+	if out := s.Outcome(); out.Accepted || out.Invalid != maxCorrections+1 {
 		t.Errorf("outcome = %+v", out)
 	}
 }
@@ -488,5 +501,106 @@ func TestHookFailsClosed(t *testing.T) {
 	s.Close()
 	if code, _ := hookCall(t, s.HookURL(), token, `{}`); code != http.StatusUnauthorized {
 		t.Errorf("after Close: status %d", code)
+	}
+}
+
+// A node-result whose criterion has no test and no reason passes the schema,
+// and is refused by the core check with a message that names the criterion.
+func TestResultWithoutTestForACriterionIsRefused(t *testing.T) {
+	e := newEnv(t)
+	schema, _ := contracts.OutputSchema("node-result")
+	check := core.NodeCheck{Criteria: []core.Criterion{{ID: "AC1"}, {ID: "AC2"}}, Files: fakes.Files{"a.go": "x\n"}}
+	s, err := e.srv.Open(SessionSpec{ID: "s1", Workspace: "v1", Node: "42", Role: "implementer", Tools: []string{ToolResult}, Schema: schema, Guard: testGuard,
+		Check: func(r json.RawMessage) []string {
+			problems, err := core.CheckNodeResult(r, check)
+			if err != nil {
+				t.Error(err)
+			}
+			return problems
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := connect(t, s.URL(), s.Token())
+	result := func(ac2 map[string]any) map[string]any {
+		return map[string]any{"v": 1, "summary": "s", "status": "done", "files_changed": []string{"a.go"}, "tests": map[string]any{"added": 1, "command": "go test"},
+			"criteria": []map[string]any{{"id": "AC1", "evidence": []string{"a.go:1"}, "test": "a.TestA"}, ac2}}
+	}
+	got, _ := call(t, cs, ToolResult, result(map[string]any{"id": "AC2", "evidence": []string{"a.go:1"}}))
+	if got["accepted"] != false || !strings.Contains(fmt.Sprint(got["errors"]), "AC2 has no test") {
+		t.Fatalf("reply = %v, want a refusal naming AC2", got)
+	}
+	got, _ = call(t, cs, ToolResult, result(map[string]any{"id": "AC2", "evidence": []string{"a.go:1"}, "test": "none", "reason": "docs only"}))
+	if got["accepted"] != true {
+		t.Errorf("the corrected result = %v, want it accepted", got)
+	}
+}
+
+// The two node-results the implementer lost in v0.2-f (#49) and v0.2-g (#56):
+// a `rationale` in a gap, and an evidence with only the path of the file.
+func TestRefusedNodeResultsCarryTheFormatAndTheThirdCallIsAccepted(t *testing.T) {
+	e := newEnv(t)
+	schema, _ := contracts.OutputSchema("node-result")
+	check := core.NodeCheck{Criteria: []core.Criterion{{ID: "AC1"}}, Files: fakes.Files{"internal/config/config.go": "x\n", "internal/config/config_test.go": "x\n"}}
+	s, err := e.srv.Open(SessionSpec{ID: "s1", Workspace: "v0.2-f", Node: "49", Role: "implementer", Tools: []string{ToolResult}, Schema: schema, Guard: testGuard,
+		Check: func(r json.RawMessage) []string {
+			problems, err := core.CheckNodeResult(r, check)
+			if err != nil {
+				t.Error(err)
+			}
+			return problems
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := connect(t, s.URL(), s.Token())
+	result := func(evidence []string, gap map[string]any) map[string]any {
+		return map[string]any{"v": 1, "summary": "s", "status": "done", "files_changed": []string{"internal/config/config.go"}, "tests": map[string]any{"added": 1, "command": "make check"},
+			"criteria": []map[string]any{{"id": "AC1", "evidence": evidence, "test": "internal/config.TestFallbackModel"}}, "gaps": []map[string]any{gap}}
+	}
+	goodEvidence := []string{"internal/config/config.go:1", "internal/config/config_test.go:TestFallbackModel"}
+	goodGap := map[string]any{"title": "t", "why": "w", "blocking": false}
+
+	refused := func(name string, res map[string]any, want string) {
+		t.Helper()
+		got, _ := call(t, cs, ToolResult, res)
+		reply := fmt.Sprint(got["errors"])
+		if got["accepted"] != false || !strings.Contains(reply, want) {
+			t.Fatalf("%s: reply = %v, want a refusal mentioning %q", name, got, want)
+		}
+		for _, need := range []string{"internal/config/config_test.go:TestFallbackModel", "title", "why", "blocking", "path:line"} {
+			if !strings.Contains(reply, need) {
+				t.Errorf("%s: the refusal does not carry %q: %s", name, need, reply)
+			}
+		}
+	}
+	refused("v0.2-f #49", result(goodEvidence, map[string]any{"title": "t", "why": "w", "blocking": false, "rationale": "r"}), "additional properties 'rationale'")
+	refused("v0.2-g #56", result([]string{"internal/config/config_test.go"}, goodGap), "is not path:line or path:Name")
+
+	select {
+	case <-s.Done():
+		t.Fatal("two refusals closed the session")
+	default:
+	}
+	if got, _ := call(t, cs, ToolResult, result(goodEvidence, goodGap)); got["accepted"] != true {
+		t.Errorf("the corrected third call = %v", got)
+	}
+}
+
+// The example the prompt teaches must be a result Kluzo accepts.
+func TestNodeResultExampleIsAccepted(t *testing.T) {
+	schema, _ := contracts.OutputSchema("node-result")
+	sess, err := newSession(New(&recorder{}, &counter{}, "t"), SessionSpec{ID: "x", Schema: schema, Guard: testGuard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	example := []byte(contracts.NodeResultExample)
+	if errs := sess.validate(example); len(errs) != 0 {
+		t.Errorf("schema errors: %v", errs)
+	}
+	files := fakes.Files{"internal/config/config.go": strings.Repeat("x\n", 50), "internal/config/config_test.go": "x\n"}
+	problems, err := core.CheckNodeResult(example, core.NodeCheck{Criteria: []core.Criterion{{ID: "AC1"}}, Files: files})
+	if err != nil || len(problems) != 0 {
+		t.Errorf("check problems: %v, err %v", problems, err)
 	}
 }

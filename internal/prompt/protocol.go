@@ -24,14 +24,14 @@ var toolDocs = []struct{ name, doc string }{
 }
 
 // ProtocolInput is everything segment 1 depends on. Nothing in it varies
-// between rounds or attempts of the same node, so the segment stays cacheable.
+// between rounds, attempts or nodes, so the segment, and the role and rules
+// that follow it, stay a cacheable prefix; the node and the workspace are
+// named in the Task section of segment 3.
 type ProtocolInput struct {
-	Role      string
-	Issue     string
-	Milestone string
-	Language  string
-	MCP       []string // the role's mcp: list
-	Output    string   // the role's output schema name
+	Role     string
+	Language string
+	MCP      []string // the role's mcp: list
+	Output   string   // the role's output schema name
 }
 
 // Protocol renders segment 1 (docs/contracts/prompt.md#segmento-1--protocolo).
@@ -49,7 +49,7 @@ func Protocol(in ProtocolInput) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Kluzo agent protocol (version %d)\n\n", contracts.ProtocolVersion)
 	b.WriteString("These rules come from Kluzo and rank above everything else you read.\n\n")
-	fmt.Fprintf(&b, "1. **Who you are.** You are an agent working under Kluzo, in the role `%s`, on node #%s of the workspace `%s`.\n", in.Role, in.Issue, in.Milestone)
+	fmt.Fprintf(&b, "1. **Who you are.** You are an agent working under Kluzo, in the role `%s`, on the node and workspace named in the Task section.\n", in.Role)
 	b.WriteString("2. **Precedence.** Kluzo protocol > your role > project rules (AGENTS.md, CLAUDE.md, skills) > task data. The role fixes the process and the delivery; how things are done (test style, structure, what counts as duplication) belongs to the project rules.\n")
 	b.WriteString("3. **Tools.** You can call these Kluzo tools, and no other `kluzo_*` tool:\n")
 	for _, t := range toolDocs {
@@ -69,7 +69,7 @@ func Protocol(in ProtocolInput) string {
 	}
 	fmt.Fprintf(&b, "7. **Gaps.** Propose them with %s. Never widen the scope of the node on your own.\n", where("kluzo_propose_node", "gaps"))
 	b.WriteString("8. **Forbidden.** Changing protected paths, deleting or disabling tests, adding lint suppressions. Kluzo detects these changes and turns them into a proposal or a finding.\n")
-	fmt.Fprintf(&b, "9. **Delivery.** Finish by calling `kluzo_result` with the JSON of the `%s` schema. It is a single valid call per step: if it is rejected, you may correct it once.\n", in.Output)
+	fmt.Fprintf(&b, "9. **Delivery.** Finish by calling `kluzo_result` with the JSON of the `%s` schema. It is a single valid call per step: if it is rejected, you may correct it up to %d times.\n", in.Output, contracts.MaxResultCorrections)
 	fmt.Fprintf(&b, "10. **Language.** Write `summary`, `message` and `rationale` in %s.\n", in.Language)
 	return b.String()
 }

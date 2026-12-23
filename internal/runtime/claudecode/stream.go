@@ -44,7 +44,14 @@ type line struct {
 
 	// assistant and user
 	Message *struct {
-		ID      string          `json:"id"`
+		ID    string `json:"id"`
+		Model string `json:"model"`
+		Usage struct {
+			Input      int64 `json:"input_tokens"`
+			Output     int64 `json:"output_tokens"`
+			CacheRead  int64 `json:"cache_read_input_tokens"`
+			CacheWrite int64 `json:"cache_creation_input_tokens"`
+		} `json:"usage"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 
@@ -120,7 +127,10 @@ type tracker struct {
 	calledAt  map[string]time.Time // tool_use id -> when its line arrived
 	commands  map[string]string    // tool_use id -> the command of a Bash call, until its result
 	messages  map[string]bool      // assistant message ids already counted
+	usage     map[string]msgUsage  // assistant message id -> its usage (the last line of the message wins)
 	turns     int
+	turn      *pendingTurn        // the assistant message whose turn has not ended
+	toolAt    map[string]toolSlot // tool_use id -> where its response size goes
 	unknown   map[string]int
 	version   string
 	end       *ended
@@ -130,7 +140,7 @@ func newTracker(spec ports.SessionSpec, harness string, expected, argv []string,
 	return &tracker{
 		role: spec.Role.Name, harness: harness, attempt: spec.Attempt, round: spec.Round,
 		expectedTools: expected, argv: argv, maxTurns: spec.Role.MaxTurns, prior: spec.PriorUsage, redact: redact, now: now, hooked: spec.Hooked,
-		hooks: map[string]int{}, toolNames: map[string]string{}, calledAt: map[string]time.Time{}, commands: map[string]string{}, messages: map[string]bool{}, unknown: map[string]int{},
+		hooks: map[string]int{}, toolNames: map[string]string{}, calledAt: map[string]time.Time{}, commands: map[string]string{}, messages: map[string]bool{}, toolAt: map[string]toolSlot{}, usage: map[string]msgUsage{}, unknown: map[string]int{},
 	}
 }
 
@@ -219,12 +229,19 @@ func (t *tracker) assistant(l line) ([]ports.Event, *abort) {
 	if l.Message == nil {
 		return nil, nil
 	}
+	var evs []ports.Event
 	// One API response can arrive as several lines with the same message id.
 	if id := l.Message.ID; id == "" || !t.messages[id] {
 		t.messages[id] = true
 		t.turns++
+		evs = t.flush() // the previous turn ended: its tool results are in
+		t.turn = &pendingTurn{n: t.turns}
 	}
-	var evs []ports.Event
+	if u := l.Message.Usage; u.Input+u.Output+u.CacheRead+u.CacheWrite > 0 {
+		mu := msgUsage{model: l.Message.Model, input: u.Input, output: u.Output, cacheRead: u.CacheRead, cacheWrite: u.CacheWrite}
+		t.usage[cmp.Or(l.Message.ID, strconv.Itoa(t.turns))] = mu
+		t.turn.usage = mu
+	}
 	for _, b := range blocks(l.Message.Content) {
 		switch b.Type {
 		case "text":
@@ -232,6 +249,8 @@ func (t *tracker) assistant(l line) ([]ports.Event, *abort) {
 		case "tool_use":
 			t.toolNames[b.ID] = b.Name
 			t.calledAt[b.ID] = t.now()
+			t.toolAt[b.ID] = toolSlot{t.turn, len(t.turn.tools)}
+			t.turn.tools = append(t.turn.tools, contracts.TurnTool{Name: b.Name})
 			evs = append(evs, t.toolCall(b)...)
 		case "thinking", "redacted_thinking":
 			// reasoning is not a session event
@@ -296,6 +315,10 @@ func (t *tracker) user(l line) ([]ports.Event, *abort) {
 				t.hooks[name]--
 			}
 			out := resultText(b.Content)
+			if slot, ok := t.toolAt[b.ToolUseID]; ok {
+				slot.turn.tools[slot.i].Bytes = len(out)
+				delete(t.toolAt, b.ToolUseID)
+			}
 			switch hooked := t.hooked(b.ToolUseID); {
 			case !hooked && b.IsError && strings.HasPrefix(out, "<tool_use_error>"):
 				// Refused by the harness itself (input validation, unknown
@@ -337,6 +360,7 @@ func (t *tracker) user(l line) ([]ports.Event, *abort) {
 // over every resume of the harness conversation (subagents included), so what
 // this session used is the difference to the prior usage of the spec.
 func (t *tracker) result(l line) []ports.Event {
+	evs := t.flush()
 	total := ports.Usage{Turns: int64(l.NumTurns)}
 	var cost float64
 	for model, u := range l.ModelUsage {
@@ -375,10 +399,10 @@ func (t *tracker) result(l line) []ports.Event {
 			t.unknown["system/hook_started-unmatched"] += n // hook events no tool_result took (diagnosis only)
 		}
 	}
-	return []ports.Event{event(contracts.EventCost, contracts.Cost{
+	return append(evs, event(contracts.EventCost, contracts.Cost{
 		InputTokens: session.InputTokens, OutputTokens: session.OutputTokens, CacheReadTokens: session.CacheReadTokens,
 		CacheCreationTokens: session.CacheCreationTokens, Turns: session.Turns, CostUSDMicros: session.CostUSD, Models: session.Models,
-	})}
+	}))
 }
 
 // summary redacts and cuts a text to the size of a *_summary field.

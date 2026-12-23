@@ -39,6 +39,7 @@ type Config struct {
 	Defaults       Defaults            `yaml:"defaults"`
 	Notify         *Notify             `yaml:"notify"`
 	Triage         Triage              `yaml:"triage"`
+	Routing        Routing             `yaml:"routing"`
 
 	src *source // lines of the keys, for the checks that need a commit
 }
@@ -222,6 +223,26 @@ type TriageMatch struct {
 	Repeat    int    `yaml:"repeat"`
 }
 
+// Routing modes (docs/contracts/config.md#routing).
+const (
+	RoutingOff     = "off"     // the router does not run
+	RoutingSuggest = "suggest" // the router suggests a model per node; the node runs with the plan's
+)
+
+// Routing configures the router role.
+type Routing struct {
+	Mode string `yaml:"mode"` // off (the default) | suggest
+}
+
+// Suggests reports whether the router runs once per node.
+func (r Routing) Suggests() bool { return r.Mode == RoutingSuggest }
+
+func (r Routing) validate(rep report) {
+	if r.Mode != "" && r.Mode != RoutingOff && r.Mode != RoutingSuggest {
+		rep.add("routing.mode", fmt.Sprintf("unknown mode %q (want %s or %s)", r.Mode, RoutingOff, RoutingSuggest))
+	}
+}
+
 // Notify configures notifications (v0.3).
 type Notify struct {
 	Kind   string `yaml:"kind"`
@@ -257,6 +278,7 @@ func (c *Config) validate(r report) {
 	validateGates(r, "milestone_gates", c.MilestoneGates, secrets)
 	c.validateBudgets(r)
 	c.Triage.validate(r)
+	c.Routing.validate(r)
 	c.validateWorkspaceResources(r)
 	for h, rt := range c.Runtimes {
 		p := join("runtimes", string(h))

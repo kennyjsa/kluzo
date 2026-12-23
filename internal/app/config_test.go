@@ -19,8 +19,8 @@ func TestCheckRoles(t *testing.T) {
 	if err != nil || len(out.Problems) != 0 {
 		t.Fatalf("CheckRoles: %v, problems %v", err, out.Problems)
 	}
-	if !slices.IsSorted(out.Roles) || len(out.Roles) != 10 {
-		t.Errorf("roles = %v, want 10 sorted names", out.Roles)
+	if !slices.IsSorted(out.Roles) || len(out.Roles) != 11 {
+		t.Errorf("roles = %v, want 11 sorted names (the built-in router included)", out.Roles)
 	}
 
 	out, err = (CheckRoles{}).Execute(ctx, CheckRolesInput{Dir: filepath.Join(dir, "absent")})

@@ -174,6 +174,7 @@ func TestOutputSchemasRejectBrokenOutput(t *testing.T) {
 		{"review-result", `{"v":1,"summary":"x","criteria":[],"findings":[{"severity":"bad","category":"style","file":"a","line":1,"message":"m"}]}`},
 		{"node-result", `{"v":1,"summary":"x","status":"failed","criteria":[],"files_changed":[],"tests":{"added":0,"command":""}}`}, // failed without reason
 		{"node-result", `{"v":1,"summary":"x","status":"done","criteria":[{"id":"1","evidence":[]}],"files_changed":[],"tests":{"added":0,"command":""}}`},
+		{"node-result", `{"v":1,"summary":"x","status":"done","criteria":[{"id":"AC1","evidence":["a.go:1"],"test":7}],"files_changed":[],"tests":{"added":0,"command":""}}`}, // test is a string
 		{"triage-result", `{"v":1,"summary":"x","action":"split","reason":"r","params":{}}`},
 		{"report-result", `{"v":2,"summary":"x","markdown":"m"}`},
 	}

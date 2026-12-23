@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/kennyjsa/kluzo/internal/config"
@@ -23,6 +24,8 @@ type ReportCost struct {
 	ByRole      []ReportUsage   `json:"by_role"`
 	ByModel     []ReportUsage   `json:"by_model"`
 	TopSessions []ReportSession `json:"top_sessions"`
+	// NodeTargetUSD is budget.node_target_usd of the plan; absent without one.
+	NodeTargetUSD *float64 `json:"node_target_usd,omitempty"`
 }
 
 // ReportUsage is what the sessions of a node, role or model spent.
@@ -60,6 +63,102 @@ type ReportSession struct {
 	Tokens    *ReportTokens `json:"tokens"`
 	Turns     *int64        `json:"turns"`
 	CacheRate *float64      `json:"cache_rate"`
+	// AvgTurnCostUSD is the cost over the turns; null without turns.
+	AvgTurnCostUSD *float64 `json:"avg_turn_cost_usd"`
+	// FirstContext and LastContext are the tokens the model read (input, cache
+	// read and cache written) in the first and in the last turn; null when the
+	// journal has no turn events of the session.
+	FirstContext *int64 `json:"first_context_tokens"`
+	LastContext  *int64 `json:"last_context_tokens"`
+	// TopTools are the tools whose responses brought the most bytes.
+	TopTools []ReportToolBytes `json:"top_tools"`
+	// ReadTurns are the turns that called Read, Grep or Glob and no editing
+	// tool; EditTurns the turns that edited or ran a command (Edit, Write,
+	// NotebookEdit, Bash). Null without turn events.
+	ReadTurns *int `json:"read_turns"`
+	EditTurns *int `json:"edit_turns"`
+}
+
+// ReportToolBytes is the size of the responses of a tool in a session.
+type ReportToolBytes struct {
+	Tool  string `json:"tool"`
+	Calls int    `json:"calls"`
+	Bytes int    `json:"bytes"`
+}
+
+// topTools is how many tools the report lists per session.
+const topTools = 5
+
+// Tools of a turn that read or search, and tools that edit or run commands.
+var (
+	readTools = []string{"Read", "Grep", "Glob"}
+	editTools = []string{"Edit", "Write", "NotebookEdit", "Bash"}
+)
+
+// sessionTurns is what the turn events of a session show.
+type sessionTurns struct {
+	first, last int64
+	read, edit  int
+	bytes       map[string]*ReportToolBytes
+}
+
+// turnsBySession reads the turn events of the journal. A session without
+// them (a journal from before they existed) is not in the map.
+func turnsBySession(events []store.Event) (map[string]*sessionTurns, error) {
+	out := map[string]*sessionTurns{}
+	for _, e := range events {
+		if e.Kind != contracts.EventTurn {
+			continue
+		}
+		var p contracts.Turn
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("event %s: %w", e.ID, err)
+		}
+		s := out[e.SessionID]
+		if s == nil {
+			s = &sessionTurns{first: p.Context(), bytes: map[string]*ReportToolBytes{}}
+			out[e.SessionID] = s
+		}
+		s.last = p.Context()
+		var read, edit bool
+		for _, t := range p.Tools {
+			b := s.bytes[t.Name]
+			if b == nil {
+				b = &ReportToolBytes{Tool: t.Name}
+				s.bytes[t.Name] = b
+			}
+			b.Calls++
+			b.Bytes += t.Bytes
+			read, edit = read || slices.Contains(readTools, t.Name), edit || slices.Contains(editTools, t.Name)
+		}
+		switch {
+		case edit:
+			s.edit++
+		case read:
+			s.read++
+		}
+	}
+	return out, nil
+}
+
+// nodeTarget reads the cost per node the plan aims at from workspace.created;
+// nil when the plan has none.
+func nodeTarget(events []store.Event) (*float64, error) {
+	for _, e := range events {
+		if e.Kind != contracts.EventWorkspaceCreated {
+			continue
+		}
+		var p contracts.WorkspaceCreated
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("event %s: %w", e.ID, err)
+		}
+		if p.NodeTargetUSDMicros == 0 {
+			return nil, nil
+		}
+		v := config.USD(p.NodeTargetUSDMicros)
+		return &v, nil
+	}
+	return nil, nil
 }
 
 // usageSum accumulates the sessions of one key.
@@ -146,6 +245,14 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 	if err != nil {
 		return err
 	}
+	turns, err := turnsBySession(events)
+	if err != nil {
+		return err
+	}
+	target, err := nodeTarget(events)
+	if err != nil {
+		return err
+	}
 	issue, id := map[string]string{}, map[string]string{}
 	for _, n := range snap.Nodes {
 		issue[n.ID], id[n.IssueRef] = n.IssueRef, n.ID
@@ -187,7 +294,7 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 		n.Cost = u.report("")
 		n.ReworkCostUSD = config.USD(rework[id[n.Issue]])
 	}
-	out.Cost = ReportCost{ByRole: sorted(byRole), ByModel: sorted(byModel), TopSessions: top(snap.Sessions, issue)}
+	out.Cost = ReportCost{ByRole: sorted(byRole), ByModel: sorted(byModel), TopSessions: top(snap.Sessions, issue, turns), NodeTargetUSD: target}
 	return nil
 }
 
@@ -206,7 +313,7 @@ func sorted(m map[string]*usageSum) []ReportUsage {
 }
 
 // top lists the most expensive sessions, the dearest first.
-func top(sessions []store.SessionRow, issue map[string]string) []ReportSession {
+func top(sessions []store.SessionRow, issue map[string]string, turns map[string]*sessionTurns) []ReportSession {
 	list := append([]store.SessionRow(nil), sessions...)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].CostUSDMicros > list[j].CostUSDMicros })
 	if len(list) > topSessions {
@@ -214,13 +321,36 @@ func top(sessions []store.SessionRow, issue map[string]string) []ReportSession {
 	}
 	out := []ReportSession{}
 	for _, s := range list {
-		r := ReportSession{ID: s.ID, Issue: issue[s.NodeID], Role: s.Role, Model: s.Model, Attempt: s.Attempt, Round: s.Round, CostUSD: config.USD(s.CostUSDMicros)}
+		r := ReportSession{TopTools: []ReportToolBytes{}, ID: s.ID, Issue: issue[s.NodeID], Role: s.Role, Model: s.Model, Attempt: s.Attempt, Round: s.Round, CostUSD: config.USD(s.CostUSDMicros)}
 		if hasTokens(s.Tokens) {
 			t := s.Tokens
 			r.Tokens, r.CacheRate = &t, cacheRate(t)
 			r.Turns = &s.Turns
+			if s.Turns > 0 {
+				avg := config.USD(s.CostUSDMicros) / float64(s.Turns)
+				r.AvgTurnCostUSD = &avg
+			}
+		}
+		if t := turns[s.ID]; t != nil {
+			r.FirstContext, r.LastContext, r.ReadTurns, r.EditTurns = &t.first, &t.last, &t.read, &t.edit
+			r.TopTools = t.heaviest()
 		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// heaviest lists the tools with the most response bytes, the heaviest first.
+func (s *sessionTurns) heaviest() []ReportToolBytes {
+	list := []ReportToolBytes{}
+	for _, b := range s.bytes {
+		list = append(list, *b)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Bytes != list[j].Bytes {
+			return list[i].Bytes > list[j].Bytes
+		}
+		return list[i].Tool < list[j].Tool
+	})
+	return list[:min(len(list), topTools)]
 }

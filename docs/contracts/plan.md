@@ -17,6 +17,7 @@ tag_message: Agenda 2.0         # opcional: mensagem da tag (padrão: o nome da 
 
 budget:
   usd: 38
+  node_target_usd: 0.62         # opcional: meta de custo por nó; o `kluzo report` compara o custo de cada nó com ela
 
 nodes:
   - issue: 41
