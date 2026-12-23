@@ -1,5 +1,5 @@
 // Package gitlab reads milestones, issues, labels and dependencies, and manages
-// branches and merge requests (ports.SCM), through the
+// branches and merge requests (ports.SCM), and reads the pipelines (ports.CI), through the
 // GitLab REST API (docs/architecture/integrations.md). It mirrors what it is
 // told to mirror and decides nothing. Errors pass through platform/redact, so
 // the token never reaches one.
