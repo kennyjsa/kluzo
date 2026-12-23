@@ -350,7 +350,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID),
+		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n, sessionID), Ask: s.asker(n, sessionID),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
@@ -988,9 +988,10 @@ func previousFacts(evs []store.Event, attempt int, wt string) ([]string, error) 
 }
 
 // proposer stores what a session proposes through kluzo_propose_node as a
-// pending proposal.created of its node (docs/contracts/mcp.md). It writes
-// to the journal only: no issue is created before a person approves.
-func (s *Supervisor) proposer(node, session string) mcp.Proposer {
+// pending proposal.created of its node (docs/contracts/mcp.md) and queues the
+// comment on the issue that tells how to decide it, in one transaction. No
+// issue is created before a person approves.
+func (s *Supervisor) proposer(n store.NodeRow, session string) mcp.Proposer {
 	return func(ctx context.Context, p mcp.Proposal) (string, error) {
 		h, err := s.header()
 		if err != nil {
@@ -1000,10 +1001,14 @@ func (s *Supervisor) proposer(node, session string) mcp.Proposer {
 		if err != nil {
 			return "", err
 		}
-		payload, _ := json.Marshal(p)                                                                                                                              // plain data
-		body, _ := json.Marshal(contracts.ProposalCreated{ProposalID: id, Kind: p.Kind, State: contracts.ProposalPending, Blocking: p.Blocking, Payload: payload}) // plain data
+		payload, _ := json.Marshal(p) // plain data
+		created := contracts.ProposalCreated{ProposalID: id, Kind: p.Kind, State: contracts.ProposalPending, Blocking: p.Blocking, Payload: payload}
+		specs, err := s.effectSpecs(h, n.ID, n.IssueRef, []core.Effect{proposalEffect(created)})
+		if err != nil {
+			return "", err
+		}
 		err = s.d.DB.Tx(ctx, func(t *store.Tx) error {
-			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventProposalCreated, NodeID: node, SessionID: session, Payload: body})
+			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventProposalCreated, NodeID: n.ID, SessionID: session, Payload: createdBody(created)}, specs...)
 			return err
 		})
 		return id, err

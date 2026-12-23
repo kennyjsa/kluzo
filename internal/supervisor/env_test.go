@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -90,6 +91,8 @@ type envOpts struct {
 	// code_map.adapter of the project ("": cartog with an index, none without).
 	codeMap     ports.CodeMapper
 	codeAdapter string
+	// log receives the logs of the supervisor (nil: discarded).
+	log *slog.Logger
 }
 
 func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
@@ -110,7 +113,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 	gen := ids.NewGenerator(rand.Reader)
 	tracker := fakes.NewTracker(clk)
 	tracker.AddMilestone("v1", "") // ref "1", the one the workspace is created with
-	issue, err := tracker.CreateIssue(context.Background(), ports.NewIssue{Title: "Agenda API", Body: "Create the agenda endpoints."}, "seed")
+	issue, err := tracker.CreateIssue(context.Background(), ports.NewIssue{Title: "Agenda API", Body: "Create the agenda endpoints.", MilestoneRef: "1"}, "seed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +135,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 		gates = o.gates(repo, dir)
 	}
 	e.sup = build(t, dir, deps{db: db, clock: clk, ids: gen, tracker: tracker, runtime: e.runtime, gates: gates, notifier: e.notifier, host: o.host,
-		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage, codeMap: o.codeMap, codeAdapter: o.codeAdapter}, issue.Ref)
+		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage, codeMap: o.codeMap, codeAdapter: o.codeAdapter, log: o.log}, issue.Ref)
 	return e
 }
 
@@ -188,6 +191,7 @@ type deps struct {
 	tag, tagMessage string
 	codeMap         ports.CodeMapper // nil: no index
 	codeAdapter     string           // code_map.adapter; "": cartog with an index
+	log             *slog.Logger     // nil: discarded
 }
 
 // build starts the MCP server and returns the supervisor of the workspace
@@ -239,7 +243,7 @@ func assemble(t *testing.T, dir string, d deps, issue, model string) (supervisor
 		DB: d.db, Clock: d.clock, IDs: d.ids, Tracker: d.tracker, Runtime: d.runtime, MCP: srv,
 		Git: gitops.New(gitops.Config{ParentEnv: os.Environ()}), Gates: d.gates, Notifier: d.notifier,
 		Nonce: func() (string, error) { return "0123abcd", nil }, HostCredentials: d.host,
-		SCM: d.scm, Docker: docker.New(d.docker.bin, nil), CodeMap: d.codeMap,
+		SCM: d.scm, Docker: docker.New(d.docker.bin, nil), CodeMap: d.codeMap, Log: d.log,
 	}
 	if d.codeAdapter == "" && d.codeMap != nil {
 		d.codeAdapter = "cartog"
