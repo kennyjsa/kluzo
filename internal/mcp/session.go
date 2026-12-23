@@ -56,6 +56,8 @@ type SessionSpec struct {
 	// Code is the index of the workspace's code behind the kluzo_code_* tools;
 	// nil when code_map.adapter is none: the tools are then not listed.
 	Code ports.CodeMapper
+	// Context is what kluzo_context answers; nil does not serve the tool.
+	Context *WorkContext
 	// Secrets are values to mask in what the server records, besides the
 	// session token and the token shapes redact knows.
 	Secrets []string
@@ -110,6 +112,10 @@ func newSession(s *Server, spec SessionSpec) (*Session, error) {
 		Description: "Deliver the final result of this step. Call it once, with the JSON of the output schema of your role. If it is rejected you may correct it up to " + strconv.Itoa(maxCorrections) + " times.",
 		InputSchema: inputSchema,
 	}, sess.result)
+	if sess.serves(ToolContext) {
+		srv.AddTool(&sdk.Tool{Name: ToolContext, Description: "The context of the current work: workspace, node, neighbors, why this attempt or round exists and the budget left.",
+			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)}, sess.contextTool)
+	}
 	sess.addCodeTools(srv)
 	srv.AddReceivingMiddleware(sess.guard)
 	sess.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
@@ -129,10 +135,21 @@ func compile(schema []byte) (*jsonschema.Schema, error) {
 	return c.Compile("mem:///output.json")
 }
 
-// Served returns the tools the session serves: kluzo_result and, with a code
+// Served returns the tools the session serves: kluzo_result, kluzo_context
+// when the role declares it and the session has a context, and, with a code
 // index, the kluzo_code_* tools the role declares.
 func (s *Session) Served() []string {
-	return append([]string{ToolResult}, s.codeTools()...)
+	out := []string{ToolResult}
+	if s.serves(ToolContext) {
+		out = append(out, ToolContext)
+	}
+	return append(out, s.codeTools()...)
+}
+
+// serves reports whether the role declares tool and the session has what it
+// answers from.
+func (s *Session) serves(tool string) bool {
+	return tool == ToolContext && s.spec.Context != nil && slices.Contains(s.spec.Tools, tool)
 }
 
 // URL is the MCP endpoint of the session.

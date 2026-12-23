@@ -5,7 +5,7 @@
 // validates and relays; what happens with a result is decided by the
 // supervisor and the core.
 //
-// v0.1 serves only kluzo_result (ADR 0019).
+// Served so far: kluzo_result, kluzo_context and the kluzo_code_* tools (ADR 0019).
 package mcp
 
 import (

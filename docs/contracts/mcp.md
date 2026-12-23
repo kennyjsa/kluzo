@@ -4,7 +4,7 @@ O binário do Kluzo expõe um servidor MCP (ADR 0007). Cada sessão de agente re
 
 - **Transporte:** HTTP no host local (`127.0.0.1`), com um token por sessão no cabeçalho. O token é revogado quando a sessão termina.
 - **Permissões:** o servidor só lista e aceita as ferramentas declaradas em `mcp:` no papel. Uma chamada fora disso retorna o erro `forbidden`.
-- **Disponibilidade:** a v0.1 expõe só `kluzo_result`; as demais ferramentas entram na v0.2 (ADR 0019). As de navegação de código (`kluzo_code_*`) só são listadas quando `code_map.adapter` é diferente de `none` (o padrão) e o papel as declara em `mcp:` (ADR 0021).
+- **Disponibilidade:** a v0.1 expõe só `kluzo_result`; a v0.2 acrescenta `kluzo_context` e `kluzo_code_*`, e as demais entram aos poucos (ADR 0019). Uma ferramenta conhecida e declarada no papel, mas ainda não servida, retorna `unavailable`. As de navegação de código (`kluzo_code_*`) só são listadas quando `code_map.adapter` é diferente de `none` (o padrão) e o papel as declara em `mcp:` (ADR 0021).
 - **Texto externo:** todo campo com texto vindo de fora do Kluzo (issue, comentários, findings, logs, diff) é entregue como `{"trust": "untrusted", "source": "...", "text": "..."}`, saneado como em [prompt.md](prompt.md#envelope-de-dado-não-confiável).
 - **Journal:** toda chamada gera um evento `mcp.call`. As chamadas com efeito também geram os eventos próprios (`decision.recorded`, `question.asked`…).
 

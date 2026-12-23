@@ -272,12 +272,12 @@ func TestOnlyTheLocalHostAndTheTokenGetIn(t *testing.T) {
 
 func TestToolsOutsideTheRoleAreRefused(t *testing.T) {
 	e := newEnv(t)
-	s := e.open(t, "s1", ToolResult, "kluzo_context")
+	s := e.open(t, "s1", ToolResult, "kluzo_changes")
 	cs, _ := connect(t, s.URL(), s.Token())
 
 	tests := []struct{ tool, want string }{
 		{"kluzo_ask", errForbidden},       // known tool, not declared by the role
-		{"kluzo_context", errUnavailable}, // declared, but only from v0.2
+		{"kluzo_changes", errUnavailable}, // declared, but not served yet
 		{"kluzo_made_up", errForbidden},
 	}
 	for _, tt := range tests {
@@ -737,5 +737,99 @@ func TestCodeToolsTextIsSanitized(t *testing.T) {
 	got, _ := call(t, cs, ToolCodeMap, map[string]any{})
 	if text, _ := got["text"].(string); strings.ContainsRune(text, '\u202e') || !strings.Contains(text, "a.B") {
 		t.Errorf("text = %q, want it sanitized", text)
+	}
+}
+
+func (e env) openContext(t *testing.T, id string, wc *WorkContext, tools ...string) *Session {
+	t.Helper()
+	schema, _ := contracts.OutputSchema("report-result")
+	s, err := e.srv.Open(SessionSpec{ID: id, Workspace: "v1", Node: "42", Role: "reporter", Tools: tools, Schema: schema, Guard: testGuard, Context: wc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// AC1, AC2: kluzo_context is listed and served only when the role declares it
+// and the session has a context; declared without one it is unavailable.
+func TestContextIsListedOnlyForTheRoleDeclaringIt(t *testing.T) {
+	e := newEnv(t)
+	wc := &WorkContext{}
+	tests := []struct {
+		name  string
+		wc    *WorkContext
+		tools []string
+		want  []string
+	}{
+		{"declared", wc, []string{ToolResult, ToolContext}, []string{ToolContext, ToolResult}},
+		{"not declared", wc, []string{ToolResult}, []string{ToolResult}},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := e.openContext(t, fmt.Sprint("s", i), tt.wc, tt.tools...)
+			cs, _ := connect(t, s.URL(), s.Token())
+			got := listed(t, cs)
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("listed %v, want %v", got, tt.want)
+			}
+		})
+	}
+	// Not declared: forbidden. Declared without a context: unavailable.
+	s := e.openContext(t, "f", wc, ToolResult)
+	cs, _ := connect(t, s.URL(), s.Token())
+	if got, isErr := call(t, cs, ToolContext, map[string]any{}); !isErr || got["error"] != errForbidden {
+		t.Errorf("undeclared = %v, want forbidden", got)
+	}
+	s = e.openContext(t, "u", nil, ToolResult, ToolContext)
+	cs, _ = connect(t, s.URL(), s.Token())
+	if got, isErr := call(t, cs, ToolContext, map[string]any{}); !isErr || got["error"] != errUnavailable {
+		t.Errorf("without context = %v, want unavailable", got)
+	}
+}
+
+// AC1, AC3: the answer has the contract fields, external text is in the
+// envelope and sanitized, and the call is journaled.
+func TestContextAnswersWithTheContractAndTheEnvelope(t *testing.T) {
+	e := newEnv(t)
+	wc := &WorkContext{
+		Workspace: WorkspaceInfo{Milestone: "v2.0", Branch: "milestone/v2.0"},
+		Node: NodeInfo{Issue: "#42", Title: Wrap("issue:42", "Title"+string(rune(0x202e))), Body: Wrap("issue:42", "body"),
+			Acceptance: []Untrusted{Wrap("plan:42", "AC1: x")}, Attempt: 1},
+		Neighbors: Neighbors{BlockedBy: []Neighbor{{Issue: "#41", State: "integrated", Title: Wrap("issue:41", "t")}}},
+		Previous:  Previous{TriageNote: &Untrusted{Trust: "untrusted", Source: "triage", Text: "n"}},
+		Budget:    BudgetInfo{RemainingUSDMicros: 1_900_000, RemainingMinutes: 22},
+	}
+	s := e.openContext(t, "s1", wc, ToolResult, ToolContext)
+	cs, _ := connect(t, s.URL(), s.Token())
+	got, isErr := call(t, cs, ToolContext, map[string]any{})
+	if isErr {
+		t.Fatalf("kluzo_context failed: %v", got)
+	}
+	for _, k := range []string{"workspace", "node", "neighbors", "previous", "budget"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("answer lacks %q: %v", k, got)
+		}
+	}
+	node := got["node"].(map[string]any)
+	title := node["title"].(map[string]any)
+	if title["trust"] != "untrusted" || title["source"] != "issue:42" || title["text"] != "Title" {
+		t.Errorf("title = %v, want a sanitized untrusted envelope", title)
+	}
+	if acc := node["acceptance"].([]any); len(acc) != 1 || acc[0].(map[string]any)["trust"] != "untrusted" {
+		t.Errorf("acceptance = %v", acc)
+	}
+	nb := got["neighbors"].(map[string]any)
+	if len(nb["blocked_by"].([]any)) != 1 || len(nb["contracts"].([]any)) != 0 || len(nb["dependents"].([]any)) != 0 {
+		t.Errorf("neighbors = %v, want empty lists, not null", nb)
+	}
+	if prev := got["previous"].(map[string]any); len(prev["review_findings"].([]any)) != 0 || prev["triage_note"].(map[string]any)["text"] != "n" {
+		t.Errorf("previous = %v", prev)
+	}
+	if b := got["budget"].(map[string]any); b["remaining_usd_micros"] != float64(1_900_000) || b["remaining_minutes"] != float64(22) {
+		t.Errorf("budget = %v", b)
+	}
+	if evs := e.rec.all(); len(evs) != 1 || evs[0].Tool != ToolContext || !evs[0].OK {
+		t.Errorf("events = %v, want one ok mcp.call for kluzo_context", evs)
 	}
 }
