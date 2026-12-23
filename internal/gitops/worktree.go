@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strings"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -189,14 +189,12 @@ func (g *Git) FilesAt(ctx context.Context, repo string, r Remote, branch, commit
 	return files, nil
 }
 
-var fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$|^[0-9a-f]{64}$`)
-
 // ReadFileAt fetches ref from the remote (a branch, or a full commit id) and
 // returns the commit it resolved to and the content of path in it. Nothing is
 // checked out and no branch moves.
 func (g *Git) ReadFileAt(ctx context.Context, repo string, r Remote, ref, path string) (sha string, content []byte, err error) {
 	src := "refs/heads/" + ref
-	if fullSHA.MatchString(ref) {
+	if contracts.IsFullCommitID(ref) {
 		src = ref
 	}
 	if err := g.fetchBranch(ctx, repo, r, src, ref); err != nil {

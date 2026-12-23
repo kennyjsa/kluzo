@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // ExportAt writes the tree of commit of the repository at url into dest, with
@@ -14,7 +16,7 @@ import (
 // no credential is sent (a private repository is not reachable from here).
 // A commit the repository does not have is an error.
 func (g *Git) ExportAt(ctx context.Context, url, commit, dest string) error {
-	if !fullSHA.MatchString(commit) {
+	if !contracts.IsFullCommitID(commit) {
 		return fmt.Errorf("%q is not a full commit id", commit)
 	}
 	root, err := os.MkdirTemp("", "kluzo-export-")

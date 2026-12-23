@@ -594,8 +594,6 @@ func validatePath(r report, key, path string) bool {
 	return false
 }
 
-var fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$|^[0-9a-f]{64}$`)
-
 // validateContext checks the shape of the context list: a unique name, and
 // either a repository with a full commit id or a folder of the project.
 func validateContext(r report, items []ContextItem) {
@@ -616,7 +614,7 @@ func validateContext(r report, items []ContextItem) {
 			if strings.HasPrefix(it.Repo, "-") {
 				r.add(k("repo"), "must not start with -")
 			}
-			if !fullCommit.MatchString(it.Commit) {
+			if !contracts.IsFullCommitID(it.Commit) {
 				r.add(k("commit"), fmt.Sprintf("%q is not a full commit id (40 or 64 lowercase hex digits): a branch or tag would not stay frozen", it.Commit))
 			}
 		default:
