@@ -34,7 +34,10 @@ func (s *Supervisor) changes(n store.NodeRow, role *config.Role, since string) m
 		out := mcp.Changes{Since: since, Tip: tip}
 		var symbols []ports.Symbol
 		if m := s.codeMapper(); m != nil {
-			symbols, _ = m.Find(ctx, ports.FindQuery{}) // optional: without the index the symbols stay empty
+			// The index is optional context: when it fails the symbols stay empty.
+			if symbols, err = m.Find(ctx, ports.FindQuery{}); err != nil {
+				s.d.Log.Warn("symbols of kluzo_changes unavailable", "workspace", s.cfg.Workspace, "err", err)
+			}
 		}
 		for _, o := range snap.Nodes {
 			if o.ID == n.ID || o.State != core.NodeIntegrated || o.MergedSHA == "" || s.d.Git.Contains(ctx, s.cfg.Repo, since, o.MergedSHA) {
