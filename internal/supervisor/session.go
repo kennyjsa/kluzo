@@ -350,7 +350,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID),
+		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID), Decide: s.decider(n.ID, sessionID, role.Name),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
@@ -1032,6 +1032,28 @@ func (s *Supervisor) asker(n store.NodeRow, session string) mcp.Asker {
 		}
 		err = s.d.DB.Tx(ctx, func(t *store.Tx) error {
 			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventQuestionAsked, NodeID: n.ID, SessionID: session, Payload: body}, specs...)
+			return err
+		})
+		return id, err
+	}
+}
+
+// decider records what a session decides through kluzo_decision as
+// decision.recorded. It has no effect to queue: the decision is read from the
+// journal by kluzo_context and the report.
+func (s *Supervisor) decider(node, session, role string) mcp.Decider {
+	return func(ctx context.Context, d mcp.Decision) (string, error) {
+		h, err := s.header()
+		if err != nil {
+			return "", err
+		}
+		id, err := s.d.IDs.New(ids.Decision, h.TS)
+		if err != nil {
+			return "", err
+		}
+		body, _ := json.Marshal(contracts.DecisionRecorded{DecisionID: id, Author: role, Title: d.Title, Rationale: d.Rationale}) // plain data
+		err = s.d.DB.Tx(ctx, func(t *store.Tx) error {
+			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventDecisionRecorded, NodeID: node, SessionID: session, Payload: body})
 			return err
 		})
 		return id, err

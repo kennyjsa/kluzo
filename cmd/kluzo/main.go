@@ -730,6 +730,12 @@ func printReport(w io.Writer, r app.ReportOutput) {
 	printCost(w, r.Cost)
 	printRouting(w, r)
 	printFailures(w, r.Failures)
+	if len(r.Decisions) > 0 {
+		printf(w, "\ndecisions:\n")
+	}
+	for _, d := range r.Decisions {
+		printf(w, "  #%s %s: %s | %s\n", d.Issue, d.Role, d.Title, d.Rationale)
+	}
 	if len(r.Syncs) > 0 {
 		printf(w, "\nmain synced into the milestone:\n")
 	}

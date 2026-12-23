@@ -32,6 +32,22 @@ func (s *Supervisor) workContext(ctx context.Context, n store.NodeRow, role *con
 			Areas: n.Areas, Attempt: n.Attempt, Round: n.Round},
 		Budget: mcp.BudgetInfo{RemainingUSDMicros: left, RemainingMinutes: role.Budget.Minutes},
 	}
+	events, err := s.d.DB.Events(ctx, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	decisions, err := store.Decisions(events)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range decisions {
+		from, err := snap.Node(d.NodeID)
+		if err != nil {
+			return nil, err
+		}
+		source := "decision:" + from.IssueRef
+		wc.Decisions = append(wc.Decisions, mcp.DecisionInfo{Issue: from.IssueRef, Role: d.Role, Title: mcp.Wrap(source, d.Title), Rationale: mcp.Wrap(source, d.Rationale)})
+	}
 	for _, c := range t.Criteria {
 		wc.Node.Acceptance = append(wc.Node.Acceptance, mcp.Wrap("plan:"+n.IssueRef, c.ID+": "+c.Text))
 	}

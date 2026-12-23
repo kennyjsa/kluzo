@@ -455,6 +455,30 @@ func TestAskNonBlockingEscalatesAndKeepsTheSessionGoing(t *testing.T) {
 	}
 }
 
+// AC1: kluzo_decision journals decision.recorded with the node, the role, the
+// title and the rationale, and the session goes on to its result.
+func TestDecisionIsJournaledAndKeepsTheSessionGoing(t *testing.T) {
+	first := impl(implemented())
+	first.decide = []map[string]any{{"title": "UTC in the database", "rationale": "Convert at the edge."}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolDecision)}, first, rev(reviewed(true, nil)))
+	e.drain()
+
+	evs := e.events(contracts.EventDecisionRecorded)
+	if len(evs) != 1 || evs[0].NodeID != e.node || evs[0].SessionID == "" {
+		t.Fatalf("decision.recorded events %+v", evs)
+	}
+	var got contracts.DecisionRecorded
+	if err := json.Unmarshal(evs[0].Payload, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got.DecisionID, "dc_") || got.Author != "implementer" || got.Title != "UTC in the database" || got.Rationale != "Convert at the edge." {
+		t.Errorf("payload %+v", got)
+	}
+	if _, r := e.nodeRow(); r.Report == nil {
+		t.Error("the implementer's result was not accepted")
+	}
+}
+
 // AC2, AC3: a blocking question ends the session cleanly: the node is blocked
 // for the question, with no triage and no retry, the harness conversation is
 // kept for the Resume and the comment is on the issue.

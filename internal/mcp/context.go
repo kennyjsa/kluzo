@@ -33,7 +33,9 @@ type WorkContext struct {
 	Node      NodeInfo      `json:"node"`
 	Neighbors Neighbors     `json:"neighbors"`
 	Previous  Previous      `json:"previous"`
-	Budget    BudgetInfo    `json:"budget"`
+	// Decisions are those the milestone took so far, by any node.
+	Decisions []DecisionInfo `json:"decisions"`
+	Budget    BudgetInfo     `json:"budget"`
 }
 
 // WorkspaceInfo names the milestone and its branch.
@@ -74,6 +76,15 @@ type Previous struct {
 	TriageNote     *Untrusted  `json:"triage_note"`
 }
 
+// DecisionInfo is a decision of the milestone: who took it and why, in the
+// untrusted envelope because an agent wrote it.
+type DecisionInfo struct {
+	Issue     string    `json:"issue"`
+	Role      string    `json:"role"`
+	Title     Untrusted `json:"title"`
+	Rationale Untrusted `json:"rationale"`
+}
+
 // BudgetInfo is what the node may still spend.
 type BudgetInfo struct {
 	RemainingUSDMicros int64 `json:"remaining_usd_micros"`
@@ -91,6 +102,7 @@ func (s *Session) contextTool(ctx context.Context, _ *sdk.CallToolRequest) (*sdk
 	c.Neighbors.Dependents = nonNil(c.Neighbors.Dependents)
 	c.Previous.ReviewFindings = nonNil(c.Previous.ReviewFindings)
 	c.Previous.GateFailures = nonNil(c.Previous.GateFailures)
+	c.Decisions = nonNil(c.Decisions)
 	body, _ := json.Marshal(c) // plain data
 	s.record(ctx, ToolContext, true)
 	return jsonText(string(body), false), nil
