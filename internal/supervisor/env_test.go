@@ -86,6 +86,10 @@ type envOpts struct {
 	prepare func(repo string)
 	// tag and tagMessage are the tag of the plan ("": none).
 	tag, tagMessage string
+	// codeMap is the code index handed to the supervisor, and codeAdapter the
+	// code_map.adapter of the project ("": cartog with an index, none without).
+	codeMap     ports.CodeMapper
+	codeAdapter string
 }
 
 func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
@@ -128,7 +132,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 		gates = o.gates(repo, dir)
 	}
 	e.sup = build(t, dir, deps{db: db, clock: clk, ids: gen, tracker: tracker, runtime: e.runtime, gates: gates, notifier: e.notifier, host: o.host,
-		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage}, issue.Ref)
+		scm: scm, docker: e.docker, tag: o.tag, tagMessage: o.tagMessage, codeMap: o.codeMap, codeAdapter: o.codeAdapter}, issue.Ref)
 	return e
 }
 
@@ -182,6 +186,8 @@ type deps struct {
 	docker   *fakeDocker                             // nil: a docker that records its calls
 	// tag and tagMessage are the tag of the plan ("": none).
 	tag, tagMessage string
+	codeMap         ports.CodeMapper // nil: no index
+	codeAdapter     string           // code_map.adapter; "": cartog with an index
 }
 
 // build starts the MCP server and returns the supervisor of the workspace
@@ -233,8 +239,12 @@ func assemble(t *testing.T, dir string, d deps, issue, model string) (supervisor
 		DB: d.db, Clock: d.clock, IDs: d.ids, Tracker: d.tracker, Runtime: d.runtime, MCP: srv,
 		Git: gitops.New(gitops.Config{ParentEnv: os.Environ()}), Gates: d.gates, Notifier: d.notifier,
 		Nonce: func() (string, error) { return "0123abcd", nil }, HostCredentials: d.host,
-		SCM: d.scm, Docker: docker.New(d.docker.bin, nil),
+		SCM: d.scm, Docker: docker.New(d.docker.bin, nil), CodeMap: d.codeMap,
 	}
+	if d.codeAdapter == "" && d.codeMap != nil {
+		d.codeAdapter = "cartog"
+	}
+	project.Config.CodeMap.Adapter = d.codeAdapter
 	criteria := []core.Criterion{{ID: "AC1", Text: "The agenda lists appointments"}}
 	cfg := supervisor.Config{
 		Project: project, Workspace: "ws_1", Milestone: "v1", Repo: repo, Remote: filepath.Join(dir, "origin.git"), Branch: "milestone/v1", Dir: filepath.Join(dir, "ws"),

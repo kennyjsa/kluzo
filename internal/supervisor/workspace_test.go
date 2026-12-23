@@ -101,7 +101,7 @@ func TestNewNeedsEveryDependency(t *testing.T) {
 	makeRepo(t, filepath.Join(dir, "repo"))
 	full, cfg := assemble(t, dir, deps{db: openDB(t, filepath.Join(dir, "state.db")), clock: clock.NewManual(epoch), ids: ids.NewGenerator(rand.Reader),
 		tracker: fakes.NewTracker(clock.NewManual(epoch)), runtime: &script{t: t}, gates: fakes.NewGates(), notifier: &fakes.Notifier{}}, "1", "")
-	optional := map[string]bool{"GitToken": true, "Log": true}
+	optional := map[string]bool{"GitToken": true, "Log": true, "CodeMap": true}
 	typ := reflect.TypeOf(full)
 	for i := range typ.NumField() {
 		name := typ.Field(i).Name

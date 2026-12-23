@@ -342,8 +342,9 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	wt := s.worktree(n)
 	check := s.check(st, n, r, wt)
 	cfg := s.cfg.Project.Config
+	s.indexMilestoneTip(ctx)
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check,
+		ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
@@ -362,7 +363,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		SessionID: sessionID, Counter: runNo - 1, Attempt: n.Attempt, Round: n.Round,
 		Role:   ports.RoleConfig{Name: role.Name, Model: model, Effort: role.Effort, Tools: role.Tools, MaxTurns: role.MaxTurns},
 		System: pr.System(), Segments: segments, Workdir: wt, Verify: verify(in.Task.Verify),
-		MCPEndpoint: ms.URL(), MCPToken: ms.Token(), MCPTools: []string{mcp.ToolResult}, Accepted: ms.Accepted,
+		MCPEndpoint: ms.URL(), MCPToken: ms.Token(), MCPTools: ms.Served(), Accepted: ms.Accepted,
 		HookEndpoint: ms.HookURL(), Hooked: ms.Hooked, Env: env, MaxBudgetUSDMicros: left,
 		Timeout: time.Duration(role.Budget.Minutes) * time.Minute,
 	}
