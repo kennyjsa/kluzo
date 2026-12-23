@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -74,8 +75,11 @@ type ProjectInfo struct {
 
 // Tracker is the issue tracker and SCM the milestone lives in.
 type Tracker struct {
-	Kind         string        `yaml:"kind"`
-	Repo         string        `yaml:"repo"`
+	Kind string `yaml:"kind"`
+	Repo string `yaml:"repo"`
+	// BaseURL is the root of a self-managed GitLab (https://gitlab.example.com);
+	// empty means gitlab.com. Only valid when Kind is gitlab.
+	BaseURL      string        `yaml:"base_url"`
 	Auth         TrackerAuth   `yaml:"auth"`
 	PollInterval time.Duration `yaml:"poll_interval"`
 	Operators    []string      `yaml:"operators"`
@@ -401,6 +405,15 @@ func (c *Config) validateTracker(r report) {
 	}
 	if k := t.Auth.Kind; k != "" && k != "github_app" && k != "token" {
 		r.add("tracker.auth.kind", fmt.Sprintf("unknown kind %q (want github_app or token)", k))
+	} else if k == "github_app" && t.Kind == "gitlab" {
+		r.add("tracker.auth.kind", "github_app is only valid when tracker.kind is github; GitLab uses token")
+	}
+	switch u, err := url.Parse(t.BaseURL); {
+	case t.BaseURL == "":
+	case t.Kind != "gitlab":
+		r.add("tracker.base_url", "only valid when tracker.kind is gitlab")
+	case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "":
+		r.add("tracker.base_url", fmt.Sprintf("%q must be an http(s) URL like https://gitlab.example.com", t.BaseURL))
 	}
 	if env := t.Auth.TokenEnv; env != "" {
 		switch {

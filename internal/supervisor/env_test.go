@@ -148,7 +148,7 @@ func makeRepo(t *testing.T, repo string) {
 		t.Fatal(err)
 	}
 	run(repo, "init", "-q", "-b", "main")
-	if _, err := config.Init(filepath.Join(repo, ".kluzo")); err != nil {
+	if _, err := config.Init(filepath.Join(repo, ".kluzo"), "github"); err != nil {
 		t.Fatal(err)
 	}
 	cfgPath := filepath.Join(repo, ".kluzo", "kluzo.yaml")
