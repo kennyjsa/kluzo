@@ -604,3 +604,45 @@ func TestCancelledCleanupNotifiesOnceAfterACrash(t *testing.T) {
 		t.Errorf("%d notifications of the kept branches; remote branch kept %v", n, e.remoteNodeBranch())
 	}
 }
+
+// treeOnUpdate gives the fake code index an empty tree for every commit it is
+// updated to, since the tests cannot know the commits beforehand.
+type treeOnUpdate struct{ *fakes.CodeMapper }
+
+func (m treeOnUpdate) Update(ctx context.Context, tip string) error {
+	m.Add(tip, fakes.CodeTree{})
+	return m.CodeMapper.Update(ctx, tip)
+}
+
+// AC3: the index is built at the tip of the milestone branch and brought to
+// the new tip after each integration.
+func TestCodeIndexFollowsTheMilestoneTip(t *testing.T) {
+	code := fakes.NewCodeMapper(nil)
+	e := newEnvWith(t, envOpts{codeMap: treeOnUpdate{code}}, impl(implemented()), rev(reviewed(true, nil)))
+	before := e.git(e.repo, "rev-parse", "milestone/v1")
+	e.drain()
+	merges := e.events(contracts.EventMergeDone)
+	if len(merges) != 1 {
+		t.Fatalf("merge.done %d, want 1", len(merges))
+	}
+	var done contracts.MergeDone
+	if err := json.Unmarshal(merges[0].Payload, &done); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{before, done.MergeSHA}; !slices.Equal(code.Updates(), want) {
+		t.Errorf("index updated to %v, want the tip before the node and the merge %v", code.Updates(), want)
+	}
+	if got := e.git(e.repo, "rev-parse", "milestone/v1"); code.Tip() != got {
+		t.Errorf("index at %s, milestone tip %s", code.Tip(), got)
+	}
+}
+
+// AC2: with code_map.adapter none (the default) there is no index to update.
+func TestNoCodeIndexWithoutAnAdapter(t *testing.T) {
+	code := fakes.NewCodeMapper(nil)
+	e := newEnvWith(t, envOpts{codeMap: treeOnUpdate{code}, codeAdapter: "none"}, impl(implemented()), rev(reviewed(true, nil)))
+	e.drain()
+	if got := code.Updates(); len(got) != 0 {
+		t.Errorf("updates = %v, want none", got)
+	}
+}

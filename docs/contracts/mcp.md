@@ -4,7 +4,7 @@ O binário do Kluzo expõe um servidor MCP (ADR 0007). Cada sessão de agente re
 
 - **Transporte:** HTTP no host local (`127.0.0.1`), com um token por sessão no cabeçalho. O token é revogado quando a sessão termina.
 - **Permissões:** o servidor só lista e aceita as ferramentas declaradas em `mcp:` no papel. Uma chamada fora disso retorna o erro `forbidden`.
-- **Disponibilidade:** a v0.1 expõe só `kluzo_result`; as demais ferramentas entram na v0.2 (ADR 0019). As de navegação de código (`kluzo_code_*`) entram na v0.3 e só são listadas quando `code_map.adapter` está configurado (ADR 0021).
+- **Disponibilidade:** a v0.1 expõe só `kluzo_result`; as demais ferramentas entram na v0.2 (ADR 0019). As de navegação de código (`kluzo_code_*`) só são listadas quando `code_map.adapter` é diferente de `none` (o padrão) e o papel as declara em `mcp:` (ADR 0021).
 - **Texto externo:** todo campo com texto vindo de fora do Kluzo (issue, comentários, findings, logs, diff) é entregue como `{"trust": "untrusted", "source": "...", "text": "..."}`, saneado como em [prompt.md](prompt.md#envelope-de-dado-não-confiável).
 - **Journal:** toda chamada gera um evento `mcp.call`. As chamadas com efeito também geram os eventos próprios (`decision.recorded`, `question.asked`…).
 
@@ -85,7 +85,9 @@ Consultas ao índice do `CodeMapper` (ADR 0021). Não têm efeito colateral. O �
 | `kluzo_code_find` | `{ "query": "NewSlot", "kind": "func" }` (`kind` opcional) | Lista de `{ symbol, kind, path, line, signature }` |
 | `kluzo_code_refs` | `{ "symbol": "agenda.NewSlot", "direction": "callers" }` (`callers` ou `callees`) | Lista de `{ symbol, path, line }` |
 
-Se o índice ainda está sendo construído, a resposta é o erro `unavailable`, e o agente segue com as ferramentas do harness.
+A resposta é o envelope `{"trust": "untrusted", "source": "code_map:<ferramenta>", "text": "..."}`: `text` é o resumo de `kluzo_code_map`, ou a lista das outras duas em JSON (`[]` quando nada casa), saneado como em [prompt.md](prompt.md#envelope-de-dado-não-confiável). `kluzo_code_find` exige `query`; `kluzo_code_refs` exige `symbol` e `direction`; entrada fora disso é `invalid_input`. Cada chamada gera `mcp.call`.
+
+O Kluzo mantém um índice por workspace, construído na ponta da milestone antes da primeira sessão e atualizado depois de cada integração (port `CodeMapper`: `Map`, `Find`, `Refs`, `Update`). Se o índice ainda está sendo construído ou a atualização falhou, a resposta é o erro `unavailable`, e o agente segue com as ferramentas do harness.
 
 ## `kluzo_decision`
 
