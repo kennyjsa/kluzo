@@ -66,6 +66,9 @@ type Task struct {
 type Route struct {
 	Areas []string
 	Size  string
+	// Planned is what the plan runs the node with, for each role; the
+	// router suggests against it.
+	Planned string
 }
 
 // Focus is the starting point of the work, not a limit.
@@ -281,7 +284,11 @@ func (r *renderer) route() string {
 	if rt == nil {
 		return ""
 	}
-	return "Areas: " + cmp.Or(strings.Join(rt.Areas, ", "), "none declared") + "\nEstimated size: " + rt.Size
+	out := "Areas: " + cmp.Or(strings.Join(rt.Areas, ", "), "none declared") + "\nEstimated size: " + rt.Size
+	if rt.Planned != "" {
+		out += "\nPlanned: " + rt.Planned
+	}
+	return out
 }
 
 func (r *renderer) verify() string {
