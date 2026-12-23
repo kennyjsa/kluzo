@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
@@ -127,6 +129,12 @@ type Event struct {
 	Payload json.RawMessage
 }
 
+// NewEvent is the event of a kind with the JSON of its payload.
+func NewEvent(kind string, payload any) Event {
+	b, _ := json.Marshal(payload)
+	return Event{Kind: kind, Payload: b}
+}
+
 // Session end states.
 const (
 	StateFinished  = "finished"
@@ -223,4 +231,29 @@ func (u Usage) Minus(prior Usage) Usage {
 		})
 	}
 	return d
+}
+
+// Plus adds a session s to the usage u of the conversation before it.
+func (u Usage) Plus(s Usage) Usage {
+	sum := Usage{
+		InputTokens: u.InputTokens + s.InputTokens, OutputTokens: u.OutputTokens + s.OutputTokens,
+		CacheReadTokens: u.CacheReadTokens + s.CacheReadTokens, CacheCreationTokens: u.CacheCreationTokens + s.CacheCreationTokens,
+		Turns: u.Turns + s.Turns, CostUSD: u.CostUSD + s.CostUSD,
+		Models: slices.Clone(u.Models),
+	}
+	for _, m := range s.Models {
+		i := slices.IndexFunc(sum.Models, func(x contracts.ModelUsage) bool { return x.Model == m.Model })
+		if i < 0 {
+			sum.Models = append(sum.Models, m)
+			continue
+		}
+		x := &sum.Models[i]
+		x.InputTokens += m.InputTokens
+		x.OutputTokens += m.OutputTokens
+		x.CacheReadTokens += m.CacheReadTokens
+		x.CacheCreationTokens += m.CacheCreationTokens
+		x.CostUSDMicros += m.CostUSDMicros
+	}
+	slices.SortFunc(sum.Models, func(a, b contracts.ModelUsage) int { return strings.Compare(a.Model, b.Model) })
+	return sum
 }

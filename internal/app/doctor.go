@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -122,6 +123,10 @@ func (d Doctor) Execute(ctx context.Context, in DoctorInput) (DoctorOutput, erro
 		check(lsp.Bin+" (code_map.adapter lsp)", v, err)
 	}
 
+	if p.Config.Runtimes[config.OpenCode].FreeModels == config.FreeModelsAllow {
+		out.Warnings = append(out.Warnings, "runtimes.opencode.free_models is allow: free models may use the prompts and the code for training; use it only in a public repository")
+	}
+
 	integ, err := h.Connect(ctx, p, h.Env)
 	if err == nil {
 		var who string
@@ -191,12 +196,11 @@ func (o *DoctorOutput) permissions(read func() github.PermissionCheck) {
 func harnesses(p *config.Project) []config.Harness {
 	var out []config.Harness
 	for _, r := range p.Roles {
-		h := r.Harness
-		if h == "" {
-			h = p.Config.Defaults.Harness
-		}
-		if h != "" && !slices.Contains(out, h) {
-			out = append(out, h)
+		h := cmp.Or(r.Harness, p.Config.Defaults.Harness)
+		for _, h := range []config.Harness{h, r.Fallback.Harness} {
+			if h != "" && !slices.Contains(out, h) {
+				out = append(out, h)
+			}
 		}
 	}
 	slices.Sort(out)
@@ -217,14 +221,15 @@ func modelCredential(env []string) claudecode.Credential {
 // checkRuntime runs the Check of the adapter of a harness and tests its
 // login without the credential variables, with a throwaway synthetic HOME.
 func checkRuntime(ctx context.Context, h config.Harness, rt config.Runtime, env []string) (RuntimeCheck, error) {
-	if h != config.ClaudeCode {
-		return RuntimeCheck{}, fmt.Errorf("harness %s is not supported in v0.1", h)
-	}
 	home, err := os.MkdirTemp("", "kluzo-doctor-")
 	if err != nil {
 		return RuntimeCheck{}, err
 	}
 	defer func() { _ = os.RemoveAll(home) }()
+	if h == config.OpenCode {
+		info, err := newOpenCode(rt, env, home, home, nil).Check(ctx)
+		return RuntimeCheck{Version: info.Version}, err
+	}
 	cc := claudecode.New(claudecode.Config{Bin: rt.Bin, MinVersion: rt.MinVersion, Home: home, ConfigDir: home, LogDir: home,
 		ParentEnv: env, EnvAllow: rt.EnvAllow, Credential: modelCredential(env)})
 	info, err := cc.Check(ctx)

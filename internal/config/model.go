@@ -50,3 +50,9 @@ func modelRank(model string) int {
 	}
 	return 0
 }
+
+// FreeModel reports whether an OpenCode model is a free one, by the naming of
+// the providers: OpenRouter ends it in ":free", OpenCode Zen in "-free".
+func FreeModel(model string) bool {
+	return strings.HasSuffix(model, ":free") || strings.HasSuffix(model, "-free")
+}

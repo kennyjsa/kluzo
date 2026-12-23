@@ -122,10 +122,12 @@ runtimes:
     bin: claude
     min_version: 2.1.295        # ADR 0024
     env_allow: [DATABASE_URL_TEST]   # variáveis do projeto repassadas à sessão
-  opencode:
-    bin: opencode
-    min_version: 1.4.0
+  opencode:                     # OpenCode 2.x, pelo serviço local (`opencode serve`); a CLI e a API da 1.x não valem
+    url: http://127.0.0.1:4096
+    min_version: 2.0.0          # só a major 2 é aceita
+    env: [OPENROUTER_API_KEY]   # provedor e credencial: nomes de variáveis do Kluzo; o doctor confere que existem, sem ler o valor
     env_allow: []
+    free_models: deny           # deny (padrão) | allow
 
 defaults:
   harness: claude-code
@@ -228,7 +230,7 @@ You implement the node described in the task. Work test-first…
 | `mcp` | lista | sim | Ferramentas `kluzo_*` permitidas ([mcp.md](mcp.md)) |
 | `output` | string | sim | Nome do schema de saída ([results.md](results.md)) |
 | `budget` | objeto | não | Limites desta etapa; somam ao orçamento do nó |
-| `fallback` | objeto | não | Reserva do papel. `fallback.model` (opcional): modelo que a ação `switch_model` da triagem passa a usar nas próximas sessões do nó, naquele papel, até o fim da tentativa. Vale o mesmo formato de `model`, no harness do papel. Sem `fallback.model`, `switch_model` bloqueia o nó (`blocked (triage)`) com o motivo "sem modelo reserva" |
+| `fallback` | objeto | não | Reserva do papel. `fallback.model` (opcional): modelo que a ação `switch_model` da triagem passa a usar nas próximas sessões do nó, naquele papel, até o fim da tentativa. Vale o mesmo formato de `model`, no harness do papel, ou em `fallback.harness` quando ele existe (um papel em `opencode` com `fallback: { harness: claude-code, model: sonnet }` volta para o Claude Code na nova tentativa). Sem `fallback.model`, `switch_model` bloqueia o nó (`blocked (triage)`) com o motivo "sem modelo reserva" |
 | `max_turns` | int | não | Limite de turnos por sessão (padrão 80) |
 | `prompt_limits` | objeto | não | Sobrescreve os limites de [prompt.md](prompt.md#limites). Chaves (inteiros; 0 = padrão): `findings`, `test_failures`, `failure_message_chars`, `log_head`, `log_tail`, `log_chars`, `changed_files`, `diff_lines` |
 
@@ -241,7 +243,8 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 - Um papel usado em etapa com `phase: in_review` (o `reviewer` no padrão) não pode ter `edit` nem `bash` (ADR 0020). A checagem é feita ao carregar os flows.
 - O `advisor` é recusado se o harness não for `claude-code`, e também se for mais fraco que `model`. No `claude-code`, `advisor` e `subagents` são recusados enquanto o adaptador não tiver o mapeamento verificado (ADR 0024).
 - Toda ferramenta em `tools` pertence ao vocabulário canônico.
-- O `fallback.model`, se houver, é válido para o harness efetivo do papel (mesma checagem de `model`).
+- O `fallback.model`, se houver, é válido para o harness efetivo do papel, ou o de `fallback.harness` (mesma checagem de `model`).
+- `runtimes.opencode.env` lista nomes de variáveis (`^[A-Za-z_][A-Za-z0-9_]*$`); as sessões do OpenCode recebem os valores, e o `doctor` só confere que estão definidos. `free_models` é `deny` ou `allow`: um modelo grátis (id terminado em `:free`, OpenRouter, ou `-free`, OpenCode Zen) só inicia sessão com `allow`, porque o provedor pode usar os dados para treino; o `doctor` avisa quando `allow` está ligado. Use `allow` só em repositório público.
 
 ### `references`
 

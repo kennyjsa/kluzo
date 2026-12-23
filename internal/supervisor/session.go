@@ -317,6 +317,8 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	model := r.ModelFor(role.Name, s.roleModel(role))
+	runtime := s.runtimeFor(role, r)
+	harness := runtime.Name()
 	pr, err := prompt.Build(in, s.d.Nonce)
 	if err != nil {
 		return ports.Result{}, nil, err
@@ -327,7 +329,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	// model, the harness and the stable segments are the same; it then gets
 	// only the reduced task, under the nonce of the conversation.
 	prev, reduced := r.Implementer, prompt.Prompt{}
-	resume := st.Role == core.RoleImplementer && prev != nil && prev.Model == model && prev.Harness == s.d.Runtime.Name() && prev.Segments == segments
+	resume := st.Role == core.RoleImplementer && prev != nil && prev.Model == model && prev.Harness == harness && prev.Segments == segments
 	if resume {
 		in.Task.Reduced = true
 		reduced, err = prompt.Build(in, func() (string, error) { return prev.Nonce, nil })
@@ -373,14 +375,14 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	sent := pr
 	if resume {
 		spec.Prompt, spec.PriorUsage, sent = reduced.Task, prev.Cumulative, reduced
-		sess, err = s.d.Runtime.Resume(ctx, prev.Ref, spec)
+		sess, err = runtime.Resume(ctx, prev.Ref, spec)
 		if errors.Is(err, ports.ErrResumeMismatch) {
 			resume = false
 		}
 	}
 	if !resume {
 		spec.Prompt, spec.PriorUsage, sent = pr.Task, ports.Usage{}, pr
-		sess, err = s.d.Runtime.Start(ctx, spec)
+		sess, err = runtime.Start(ctx, spec)
 	}
 	if err != nil {
 		if ports.IsPermanent(err) {
@@ -407,7 +409,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	if by != "" && !done.Tampered {
 		return ports.Result{}, nil, &stopped{state: by} // tampering still fails the node
 	}
-	return res, &core.HarnessSession{Ref: sess.HarnessRef(), Harness: s.d.Runtime.Name(), Model: model, Segments: segments, Nonce: sent.Nonce, Cumulative: res.Cumulative}, nil
+	return res, &core.HarnessSession{Ref: sess.HarnessRef(), Harness: harness, Model: model, Segments: segments, Nonce: sent.Nonce, Cumulative: res.Cumulative}, nil
 }
 
 // stopped means the workspace left running while the session ran (a pause

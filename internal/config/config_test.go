@@ -112,6 +112,10 @@ func TestLoadErrors(t *testing.T) {
 			{"kluzo.yaml", 61, "runtimes.claude-code.env_allow[1]", "not an environment variable name"},
 			{"kluzo.yaml", 62, "runtimes.codex", "unknown harness"},
 		}},
+		{"cfg-bad-opencode", []want{
+			{"kluzo.yaml", 64, "runtimes.opencode.env[1]", "not an environment variable name"},
+			{"kluzo.yaml", 65, "runtimes.opencode.free_models", "not deny or allow"},
+		}},
 		{"cfg-bad-code-map", []want{
 			{"kluzo.yaml", 76, "code_map.adapter", `unknown adapter "ctags"`},
 			{"kluzo.yaml", 77, "code_map.exclude[1]", "invalid glob"},

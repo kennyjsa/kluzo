@@ -32,11 +32,15 @@ import (
 
 // Deps are the ports and services the supervisor drives.
 type Deps struct {
-	DB       *store.DB
-	Clock    clock.Clock
-	IDs      *ids.Generator
-	Tracker  ports.Tracker
-	Runtime  ports.Runtime
+	DB      *store.DB
+	Clock   clock.Clock
+	IDs     *ids.Generator
+	Tracker ports.Tracker
+	Runtime ports.Runtime
+	// Others are the runtimes of the other harnesses a role may use (a role
+	// on opencode falls back to claude-code, or the other way round), by
+	// harness name; Runtime serves a role that names no other.
+	Others   map[string]ports.Runtime
 	MCP      *mcp.Server
 	Git      *gitops.Git
 	Gates    ports.Gates
@@ -60,7 +64,7 @@ type Deps struct {
 }
 
 // missing names the required dependencies left out: all of them but
-// GitToken (a remote that needs none), CodeMap (no index) and Log (discarded
+// GitToken (a remote that needs none), CodeMap (no index), Others (one harness) and Log (discarded
 // when nil).
 func (d Deps) missing() []string {
 	var out []string

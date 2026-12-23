@@ -62,10 +62,12 @@ runtimes:
     bin: claude
     min_version: 2.1.295
     env_allow: []
-  opencode:
-    bin: opencode
-    min_version: 1.4.0
+  opencode:                          # OpenCode 2.x: o serviço local (opencode serve), nunca a CLI 1.x
+    url: http://127.0.0.1:4096
+    min_version: 2.0.0
+    env: [OPENROUTER_API_KEY]        # provedor e credencial; o doctor confere que existem, sem ler o valor
     env_allow: []
+    free_models: deny                # deny | allow: modelo grátis pode treinar com os dados; allow só em repo público
 
 defaults:
   harness: claude-code

@@ -63,7 +63,7 @@ func (t *tracker) flush() []ports.Event {
 	if tools == nil {
 		tools = []contracts.TurnTool{}
 	}
-	return []ports.Event{event(contracts.EventTurn, contracts.Turn{
+	return []ports.Event{ports.NewEvent(contracts.EventTurn, contracts.Turn{
 		N: p.n, InputTokens: p.usage.input, CacheReadTokens: p.usage.cacheRead, CacheCreationTokens: p.usage.cacheWrite,
 		OutputTokens: p.usage.output, Tools: tools,
 	})}
@@ -98,29 +98,4 @@ func (t *tracker) estimate() ports.Usage {
 	}
 	slices.SortFunc(u.Models, func(a, b contracts.ModelUsage) int { return strings.Compare(a.Model, b.Model) })
 	return u
-}
-
-// plus adds a session to the usage of the conversation before it.
-func plus(prior, s ports.Usage) ports.Usage {
-	sum := ports.Usage{
-		InputTokens: prior.InputTokens + s.InputTokens, OutputTokens: prior.OutputTokens + s.OutputTokens,
-		CacheReadTokens: prior.CacheReadTokens + s.CacheReadTokens, CacheCreationTokens: prior.CacheCreationTokens + s.CacheCreationTokens,
-		Turns: prior.Turns + s.Turns, CostUSD: prior.CostUSD + s.CostUSD,
-		Models: slices.Clone(prior.Models),
-	}
-	for _, m := range s.Models {
-		i := slices.IndexFunc(sum.Models, func(x contracts.ModelUsage) bool { return x.Model == m.Model })
-		if i < 0 {
-			sum.Models = append(sum.Models, m)
-			continue
-		}
-		x := &sum.Models[i]
-		x.InputTokens += m.InputTokens
-		x.OutputTokens += m.OutputTokens
-		x.CacheReadTokens += m.CacheReadTokens
-		x.CacheCreationTokens += m.CacheCreationTokens
-		x.CostUSDMicros += m.CostUSDMicros
-	}
-	slices.SortFunc(sum.Models, func(a, b contracts.ModelUsage) int { return strings.Compare(a.Model, b.Model) })
-	return sum
 }

@@ -19,10 +19,12 @@ import (
 	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/mcp"
 	notifylog "github.com/kennyjsa/kluzo/internal/notify/log"
+	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/hostcred"
 	"github.com/kennyjsa/kluzo/internal/platform/sessionenv"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/runtime/claudecode"
+	"github.com/kennyjsa/kluzo/internal/runtime/opencode"
 	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
 )
@@ -57,6 +59,10 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 	runtime := claudecode.New(claudecode.Config{Bin: rt.Bin, MinVersion: rt.MinVersion, Home: layout.SessionsHome(),
 		ConfigDir: layout.SessionFiles(), LogDir: layout.SessionLogs(), ParentEnv: h.Env, EnvAllow: rt.EnvAllow,
 		Credential: cred, Secrets: []string{cred.Value}, Clock: h.Clock})
+	others := map[string]ports.Runtime{}
+	if oc, ok := o.project.Config.Runtimes[config.OpenCode]; ok {
+		others[opencode.Name] = newOpenCode(oc, h.Env, layout.SessionsHome(), layout.SessionLogs(), h.Clock)
+	}
 	srv := mcp.New(&supervisor.Recorder{DB: o.db, Clock: h.Clock, IDs: h.IDs, Log: h.Log}, rand.Reader, version)
 	if err := srv.Start(); err != nil {
 		return nil, err
@@ -72,6 +78,7 @@ func assemble(ctx context.Context, h Host, o *opened, version string) (*assemble
 		DB: o.db, Clock: h.Clock, IDs: h.IDs, Log: h.Log,
 		Tracker: integ.Tracker, SCM: integ.SCM, GitToken: integ.GitToken,
 		Runtime:  runtime,
+		Others:   others,
 		MCP:      srv,
 		CodeMap:  codeMap,
 		Git:      git,
@@ -468,4 +475,11 @@ func status(milestone string, s store.Snapshot) StatusOutput {
 			Attempt: n.Attempt, Round: n.Round, CostUSD: config.USD(n.CostUSDMicros), MergeSHA: n.MergedSHA})
 	}
 	return out
+}
+
+// newOpenCode is the adapter of the OpenCode service, with the provider
+// variables and the free-model policy of runtimes.opencode.
+func newOpenCode(rt config.Runtime, env []string, home, logs string, clk clock.Clock) *opencode.Runtime {
+	return opencode.New(opencode.Config{URL: rt.URL, MinVersion: rt.MinVersion, Home: home, LogDir: logs, ParentEnv: env,
+		EnvAllow: rt.EnvAllow, ProviderEnv: rt.Env, FreeModels: rt.FreeModels, Clock: clk})
 }

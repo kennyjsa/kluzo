@@ -34,7 +34,7 @@ func (s *Supervisor) planned() contracts.RoutePair {
 	choice := func(role string) contracts.RouteChoice {
 		c := contracts.RouteChoice{Harness: s.d.Runtime.Name()}
 		if ro := s.cfg.Project.Roles[role]; ro != nil {
-			c.Model = s.roleModel(ro)
+			c.Model, c.Harness = s.roleModel(ro), s.runtimeFor(ro, core.Run{}).Name()
 		}
 		return c
 	}
