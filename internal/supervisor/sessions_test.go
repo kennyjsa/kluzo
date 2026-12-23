@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -404,5 +406,77 @@ func TestProposeNodeBlockingBlocksTheNode(t *testing.T) {
 	}
 	if got := e.issueCount(); got != before {
 		t.Errorf("issues %d, want %d: nothing is created before the approval", got, before)
+	}
+}
+
+// AC1, AC3: kluzo_ask records question.asked and posts one comment on the
+// issue with the question, why, options, the redacted code and how to answer;
+// a non-blocking question lets the session go on to its result.
+func TestAskNonBlockingEscalatesAndKeepsTheSessionGoing(t *testing.T) {
+	first := impl(implemented())
+	first.files = maps.Clone(work)
+	first.files["acl.go"] = "package acl\n\nvar token = \"ghp_" + strings.Repeat("a", 36) + "\"\n"
+	first.ask = []map[string]any{{"question": "Can a professional see another's agenda?", "why": "The criteria do not say.",
+		"options": []string{"No", "Yes, same clinic"}, "snippet": map[string]any{"file": "acl.go", "start": 1, "end": 3}}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolAsk)}, first, rev(reviewed(true, nil)))
+	e.drain()
+
+	evs := e.events(contracts.EventQuestionAsked)
+	if len(evs) != 1 || evs[0].NodeID != e.node {
+		t.Fatalf("question.asked events %+v", evs)
+	}
+	var asked contracts.QuestionAsked
+	if err := json.Unmarshal(evs[0].Payload, &asked); err != nil || asked.Blocking || asked.Snippet == nil {
+		t.Fatalf("payload %s, err %v", evs[0].Payload, err)
+	}
+	var posted []string
+	for _, c := range e.comments() {
+		if strings.Contains(c, "question `"+asked.QuestionID+"`") {
+			posted = append(posted, c)
+		}
+	}
+	if len(posted) != 1 {
+		t.Fatalf("%d question comments, want 1: %q", len(posted), e.comments())
+	}
+	for _, want := range []string{"Can a professional see another's agenda?", "The criteria do not say.", "2. Yes, same clinic", "`acl.go` lines 1-3", "package acl", "/kluzo answer " + asked.QuestionID} {
+		if !strings.Contains(posted[0], want) {
+			t.Errorf("comment lacks %q:\n%s", want, posted[0])
+		}
+	}
+	if strings.Contains(posted[0], "ghp_") {
+		t.Errorf("the quoted code was not redacted:\n%s", posted[0])
+	}
+	if st := e.nodeState(e.node); st == core.NodeBlocked {
+		t.Errorf("node %s: a non-blocking question blocked it: %q", st, e.comments())
+	}
+	if _, r := e.nodeRow(); r.Report == nil {
+		t.Error("the implementer's result was not accepted")
+	}
+}
+
+// AC2, AC3: a blocking question ends the session cleanly: the node is blocked
+// for the question, with no triage and no retry, the harness conversation is
+// kept for the Resume and the comment is on the issue.
+func TestAskBlockingBlocksTheNodeAndKeepsTheConversation(t *testing.T) {
+	first := impl()
+	first.ask = []map[string]any{{"question": "Which clinic scope?", "why": "Undefined.", "blocking": true}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolAsk)}, first)
+	e.drain()
+
+	n, r := e.nodeRow()
+	if n.State != core.NodeBlocked || n.BlockedReason != core.BlockedQuestion {
+		t.Fatalf("node %s (%s), want blocked for a question", n.State, n.BlockedReason)
+	}
+	if r.Implementer == nil || r.Implementer.Ref == "" {
+		t.Errorf("the conversation was not kept for the Resume: %+v", r.Implementer)
+	}
+	if got := len(e.runtime.Calls()); got != 1 {
+		t.Errorf("%d sessions ran, want 1: the session ended cleanly, without a retry", got)
+	}
+	if len(e.events(contracts.EventTriageDecided)) != 0 {
+		t.Error("the blocked session went through triage")
+	}
+	if len(e.events(contracts.EventQuestionAsked)) != 1 || !slices.ContainsFunc(e.comments(), func(c string) bool { return strings.Contains(c, "Which clinic scope?") }) {
+		t.Errorf("question.asked %d, comments %q", len(e.events(contracts.EventQuestionAsked)), e.comments())
 	}
 }

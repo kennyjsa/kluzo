@@ -3,6 +3,8 @@ package core
 import (
 	"fmt"
 	"strings"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // commentReasons are the words of each trigger in the transition comment.
@@ -36,4 +38,31 @@ func TransitionComment(from NodeState, to Node, ev NodeEvent, detail string) str
 		line += "\n\n" + strings.Join(strings.Fields(detail), " ")
 	}
 	return line
+}
+
+// QuestionComment is the comment posted on the issue for a kluzo_ask
+// escalation: the question, why it is asked, the options, the quoted code
+// (redacted by the session) and how to answer.
+func QuestionComment(q contracts.QuestionAsked) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Kluzo** · question `%s`", q.QuestionID)
+	if q.Blocking {
+		b.WriteString(" · the node is blocked until it is answered")
+	}
+	fmt.Fprintf(&b, "\n\n%s\n\n**Why:** %s\n", strings.TrimSpace(q.Question), strings.TrimSpace(q.Why))
+	if len(q.Options) > 0 {
+		b.WriteString("\n**Options:**\n")
+		for i, o := range q.Options {
+			fmt.Fprintf(&b, "%d. %s\n", i+1, strings.TrimSpace(o))
+		}
+	}
+	if sn := q.Snippet; sn != nil {
+		fence := "```"
+		for strings.Contains(sn.Text, fence) {
+			fence += "`"
+		}
+		fmt.Fprintf(&b, "\n**Code:** `%s` lines %d-%d\n\n%s\n%s\n%s\n", sn.File, sn.Start, sn.End, fence, sn.Text, fence)
+	}
+	fmt.Fprintf(&b, "\n**How to answer:** reply to this issue with a comment that starts with `/kluzo answer %s` followed by your answer.", q.QuestionID)
+	return b.String()
 }

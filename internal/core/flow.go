@@ -210,6 +210,10 @@ type SessionDone struct {
 	// Proposed means the session made a blocking kluzo_propose_node and ended
 	// without a result: the node waits for the decision of a person.
 	Proposed bool
+	// Asked means the session made a blocking kluzo_ask and ended without a
+	// result: the node waits for the answer, and the conversation is kept for
+	// the Resume that delivers it.
+	Asked bool
 	// Head is the commit of the implementer's work, and Base the commit its
 	// attempt started from (set by the first session of an attempt).
 	Head, Base string
@@ -523,6 +527,11 @@ func (d *decider) session(in SessionDone) error {
 		return d.fail("the session changed the repository outside its branch: " + in.Detail)
 	case in.Proposed:
 		return d.block(BlockedProposal, "the "+st.Role+" proposed a change to the plan and waits for a human decision (kluzo proposal)")
+	case in.Asked:
+		if st.Role == RoleImplementer {
+			r.Implementer = in.Session
+		}
+		return d.block(BlockedQuestion, "the "+st.Role+" asked a question and waits for the answer (see the comment on the issue)")
 	case in.State != ports.StateFinished || len(in.Raw) == 0:
 		return d.failed(st, in)
 	case st.Role == RoleImplementer:

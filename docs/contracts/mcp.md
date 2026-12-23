@@ -118,6 +118,7 @@ Entrada:
 Saída: `{ "question_id": "qs_01J…", "state": "pending" }`
 
 Comportamento:
+- Grava `question.asked` e publica na issue um comentário idempotente (chave derivada do evento) com a pergunta, o porquê, as opções, o trecho citado (lido do worktree e redigido; caminho secreto ou fora do worktree é `invalid_input`) e como responder (`/kluzo answer <question_id>`).
 - Com `blocking: true`, o nó vai para `blocked` (motivo `question`). A sessão é encerrada de forma limpa e retomada com `Resume` quando chega a resposta, que é injetada como mensagem.
 - Com `blocking: false`, a sessão continua. A resposta é entregue na próxima chamada a `kluzo_context`, em `answers`.
 
