@@ -3,10 +3,16 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: build dist test test-integration lint arch vuln check clean
+.PHONY: build eval dist test test-integration lint arch vuln check clean
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/kluzo ./cmd/kluzo
+
+# A/B of the code map (docs/research/code-map-ab.md): make eval [SET=...] [OUT=...] [ARGS=--prepare]
+SET ?= docs/research/eval/code-map.yaml
+OUT ?= eval
+eval: build
+	bin/kluzo eval $(SET) --out $(OUT) $(ARGS)
 
 dist:
 	@for p in $(PLATFORMS); do \

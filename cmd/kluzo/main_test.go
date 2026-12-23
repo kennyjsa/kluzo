@@ -371,3 +371,19 @@ func TestPrintReportRouting(t *testing.T) {
 		t.Errorf("a report with no routed node has a routing section:\n%s", out.String())
 	}
 }
+
+// AC2: the comparison shows each node and the total, per arm; an arm without
+// the node is n/d.
+func TestPrintEval(t *testing.T) {
+	var out bytes.Buffer
+	m := app.EvalMetrics{CostUSD: 1.5, Turns: 12, CacheReadTokens: 900, ToolCalls: 30, Seconds: 90, Passed: true}
+	printEval(&out, app.EvalOutput{Set: "x", Comparison: &app.EvalCompare{
+		Nodes:         []app.EvalNodeResult{{Issue: "77", Title: "A", Baseline: &m}},
+		BaselineTotal: app.EvalTotal{EvalMetrics: m, Nodes: 1, PassedNodes: 1},
+	}})
+	for _, want := range []string{"#77 A", "baseline", "1.50", "1m30s", "passed", "indexed  n/d", "total", "1 of 1 passed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+}

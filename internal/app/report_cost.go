@@ -273,7 +273,7 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 		issue[n.ID], id[n.IssueRef] = n.IssueRef, n.ID
 	}
 	byNode, byRole, byModel := map[string]*usageSum{}, map[string]*usageSum{}, map[string]*usageSum{}
-	rework := map[string]int64{}
+	rework, nodeTurns, nodeCalls := map[string]int64{}, map[string]int64{}, map[string]int{}
 	sum := func(m map[string]*usageSum, k string) *usageSum {
 		if m[k] == nil {
 			m[k] = &usageSum{}
@@ -283,6 +283,10 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 	for _, s := range snap.Sessions {
 		if s.NodeID != "" {
 			sum(byNode, s.NodeID).add(s)
+			nodeTurns[s.NodeID] += s.Turns
+			if t := turns[s.ID]; t != nil {
+				nodeCalls[s.NodeID] += t.calls()
+			}
 			if s.Attempt > 1 || s.Round > 0 {
 				rework[s.NodeID] += s.CostUSDMicros
 			}
@@ -308,6 +312,7 @@ func addCost(out *ReportOutput, snap store.Snapshot, events []store.Event) error
 		}
 		n.Cost = u.report("")
 		n.ReworkCostUSD = config.USD(rework[id[n.Issue]])
+		n.Turns, n.ToolCalls = nodeTurns[id[n.Issue]], nodeCalls[id[n.Issue]]
 	}
 	out.Cost = ReportCost{ByRole: sorted(byRole), ByModel: sorted(byModel), ByHarness: byHarness(snap.Sessions), TopSessions: top(snap.Sessions, issue, turns), NodeTargetUSD: target}
 	return nil
@@ -381,6 +386,15 @@ func top(sessions []store.SessionRow, issue map[string]string, turns map[string]
 		out = append(out, r)
 	}
 	return out
+}
+
+// calls is how many tools the session called.
+func (s *sessionTurns) calls() int {
+	n := 0
+	for _, b := range s.bytes {
+		n += b.Calls
+	}
+	return n
 }
 
 // heaviest lists the tools with the most response bytes, the heaviest first.

@@ -1,0 +1,14 @@
+# Conjunto de referência do A/B do mapa de código (ADR 0021, docs/research/code-map-ab.md).
+# Nós reais já entregues; o `kluzo eval` os refaz a partir da base, sem e com o índice.
+name: code-map
+base: 4c73551fd01da289f9167893bd668ca7f49c2862   # primeiro pai do merge do #78: o estado de main antes do primeiro nó do conjunto
+adapter: lsp                                       # code_map.adapter do braço indexado; o braço baseline usa none
+nodes:
+  - issue: "78"
+    title: Show cost and context per turn in kluzo report
+  - issue: "79"
+    title: Suggest a model per node with a cheap router role
+  - issue: "64"
+    title: Map each acceptance criterion to its test in the node result
+  - issue: "92"
+    title: Let the triage role run under the built-in triage table
