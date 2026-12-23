@@ -73,11 +73,17 @@ type fakeGitLab struct {
 	failWith   int       // answer every authorized request with this status and the echo text
 	echo       string
 	echoToken  bool // 404 bodies repeat the token, as a careless server might
+
+	branches map[string]string // branch -> head sha
+	mrs      []*fakeMR
+	taken    string // a branch someone else creates just before our creation: it answers 400
+	racing   bool   // the next MR creation finds one opened meanwhile and answers 409
+	commits  int
 }
 
 func newFakeGitLab(t *testing.T) *fakeGitLab {
 	t.Helper()
-	f := &fakeGitLab{links: map[int][]fakeLink{}, notes: map[int][]fakeNote{}, premium: true}
+	f := &fakeGitLab{links: map[int][]fakeLink{}, notes: map[int][]fakeNote{}, premium: true, branches: map[string]string{"main": fakeSHA(0)}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -193,6 +199,10 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 			iid, _ := strconv.Atoi(parts[1])
 			page(w, r, f.links[iid])
 		}
+	case strings.HasPrefix(path, "/repository/branches"):
+		f.serveBranches(w, r, strings.TrimPrefix(path, "/repository/branches"))
+	case path == "/merge_requests" || len(parts) == 2 && parts[0] == "merge_requests":
+		f.serveMRs(w, r, parts)
 	default:
 		http.NotFound(w, r)
 	}
