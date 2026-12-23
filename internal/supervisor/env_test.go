@@ -460,6 +460,8 @@ type step struct {
 	context chan<- string
 	// propose are the kluzo_propose_node calls made before the result, in order.
 	propose []map[string]any
+	// ask are the kluzo_ask calls made before the result, in order.
+	ask []map[string]any
 	// hold, when set, makes the session wait until it is closed or the
 	// session is cancelled, before its result.
 	hold chan struct{}
@@ -632,7 +634,8 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 		if st.context != nil {
 			st.context <- askContext(ctx, t, spec)
 		}
-		proposeNodes(ctx, t, spec, st.propose)
+		callEach(ctx, t, spec, mcp.ToolPropose, st.propose)
+		callEach(ctx, t, spec, mcp.ToolAsk, st.ask)
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {
 			p.result.Raw = raw
@@ -661,9 +664,9 @@ func askContext(ctx context.Context, t *testing.T, spec ports.SessionSpec) strin
 	return res.Content[0].(*sdk.TextContent).Text
 }
 
-// proposeNodes calls kluzo_propose_node with each proposal, as an agent would.
-func proposeNodes(ctx context.Context, t *testing.T, spec ports.SessionSpec, proposals []map[string]any) {
-	if len(proposals) == 0 {
+// callEach calls the tool with each of the arguments, as an agent would.
+func callEach(ctx context.Context, t *testing.T, spec ports.SessionSpec, tool string, calls []map[string]any) {
+	if len(calls) == 0 {
 		return
 	}
 	c := sdk.NewClient(&sdk.Implementation{Name: "agent", Version: "1"}, nil)
@@ -673,9 +676,9 @@ func proposeNodes(ctx context.Context, t *testing.T, spec ports.SessionSpec, pro
 		return
 	}
 	defer func() { _ = cs.Close() }()
-	for _, p := range proposals {
-		if res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: mcp.ToolPropose, Arguments: p}); err != nil || res.IsError {
-			t.Errorf("kluzo_propose_node: %v %+v", err, res)
+	for _, args := range calls {
+		if res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: args}); err != nil || res.IsError {
+			t.Errorf("%s: %v %+v", tool, err, res)
 		}
 	}
 }

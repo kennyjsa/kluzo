@@ -82,21 +82,9 @@ var proposeInput = func() *jsonschema.Schema {
 // proposal as pending through the session's Proposer and, when it blocks, ends
 // the session: the node waits for the decision (reason proposal).
 func (s *Session) proposeTool(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-	s.mu.Lock()
-	closed := s.finished
-	s.mu.Unlock()
-	if closed {
-		s.record(ctx, ToolPropose, false)
-		return toolError(errSessionClosed, ToolPropose), nil
-	}
 	var p Proposal
-	if errs := validateWith(proposeInput, req.Params.Arguments); len(errs) > 0 {
-		s.record(ctx, ToolPropose, false)
-		return invalidInput(ToolPropose, errs), nil
-	}
-	if err := json.Unmarshal(req.Params.Arguments, &p); err != nil { // the schema passed: plain data
-		s.record(ctx, ToolPropose, false)
-		return invalidInput(ToolPropose, []string{"$: " + err.Error()}), nil
+	if res := s.intake(ctx, ToolPropose, proposeInput, req.Params.Arguments, &p); res != nil {
+		return res, nil
 	}
 	id, err := s.spec.Propose(ctx, p)
 	if err != nil {
@@ -104,16 +92,44 @@ func (s *Session) proposeTool(ctx context.Context, req *sdk.CallToolRequest) (*s
 		return toolError(errUnavailable, ToolPropose), nil
 	}
 	if p.Blocking {
-		s.mu.Lock()
-		if !s.finished {
-			s.outcome.Proposed = true
-			s.finish()
-		}
-		s.mu.Unlock()
+		s.endBlocking(func(o *Outcome) { o.Proposed = true })
 	}
 	s.record(ctx, ToolPropose, true)
 	body, _ := json.Marshal(map[string]string{"proposal_id": id, "state": contracts.ProposalPending}) // plain data
 	return jsonText(string(body), false), nil
+}
+
+// intake is what the tools that act on the world share: refuse a closed
+// session, validate the arguments against the schema and decode them into v.
+// A non-nil result is the refusal to answer with, already recorded.
+func (s *Session) intake(ctx context.Context, tool string, schema *jsonschema.Schema, args json.RawMessage, v any) *sdk.CallToolResult {
+	s.mu.Lock()
+	closed := s.finished
+	s.mu.Unlock()
+	if closed {
+		s.record(ctx, tool, false)
+		return toolError(errSessionClosed, tool)
+	}
+	if errs := validateWith(schema, args); len(errs) > 0 {
+		s.record(ctx, tool, false)
+		return invalidInput(tool, errs)
+	}
+	if err := json.Unmarshal(args, v); err != nil { // the schema passed: plain data
+		s.record(ctx, tool, false)
+		return invalidInput(tool, []string{"$: " + err.Error()})
+	}
+	return nil
+}
+
+// endBlocking ends the session with no result, marking in the outcome why: the
+// node waits for a person.
+func (s *Session) endBlocking(mark func(*Outcome)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.finished {
+		mark(&s.outcome)
+		s.finish()
+	}
 }
 
 // invalidInput is the invalid_input error with what is wrong in the input.

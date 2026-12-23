@@ -399,6 +399,15 @@ func TestFlowGuaranteesAfterTheRound(t *testing.T) {
 					t.Errorf("effects = %v", kindsOf(ds[1]))
 				}
 			}},
+		{"a blocking question of the implementer blocks the node and keeps the conversation", []Input{Dispatch{}, SessionDone{Step: 0, State: ports.StateFailed, Cause: ports.CauseNoResult, Asked: true, Session: &HarnessSession{Ref: "h1"}}},
+			func(t *testing.T, s NodeFlow, ds []Decision) {
+				if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedQuestion || s.Run.Step != 0 || s.Run.Implementer == nil || s.Run.Implementer.Ref != "h1" {
+					t.Errorf("node %+v, run %+v", s.Node, s.Run)
+				}
+				if !slices.Contains(kindsOf(ds[1]), EffectNotify) || slices.Contains(kindsOf(ds[1]), EffectGates) || slices.Contains(kindsOf(ds[1]), EffectTriage) {
+					t.Errorf("effects = %v", kindsOf(ds[1]))
+				}
+			}},
 		{"a blocking proposal of the reviewer blocks the node in review", []Input{Dispatch{}, implDone(0), gates(1, ports.GatePassed), SessionDone{Step: 2, State: ports.StateFailed, Cause: ports.CauseNoResult, Proposed: true}},
 			func(t *testing.T, s NodeFlow, _ []Decision) {
 				if s.Node.State != NodeBlocked || s.Node.BlockedReason != BlockedProposal || s.Run.Step != 2 {

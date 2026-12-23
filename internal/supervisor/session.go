@@ -187,7 +187,7 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 			res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "after the session: " + err.Error(), CostUSD: res.CostUSD, Cumulative: res.Cumulative}
 		}
 	}
-	if res.State == ports.StateFailed && res.Cause.Retryable() && !done.Tampered && !done.Proposed && runNo < sessionRuns {
+	if res.State == ports.StateFailed && res.Cause.Retryable() && !done.Tampered && !done.Proposed && !done.Asked && runNo < sessionRuns {
 		return s.decide(ctx, n, core.SessionRetry{Step: r.Step}, retried(f, sessionBackoff(res.Cause, runNo), string(res.Cause)+": "+res.Detail))
 	}
 	return s.decideSession(ctx, f, n, done, res, journal...)
@@ -350,7 +350,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		Context: wc, ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID),
+		Context: wc, ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
@@ -406,7 +406,8 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	}
 	res, err := sess.Wait()
 	by := stop()
-	done.Proposed = ms.Outcome().Proposed
+	out := ms.Outcome()
+	done.Proposed, done.Asked = out.Proposed, out.Asked
 	if err != nil {
 		res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "wait: " + err.Error()}
 	}
@@ -1003,6 +1004,34 @@ func (s *Supervisor) proposer(node, session string) mcp.Proposer {
 		body, _ := json.Marshal(contracts.ProposalCreated{ProposalID: id, Kind: p.Kind, State: contracts.ProposalPending, Blocking: p.Blocking, Payload: payload}) // plain data
 		err = s.d.DB.Tx(ctx, func(t *store.Tx) error {
 			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventProposalCreated, NodeID: node, SessionID: session, Payload: body})
+			return err
+		})
+		return id, err
+	}
+}
+
+// asker escalates what a session asks through kluzo_ask: it records
+// question.asked and queues the comment on the issue in one transaction. The
+// comment goes out through the outbox, keyed by the event, so a repeat never
+// posts it twice (ADR 0013).
+func (s *Supervisor) asker(n store.NodeRow, session string) mcp.Asker {
+	return func(ctx context.Context, q mcp.Question) (string, error) {
+		h, err := s.header()
+		if err != nil {
+			return "", err
+		}
+		id, err := s.d.IDs.New(ids.Question, h.TS)
+		if err != nil {
+			return "", err
+		}
+		asked := contracts.QuestionAsked{QuestionID: id, Blocking: q.Blocking, Question: q.Question, Why: q.Why, Options: q.Options, Snippet: q.Snippet}
+		body, _ := json.Marshal(asked) // plain data
+		specs, err := s.effectSpecs(h, n.ID, n.IssueRef, []core.Effect{{Kind: core.EffectComment, Key: "question", Body: core.QuestionComment(asked)}})
+		if err != nil {
+			return "", err
+		}
+		err = s.d.DB.Tx(ctx, func(t *store.Tx) error {
+			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventQuestionAsked, NodeID: n.ID, SessionID: session, Payload: body}, specs...)
 			return err
 		})
 		return id, err

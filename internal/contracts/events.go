@@ -51,7 +51,10 @@ const (
 	EventTriageDecided   = "triage.decided"
 	EventProposalCreated = "proposal.created"
 	EventProposalDecided = "proposal.decided"
-	EventPlanApproved    = "plan.approved"
+	// EventQuestionAsked records a kluzo_ask escalation: the question, kept
+	// for the answer that comes with a comment on the issue.
+	EventQuestionAsked = "question.asked"
+	EventPlanApproved  = "plan.approved"
 	// EventTestReplaced records the tests an attempt renamed or rewrote in a
 	// test file it kept, and those that moved to another (ADR 0027).
 	EventTestReplaced = "guard.test_replaced"
@@ -137,6 +140,26 @@ type ProposalCreated struct {
 	State      string          `json:"state,omitempty"`
 	Blocking   bool            `json:"blocking,omitempty"`
 	Payload    json.RawMessage `json:"payload,omitempty"`
+}
+
+// QuestionAsked is the payload of question.asked. Snippet is the quoted code,
+// already redacted.
+type QuestionAsked struct {
+	QuestionID string   `json:"question_id"`
+	Blocking   bool     `json:"blocking,omitempty"`
+	Question   string   `json:"question"`
+	Why        string   `json:"why"`
+	Options    []string `json:"options,omitempty"`
+	Snippet    *Snippet `json:"snippet,omitempty"`
+}
+
+// Snippet is a quoted range of a file of the worktree: lines Start to End,
+// counted from 1.
+type Snippet struct {
+	File  string `json:"file"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Text  string `json:"text,omitempty"`
 }
 
 // ProposalDecided is the payload of proposal.decided.

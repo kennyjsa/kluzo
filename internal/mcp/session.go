@@ -62,6 +62,8 @@ type SessionSpec struct {
 	// Propose stores what kluzo_propose_node proposes; nil does not serve the
 	// tool.
 	Propose Proposer
+	// Ask escalates what kluzo_ask asks; nil does not serve the tool.
+	Ask Asker
 	// Secrets are values to mask in what the server records, besides the
 	// session token and the token shapes redact knows.
 	Secrets []string
@@ -79,6 +81,9 @@ type Outcome struct {
 	// Proposed means a blocking kluzo_propose_node ended the session: the node
 	// waits for the decision of a person, with no result delivered.
 	Proposed bool
+	// Asked means a blocking kluzo_ask ended the session: the node waits for
+	// the answer of a person, with no result delivered.
+	Asked bool
 }
 
 // Session is one agent session's endpoint.
@@ -127,6 +132,10 @@ func newSession(s *Server, spec SessionSpec) (*Session, error) {
 		srv.AddTool(&sdk.Tool{Name: ToolPropose, Description: "Propose a gap as a new node, a split of this node or an edge of the plan. Nothing is created before a person approves it. With blocking true this node waits for the decision and the session ends: stop after the call.",
 			InputSchema: json.RawMessage(proposeSchema)}, sess.proposeTool)
 	}
+	if sess.asks() {
+		srv.AddTool(&sdk.Tool{Name: ToolAsk, Description: "Escalate a question to a person, for what changes scope, contract or security. With blocking true this node waits for the answer and the session ends: stop after the call. Otherwise the answer comes in the answers of kluzo_context.",
+			InputSchema: json.RawMessage(askSchema)}, sess.askTool)
+	}
 	sess.addCodeTools(srv)
 	srv.AddReceivingMiddleware(sess.guard)
 	sess.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
@@ -157,6 +166,9 @@ func (s *Session) Served() []string {
 	}
 	if s.proposes() {
 		out = append(out, ToolPropose)
+	}
+	if s.asks() {
+		out = append(out, ToolAsk)
 	}
 	return append(out, s.codeTools()...)
 }
