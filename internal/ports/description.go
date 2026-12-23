@@ -3,6 +3,8 @@ package ports
 import (
 	"regexp"
 	"strings"
+
+	"github.com/kennyjsa/kluzo/internal/contracts"
 )
 
 // The "Contrato: #n" / "Contract: #n" line of an issue description
@@ -10,6 +12,7 @@ import (
 // dependencies with it and the core reports the malformed lines with it.
 var (
 	contractLine = regexp.MustCompile(`(?im)^[ \t]*contra(?:to|ct)[ \t]*:(.*)(?:\r?\n|$)`)
+	dependsLine  = regexp.MustCompile(`(?im)^[ \t]*depende de[ \t]*:(.*)$`)
 	issueRefRE   = regexp.MustCompile(`#(\d+)`)
 )
 
@@ -49,3 +52,42 @@ func HasContractLine(body string) bool { return contractLine.MatchString(body) }
 
 // RemoveContractLines returns body without its contract lines.
 func RemoveContractLines(body string) string { return contractLine.ReplaceAllString(body, "") }
+
+// DependsRefs returns the "#<number>" references on the "Depende de:" lines of
+// body: the blocking dependencies written in the description. Both adapters
+// read them with it, so they give the same result.
+func DependsRefs(body string) []string {
+	var out []string
+	for _, m := range dependsLine.FindAllStringSubmatch(body, -1) {
+		out = append(out, IssueRefs(m[1])...)
+	}
+	return out
+}
+
+// DependenciesOf returns what blocks the issue, in the order the adapters
+// report it: the tracker's native blockers, then the "Depende de:" lines, then
+// the contract lines of body. A ref appears once per kind and an issue never
+// depends on itself. Every Dependency has ToRef == issueRef.
+func DependenciesOf(issueRef string, nativeBlockers []string, body string) []Dependency {
+	var deps []Dependency
+	seen := map[string]bool{}
+	add := func(from string, kind contracts.EdgeKind, source string) {
+		if from == issueRef || seen[string(kind)+from] {
+			return
+		}
+		seen[string(kind)+from] = true
+		deps = append(deps, Dependency{FromRef: from, ToRef: issueRef, Kind: kind, Source: source})
+	}
+	for _, from := range nativeBlockers {
+		add(from, contracts.EdgeBlocks, SourceNative)
+	}
+	for _, from := range DependsRefs(body) {
+		add(from, contracts.EdgeBlocks, SourceDescription)
+	}
+	for _, l := range ParseContractLines(body) {
+		for _, from := range l.Refs {
+			add(from, contracts.EdgeContract, SourceDescription)
+		}
+	}
+	return deps
+}

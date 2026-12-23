@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
@@ -21,5 +22,28 @@ func TestParseContractLines(t *testing.T) {
 	}
 	if got := ports.RemoveContractLines("a\nContract: #1\nb"); got != "a\nb" {
 		t.Errorf("RemoveContractLines = %q", got)
+	}
+}
+
+func TestDependsRefs(t *testing.T) {
+	body := "Does it.\nDepende de: #12, #13\n  depende de : #14\nContrato: #15\nSee #16"
+	want := []string{"12", "13", "14"}
+	if diff := cmp.Diff(want, ports.DependsRefs(body)); diff != "" {
+		t.Errorf("DependsRefs (-want +got):\n%s", diff)
+	}
+}
+
+func TestDependenciesOf(t *testing.T) {
+	body := "Depende de: #2, #3, #7\nContrato: #3, #4, #7"
+	got := ports.DependenciesOf("7", []string{"1", "2"}, body)
+	want := []ports.Dependency{
+		{FromRef: "1", ToRef: "7", Kind: contracts.EdgeBlocks, Source: ports.SourceNative},
+		{FromRef: "2", ToRef: "7", Kind: contracts.EdgeBlocks, Source: ports.SourceNative},
+		{FromRef: "3", ToRef: "7", Kind: contracts.EdgeBlocks, Source: ports.SourceDescription},
+		{FromRef: "3", ToRef: "7", Kind: contracts.EdgeContract, Source: ports.SourceDescription},
+		{FromRef: "4", ToRef: "7", Kind: contracts.EdgeContract, Source: ports.SourceDescription},
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("DependenciesOf (-want +got):\n%s", diff)
 	}
 }

@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,12 +11,6 @@ import (
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/ports"
-)
-
-var (
-	// "Depende de: #12, #13" in the description; the contract line is parsed
-	// by ports.ParseContractLines.
-	dependsLine = regexp.MustCompile(`(?im)^[ \t]*depende de[ \t]*:(.*)$`)
 )
 
 // Dependencies implements ports.Tracker: the native blocked_by links, then the
@@ -31,37 +24,11 @@ func (a *Adapter) Dependencies(ctx context.Context, issueRef string) ([]ports.De
 	if err != nil {
 		return nil, a.fail("list dependencies of issue "+issueRef, err)
 	}
-	var deps []ports.Dependency
-	seen := map[string]bool{}
-	add := func(from, kind, source string) {
-		if from == issueRef || seen[kind+from] {
-			return
-		}
-		seen[kind+from] = true
-		deps = append(deps, ports.Dependency{FromRef: from, ToRef: issueRef, Kind: contracts.EdgeKind(kind), Source: source})
+	refs := make([]string, len(blockers))
+	for i, b := range blockers {
+		refs[i] = strconv.Itoa(b.GetNumber())
 	}
-	for _, b := range blockers {
-		add(strconv.Itoa(b.GetNumber()), string(contracts.EdgeBlocks), ports.SourceNative)
-	}
-	body := is.GetBody()
-	for _, from := range refsIn(dependsLine, body) {
-		add(from, string(contracts.EdgeBlocks), ports.SourceDescription)
-	}
-	for _, l := range ports.ParseContractLines(body) {
-		for _, from := range l.Refs {
-			add(from, string(contracts.EdgeContract), ports.SourceDescription)
-		}
-	}
-	return deps, nil
-}
-
-// refsIn returns the #n references on the "Depende de:" lines.
-func refsIn(re *regexp.Regexp, body string) []string {
-	var out []string
-	for _, line := range re.FindAllStringSubmatch(body, -1) {
-		out = append(out, ports.IssueRefs(line[1])...)
-	}
-	return out
+	return ports.DependenciesOf(issueRef, refs, is.GetBody()), nil
 }
 
 // nativeBlockers lists the issues that block issue, through the issue
