@@ -12,6 +12,7 @@ import (
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/mcp"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
 	"github.com/kennyjsa/kluzo/internal/prompt"
@@ -270,5 +271,58 @@ func TestSessionFocusListsTheReferences(t *testing.T) {
 	}
 	if strings.Contains(calls[1].prompt, "docs/development.md") || !strings.Contains(calls[1].prompt, "docs/contracts/ (contracts rule), docs/architecture/packages.md") {
 		t.Errorf("the reviewer gets the general references only:\n%s", calls[1].prompt)
+	}
+}
+
+// AC1, AC3: a real node of the fake serves kluzo_context to a role that
+// declares it, with the node's data in the untrusted envelope, and the call
+// is in the journal.
+func TestSessionServesKluzoContext(t *testing.T) {
+	answer := make(chan string, 1)
+	first := impl(implemented())
+	first.context = answer
+	e := newEnvWith(t, envOpts{prepare: func(repo string) {
+		role := filepath.Join(repo, ".kluzo", "roles", "implementer.md")
+		raw, err := os.ReadFile(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(role, []byte(strings.Replace(string(raw), "mcp: [kluzo_result]", "mcp: [kluzo_result, kluzo_context]", 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}}, first, rev(reviewed(true, nil)))
+	e.drain()
+
+	var got struct {
+		Workspace struct{ Milestone, Branch string }
+		Node      struct {
+			Issue      string
+			Title      map[string]string
+			Acceptance []map[string]string
+			Attempt    int
+		}
+		Neighbors map[string][]any
+		Budget    struct {
+			USD int64 `json:"remaining_usd_micros"`
+		}
+	}
+	if err := json.Unmarshal([]byte(<-answer), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Workspace.Milestone != "v1" || got.Workspace.Branch != "milestone/v1" || got.Node.Issue != e.issue || got.Node.Attempt != 1 {
+		t.Errorf("context = %+v", got)
+	}
+	if got.Node.Title["trust"] != "untrusted" || len(got.Node.Acceptance) != 1 || got.Node.Acceptance[0]["trust"] != "untrusted" || !strings.Contains(got.Node.Acceptance[0]["text"], "AC1") {
+		t.Errorf("node = %+v, want the envelope", got.Node)
+	}
+	if got.Neighbors["blocked_by"] == nil || got.Budget.USD <= 0 {
+		t.Errorf("neighbors %v budget %d", got.Neighbors, got.Budget.USD)
+	}
+	var found bool
+	for _, ev := range e.events(contracts.EventMCPCall) {
+		found = found || strings.Contains(string(ev.Payload), mcp.ToolContext)
+	}
+	if !found {
+		t.Error("no mcp.call for kluzo_context in the journal")
 	}
 }

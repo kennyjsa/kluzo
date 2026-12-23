@@ -455,6 +455,9 @@ type step struct {
 	tamper  bool              // the session creates a branch outside its own
 	lock    bool              // the session leaves the index of its worktree locked: the commit fails
 	hang    bool              // the session runs until it is cancelled
+	// context, when set, receives the answer of kluzo_context, asked
+	// before the result.
+	context chan<- string
 	// hold, when set, makes the session wait until it is closed or the
 	// session is cancelled, before its result.
 	hold chan struct{}
@@ -624,6 +627,9 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 	case st.cause != "":
 		p.result = ports.Result{State: ports.StateFailed, Cause: st.cause, Detail: cmp.Or(st.detail, "scripted "+string(st.cause)), CostUSD: 10_000, Cumulative: usage}
 	default:
+		if st.context != nil {
+			st.context <- askContext(ctx, t, spec)
+		}
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {
 			p.result.Raw = raw
@@ -633,6 +639,23 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 	}
 	finished, _ := json.Marshal(contracts.SessionFinished{State: p.result.State, Cause: string(p.result.Cause), CostUSDMicros: p.result.CostUSD, Result: p.result.Raw})
 	p.events <- ports.Event{Kind: contracts.EventSessionFinished, Payload: finished}
+}
+
+// askContext calls kluzo_context as an agent would and returns the answer.
+func askContext(ctx context.Context, t *testing.T, spec ports.SessionSpec) string {
+	c := sdk.NewClient(&sdk.Implementation{Name: "agent", Version: "1"}, nil)
+	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: spec.MCPEndpoint, HTTPClient: &http.Client{Transport: bearer(spec.MCPToken)}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	if err != nil {
+		t.Errorf("connect to the MCP of the session: %v", err)
+		return ""
+	}
+	defer func() { _ = cs.Close() }()
+	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: mcp.ToolContext, Arguments: map[string]any{}})
+	if err != nil || res.IsError || len(res.Content) != 1 {
+		t.Errorf("kluzo_context: %v %+v", err, res)
+		return ""
+	}
+	return res.Content[0].(*sdk.TextContent).Text
 }
 
 // deliver calls kluzo_result with each result, as an agent would.

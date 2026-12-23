@@ -345,8 +345,12 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	check := s.check(st, n, r, wt)
 	cfg := s.cfg.Project.Config
 	s.indexMilestoneTip(ctx)
+	wc, err := s.workContext(ctx, n, role, in.Task, left)
+	if err != nil {
+		return ports.Result{}, nil, err
+	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(),
+		Context: wc, ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
