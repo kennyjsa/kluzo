@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kennyjsa/kluzo/internal/codemap/lsp"
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
 	"github.com/kennyjsa/kluzo/internal/ports/fakes"
@@ -220,5 +221,38 @@ func TestDoctorChecksTheShapeOfReferences(t *testing.T) {
 	out := doctor("\nreferences:\n  - { path: \"/etc/passwd\" }\n  - { path: \"../up.md\" }\n")
 	if out.OK() || len(out.Invalid) != 2 || !strings.Contains(out.Invalid[0], "kluzo.yaml:") || !strings.Contains(out.Invalid[0], "references[0].path") || !strings.Contains(out.Invalid[1], "references[1].path") {
 		t.Errorf("invalid = %v", out.Invalid)
+	}
+}
+
+func TestDoctorCodeMapVersion(t *testing.T) {
+	dir, cfg, raw := doctorConfig(t)
+	none := func(context.Context, string, string) ([]string, error) { return nil, nil }
+	env := []string{"HOME=" + t.TempDir()}
+	d := greenDoctor(t, env, none)
+	d.CodeMap = func(context.Context, []string) (string, error) {
+		t.Error("the code map is checked while it is off")
+		return "", nil
+	}
+	if out, err := d.Execute(context.Background(), DoctorInput{Dir: dir}); err != nil || !out.OK() {
+		t.Errorf("adapter off: %+v %v", out, err)
+	}
+	on := string(raw) + "\ncode_map:\n  adapter: lsp\n"
+	if err := os.WriteFile(cfg, []byte(on), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		version string
+		err     error
+		problem string
+	}{
+		"pinned":  {version: lsp.PinnedVersion},
+		"other":   {version: "0.1.0", problem: "want the pinned " + lsp.PinnedVersion},
+		"missing": {err: errors.New("gopls is not installed"), problem: "not installed"},
+	} {
+		d.CodeMap = func(context.Context, []string) (string, error) { return c.version, c.err }
+		out, err := d.Execute(context.Background(), DoctorInput{Dir: dir})
+		if err != nil || out.OK() != (c.problem == "") || (c.problem != "" && !strings.Contains(strings.Join(out.Problems, "\n"), c.problem)) {
+			t.Errorf("%s: %+v %v", name, out, err)
+		}
 	}
 }

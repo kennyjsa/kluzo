@@ -33,3 +33,26 @@ Cada nó e cada rodada de review abrem uma sessão nova. A descoberta do código
 - opcional, e padrão só depois de A/B no `make eval`.
 
 Candidato ao primeiro adaptador: cartog (local, multilinguagem, licença a confirmar, já fala MCP e CLI). Antes de escolher, comparar com um adaptador de LSP (gopls para Go), que não acrescenta binário de terceiros.
+
+## Primeiro adaptador para Go: gopls ou cartog
+
+Comparação de 23/12/2026, feita antes do código do adaptador (v0.2-i, issue #81). Os tempos de `gopls` foram medidos nesta máquina (Linux, WSL2) sobre o repositório do Kluzo, pelo próprio adaptador; os de cartog são os do projeto, não medidos aqui (o ambiente não tem a toolchain Rust).
+
+| Critério | gopls | cartog |
+|---|---|---|
+| Licença | BSD-3 (Go Authors) | MIT |
+| Manutenção | Time do Go (`golang/tools`); releases a cada poucos meses | Um autor, 23 estrelas em dez/2026; release v0.39.0 em 22/12/2026, ritmo alto mas projeto novo |
+| Instalação e versão fixável | `go install golang.org/x/tools/gopls@v0.21.1`; vem do mesmo proxy de módulos que o Kluzo já usa. A v0.21.1 é a última que compila com o Go 1.26 do `go.mod` (a v0.25 exige Go 1.27) | `cargo install cartog --version …` ou binário de release; exige Rust ou download de binário de terceiros |
+| Origem do índice | Análise do compilador de Go (tipos, não só sintaxe): chamadas por interface e métodos resolvidas | Tree-sitter e grafo de símbolos, multilinguagem; chamadas resolvidas por heurística de nome |
+| Atualização incremental | Nativa: `workspace/didChangeWatchedFiles` reanalisa só os pacotes afetados | Reindexa por arquivo alterado (`index` incremental), segundo o projeto |
+| Indexar o repo do Kluzo | cerca de 9 s a frio (extração, carga do workspace e símbolos de todos os arquivos) | não medido |
+| Atualizar depois de uma integração | cerca de 0,13 s (20 arquivos alterados) | não medido |
+| Binário de terceiros novo | Não: é do time do Go, como a toolchain | Sim |
+| Linguagens | Só Go | Várias |
+
+### Escolha: gopls
+
+- Para Go, resolve chamadas com informação de tipos, o que o grafo por sintaxe não faz, e não traz dependência fora do ecossistema que o Kluzo já usa (ADR 0017).
+- O custo é a linguagem única: o adaptador de Go não serve a um projeto em outra linguagem. Esse caso é do cartog, que continua candidato a um segundo adaptador (v0.3, `code_map.adapter: cartog`).
+- O adaptador usa `gopls serve` por LSP, em vez dos subcomandos da CLI, porque cada subcomando carrega o workspace de novo e não há atualização incremental.
+- Na configuração, o adaptador é `code_map.adapter: lsp`.
