@@ -458,6 +458,8 @@ type step struct {
 	// context, when set, receives the answer of kluzo_context, asked
 	// before the result.
 	context chan<- string
+	// propose are the kluzo_propose_node calls made before the result, in order.
+	propose []map[string]any
 	// hold, when set, makes the session wait until it is closed or the
 	// session is cancelled, before its result.
 	hold chan struct{}
@@ -630,6 +632,7 @@ func (p *played) play(ctx context.Context, t *testing.T, repo string, spec ports
 		if st.context != nil {
 			st.context <- askContext(ctx, t, spec)
 		}
+		proposeNodes(ctx, t, spec, st.propose)
 		deliver(ctx, t, spec, st.results)
 		if raw, ok := spec.Accepted(); ok {
 			p.result.Raw = raw
@@ -656,6 +659,25 @@ func askContext(ctx context.Context, t *testing.T, spec ports.SessionSpec) strin
 		return ""
 	}
 	return res.Content[0].(*sdk.TextContent).Text
+}
+
+// proposeNodes calls kluzo_propose_node with each proposal, as an agent would.
+func proposeNodes(ctx context.Context, t *testing.T, spec ports.SessionSpec, proposals []map[string]any) {
+	if len(proposals) == 0 {
+		return
+	}
+	c := sdk.NewClient(&sdk.Implementation{Name: "agent", Version: "1"}, nil)
+	cs, err := c.Connect(ctx, &sdk.StreamableClientTransport{Endpoint: spec.MCPEndpoint, HTTPClient: &http.Client{Transport: bearer(spec.MCPToken)}, DisableStandaloneSSE: true, MaxRetries: -1}, nil)
+	if err != nil {
+		t.Errorf("connect to the MCP of the session: %v", err)
+		return
+	}
+	defer func() { _ = cs.Close() }()
+	for _, p := range proposals {
+		if res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: mcp.ToolPropose, Arguments: p}); err != nil || res.IsError {
+			t.Errorf("kluzo_propose_node: %v %+v", err, res)
+		}
+	}
 }
 
 // deliver calls kluzo_result with each result, as an agent would.

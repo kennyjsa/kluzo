@@ -302,7 +302,17 @@ type StatusOutput struct {
 	Nodes      []StatusNode `json:"nodes"`
 	// Failed are the effects that gave up, for kluzo effect retry.
 	Failed []StatusEffect `json:"failed_effects"`
-	Disk   StatusDisk     `json:"disk"`
+	// Proposals are the pending proposals, for kluzo proposal approve|reject.
+	Proposals []StatusProposal `json:"pending_proposals"`
+	Disk      StatusDisk       `json:"disk"`
+}
+
+// StatusProposal is a pending proposal of the workspace.
+type StatusProposal struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Issue    string `json:"issue"`
+	Blocking bool   `json:"blocking"`
 }
 
 // StatusEffect is a failed effect of the outbox.
@@ -352,6 +362,21 @@ func fullStatus(ctx context.Context, h Host, o *opened, milestone string) (Statu
 	out.Failed = []StatusEffect{}
 	for _, f := range failed {
 		out.Failed = append(out.Failed, StatusEffect{ID: f.ID, Kind: f.Kind, LastError: f.LastError})
+	}
+	out.Proposals = []StatusProposal{}
+	proposals, err := o.db.Proposals(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, p := range proposals {
+		if p.State != contracts.ProposalPending {
+			continue
+		}
+		sp := StatusProposal{ID: p.ID, Kind: p.Kind, Blocking: p.Blocking}
+		if n, err := o.snap.Node(p.Node); err == nil {
+			sp.Issue = n.IssueRef
+		}
+		out.Proposals = append(out.Proposals, sp)
 	}
 	out.Disk, err = disk(ctx, h, o)
 	return out, err

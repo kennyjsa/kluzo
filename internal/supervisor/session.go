@@ -187,7 +187,7 @@ func (s *Supervisor) session(ctx context.Context, f store.Effect, runNo int, p e
 			res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "after the session: " + err.Error(), CostUSD: res.CostUSD, Cumulative: res.Cumulative}
 		}
 	}
-	if res.State == ports.StateFailed && res.Cause.Retryable() && !done.Tampered && runNo < sessionRuns {
+	if res.State == ports.StateFailed && res.Cause.Retryable() && !done.Tampered && !done.Proposed && runNo < sessionRuns {
 		return s.decide(ctx, n, core.SessionRetry{Step: r.Step}, retried(f, sessionBackoff(res.Cause, runNo), string(res.Cause)+": "+res.Detail))
 	}
 	return s.decideSession(ctx, f, n, done, res, journal...)
@@ -350,7 +350,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		Context: wc, ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(),
+		Context: wc, ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
@@ -406,6 +406,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 	}
 	res, err := sess.Wait()
 	by := stop()
+	done.Proposed = ms.Outcome().Proposed
 	if err != nil {
 		res = ports.Result{State: ports.StateFailed, Cause: ports.CauseRuntime, Detail: "wait: " + err.Error()}
 	}
@@ -983,4 +984,27 @@ func previousFacts(evs []store.Event, attempt int, wt string) ([]string, error) 
 		}
 	}
 	return facts, nil
+}
+
+// proposer stores what a session proposes through kluzo_propose_node as a
+// pending proposal.created of its node (docs/contracts/mcp.md). It writes
+// to the journal only: no issue is created before a person approves.
+func (s *Supervisor) proposer(node, session string) mcp.Proposer {
+	return func(ctx context.Context, p mcp.Proposal) (string, error) {
+		h, err := s.header()
+		if err != nil {
+			return "", err
+		}
+		id, err := s.d.IDs.New(ids.Proposal, h.TS)
+		if err != nil {
+			return "", err
+		}
+		payload, _ := json.Marshal(p)                                                                                                                              // plain data
+		body, _ := json.Marshal(contracts.ProposalCreated{ProposalID: id, Kind: p.Kind, State: contracts.ProposalPending, Blocking: p.Blocking, Payload: payload}) // plain data
+		err = s.d.DB.Tx(ctx, func(t *store.Tx) error {
+			_, err := t.Append(store.Event{Header: h, Kind: contracts.EventProposalCreated, NodeID: node, SessionID: session, Payload: body})
+			return err
+		})
+		return id, err
+	}
 }

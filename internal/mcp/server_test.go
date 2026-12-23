@@ -229,11 +229,11 @@ func TestErrorsNameThePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	errs := sess.validate([]byte(`{"v":1,"summary":"s","criteria":[],"findings":[{"severity":"nope","category":"style","file":"a","line":1,"message":"m"}]}`))
+	errs := validateWith(sess.schema, []byte(`{"v":1,"summary":"s","criteria":[],"findings":[{"severity":"nope","category":"style","file":"a","line":1,"message":"m"}]}`))
 	if len(errs) == 0 || !strings.HasPrefix(errs[0], "$.findings[0].severity: ") {
 		t.Errorf("errors = %v", errs)
 	}
-	if errs := sess.validate([]byte(`not json`)); len(errs) != 1 || !strings.HasPrefix(errs[0], "$: not valid JSON") {
+	if errs := validateWith(sess.schema, []byte(`not json`)); len(errs) != 1 || !strings.HasPrefix(errs[0], "$: not valid JSON") {
 		t.Errorf("errors = %v", errs)
 	}
 }
@@ -597,7 +597,7 @@ func TestNodeResultExampleIsAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	example := []byte(contracts.NodeResultExample)
-	if errs := sess.validate(example); len(errs) != 0 {
+	if errs := validateWith(sess.schema, example); len(errs) != 0 {
 		t.Errorf("schema errors: %v", errs)
 	}
 	files := fakes.Files{"internal/config/config.go": strings.Repeat("x\n", 50), "internal/config/config_test.go": "x\n"}

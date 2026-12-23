@@ -616,6 +616,12 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 			printf(w, "       %s\n", n.Detail)
 		}
 	}
+	if len(s.Proposals) > 0 {
+		printf(w, "\npending proposals (`kluzo proposal show <id>`):\n")
+	}
+	for _, p := range s.Proposals {
+		printf(w, "%s  %-9s from #%s%s\n", p.ID, p.Kind, p.Issue, map[bool]string{true: " (blocking)", false: ""}[p.Blocking])
+	}
 	if len(s.Failed) > 0 {
 		printf(w, "\nfailed effects (fix the cause, then `kluzo effect retry <id>`):\n")
 	}

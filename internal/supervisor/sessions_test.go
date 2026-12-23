@@ -326,3 +326,83 @@ func TestSessionServesKluzoContext(t *testing.T) {
 		t.Error("no mcp.call for kluzo_context in the journal")
 	}
 }
+
+// withTool declares an MCP tool in the implementer role of the repository.
+func withTool(tool string) func(repo string) {
+	return func(repo string) {
+		role := filepath.Join(repo, ".kluzo", "roles", "implementer.md")
+		raw, err := os.ReadFile(role)
+		if err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(role, []byte(strings.Replace(string(raw), "mcp: [kluzo_result]", "mcp: [kluzo_result, "+tool+"]", 1)), 0o644); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// issueCount is how many issues the tracker holds in the milestone.
+func (e *env) issueCount() int {
+	e.t.Helper()
+	is, err := e.tracker.MilestoneIssues(context.Background(), "1")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return len(is)
+}
+
+// AC1, AC3: a non-blocking proposal is stored as pending, with the id it was
+// answered with, and the session goes on to its result; no issue is created.
+func TestProposeNodeNonBlockingKeepsTheSessionGoing(t *testing.T) {
+	first := impl(implemented())
+	first.propose = []map[string]any{{"kind": "new_node", "title": "Idempotency", "why": "Redeliveries duplicate payments.", "areas": []string{"payments"}}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolPropose)}, first, rev(reviewed(true, nil)))
+	before := e.issueCount()
+	e.drain()
+
+	ps, err := e.db.Proposals(context.Background())
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("proposals %+v, err %v", ps, err)
+	}
+	if p := ps[0]; p.Kind != mcp.ProposeNewNode || p.State != contracts.ProposalPending || p.Blocking || p.Node != e.node || !strings.Contains(string(p.Payload), "Idempotency") {
+		t.Errorf("proposal = %+v", p)
+	}
+	if st := e.nodeState(e.node); st == core.NodeBlocked {
+		t.Errorf("node %s: a non-blocking proposal blocked it", st)
+	}
+	if _, r := e.nodeRow(); r.Report == nil {
+		t.Error("the implementer's result was not accepted")
+	}
+	if got := e.issueCount(); got != before {
+		t.Errorf("issues %d, want %d: nothing is created before the approval", got, before)
+	}
+}
+
+// AC2, AC3: a blocking proposal ends the session cleanly: the node is blocked
+// for the proposal, with no triage and no retry, and nothing is created.
+func TestProposeNodeBlockingBlocksTheNode(t *testing.T) {
+	first := impl()
+	first.propose = []map[string]any{{"kind": "split", "title": "Too big", "why": "Two concerns.", "blocking": true,
+		"subtasks_as_nodes": []any{map[string]any{"title": "a"}, map[string]any{"title": "b"}}}}
+	e := newEnvWith(t, envOpts{prepare: withTool(mcp.ToolPropose)}, first)
+	before := e.issueCount()
+	e.drain()
+
+	n, _ := e.nodeRow()
+	if n.State != core.NodeBlocked || n.BlockedReason != core.BlockedProposal {
+		t.Fatalf("node %s (%s), want blocked for a proposal", n.State, n.BlockedReason)
+	}
+	ps, _ := e.db.Proposals(context.Background())
+	if len(ps) != 1 || ps[0].Kind != mcp.ProposeSplit || !ps[0].Blocking || ps[0].State != contracts.ProposalPending {
+		t.Fatalf("proposals %+v", ps)
+	}
+	if got := len(e.runtime.Calls()); got != 1 {
+		t.Errorf("%d sessions ran, want 1: the session ended cleanly, without a retry", got)
+	}
+	if len(e.events(contracts.EventTriageDecided)) != 0 {
+		t.Error("the blocked session went through triage")
+	}
+	if got := e.issueCount(); got != before {
+		t.Errorf("issues %d, want %d: nothing is created before the approval", got, before)
+	}
+}

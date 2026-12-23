@@ -525,3 +525,21 @@ func TestSessionFinishedWithoutUsageFields(t *testing.T) {
 		t.Errorf("sessions = %+v", s.Sessions)
 	}
 }
+
+// A proposal made before the journal of its session's harness events reached
+// the projection is kept, without the session.
+func TestProposalOfASessionNotYetProjected(t *testing.T) {
+	d := openAt(t, filepath.Join(t.TempDir(), "state.db"))
+	createWorkspace(t, d, 1)
+	addNode(t, d, 3, "nd_1", "1")
+	tx(t, d, func(x *Tx) error {
+		e := Event{Header: hdr(10), Kind: contracts.EventProposalCreated, NodeID: "nd_1", SessionID: "ss_1",
+			Payload: payload(contracts.ProposalCreated{ProposalID: "pp_1", Kind: "new_node", Blocking: true})}
+		_, err := x.Append(e)
+		return err
+	})
+	ps, err := d.Proposals(context.Background())
+	if err != nil || len(ps) != 1 || ps[0].ID != "pp_1" || ps[0].Node != "nd_1" || ps[0].State != contracts.ProposalPending || !ps[0].Blocking {
+		t.Fatalf("proposals %+v, %v", ps, err)
+	}
+}

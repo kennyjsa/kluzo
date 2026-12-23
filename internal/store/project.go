@@ -288,7 +288,8 @@ func (t *Tx) projectPROpened(e Event) error {
 }
 
 // projectProposalCreated adds the proposal, pending, from the node of the
-// event.
+// event. Its session is kept when the session row exists: a session may propose
+// before the journal of its harness events reached the projection.
 func (t *Tx) projectProposalCreated(e Event) error {
 	var p contracts.ProposalCreated
 	if err := decodePayload(e, &p); err != nil {
@@ -299,7 +300,7 @@ func (t *Tx) projectProposalCreated(e Event) error {
 		payload = json.RawMessage(`{}`)
 	}
 	_, err := t.tx.ExecContext(t.ctx,
-		`INSERT INTO proposals (id, origin_node, session_id, kind, payload, blocking, state, created_at) VALUES (?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?)`,
+		`INSERT INTO proposals (id, origin_node, session_id, kind, payload, blocking, state, created_at) VALUES (?, NULLIF(?, ''), (SELECT id FROM sessions WHERE id = ?), ?, ?, ?, ?, ?)`,
 		p.ProposalID, e.NodeID, e.SessionID, p.Kind, string(payload), p.Blocking, contracts.ProposalPending, formatTS(e.TS))
 	return err
 }

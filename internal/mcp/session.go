@@ -27,6 +27,7 @@ const (
 	errForbidden     = "forbidden"
 	errSessionClosed = "session_closed"
 	errUnavailable   = "unavailable"
+	errInvalidInput  = "invalid_input"
 )
 
 // maxCorrections is how many times a role may correct an invalid result.
@@ -58,6 +59,9 @@ type SessionSpec struct {
 	Code ports.CodeMapper
 	// Context is what kluzo_context answers; nil does not serve the tool.
 	Context *WorkContext
+	// Propose stores what kluzo_propose_node proposes; nil does not serve the
+	// tool.
+	Propose Proposer
 	// Secrets are values to mask in what the server records, besides the
 	// session token and the token shapes redact knows.
 	Secrets []string
@@ -72,6 +76,9 @@ type Outcome struct {
 	// Invalid counts the rejected calls, for the schema and for Check alike:
 	// one correction is allowed, so the second ends the step as a failure.
 	Invalid int
+	// Proposed means a blocking kluzo_propose_node ended the session: the node
+	// waits for the decision of a person, with no result delivered.
+	Proposed bool
 }
 
 // Session is one agent session's endpoint.
@@ -116,6 +123,10 @@ func newSession(s *Server, spec SessionSpec) (*Session, error) {
 		srv.AddTool(&sdk.Tool{Name: ToolContext, Description: "The context of the current work: workspace, node, neighbors, why this attempt or round exists and the budget left.",
 			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`)}, sess.contextTool)
 	}
+	if sess.proposes() {
+		srv.AddTool(&sdk.Tool{Name: ToolPropose, Description: "Propose a gap as a new node, a split of this node or an edge of the plan. Nothing is created before a person approves it. With blocking true this node waits for the decision and the session ends: stop after the call.",
+			InputSchema: json.RawMessage(proposeSchema)}, sess.proposeTool)
+	}
 	sess.addCodeTools(srv)
 	srv.AddReceivingMiddleware(sess.guard)
 	sess.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
@@ -136,12 +147,16 @@ func compile(schema []byte) (*jsonschema.Schema, error) {
 }
 
 // Served returns the tools the session serves: kluzo_result, kluzo_context
-// when the role declares it and the session has a context, and, with a code
+// when the role declares it and the session has a context, kluzo_propose_node
+// when the role declares it and the session can store proposals, and, with a code
 // index, the kluzo_code_* tools the role declares.
 func (s *Session) Served() []string {
 	out := []string{ToolResult}
 	if s.serves(ToolContext) {
 		out = append(out, ToolContext)
+	}
+	if s.proposes() {
+		out = append(out, ToolPropose)
 	}
 	return append(out, s.codeTools()...)
 }
@@ -250,7 +265,7 @@ func (s *Session) result(ctx context.Context, req *sdk.CallToolRequest) (*sdk.Ca
 		s.record(ctx, ToolResult, false)
 		return toolError(errSessionClosed, ToolResult), nil
 	}
-	errs := s.validate(req.Params.Arguments)
+	errs := validateWith(s.schema, req.Params.Arguments)
 	if len(errs) == 0 && s.spec.Check != nil {
 		errs = s.spec.Check(req.Params.Arguments)
 	}
@@ -283,14 +298,14 @@ func (s *Session) finish() {
 	close(s.done)
 }
 
-// validate returns the validation errors of the arguments, as
-// "$.path: message" lines; empty when valid.
-func (s *Session) validate(args json.RawMessage) []string {
+// validateWith returns the validation errors of the arguments against the
+// schema, as "$.path: message" lines; empty when valid.
+func validateWith(schema *jsonschema.Schema, args json.RawMessage) []string {
 	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(args))
 	if err != nil {
 		return []string{"$: not valid JSON: " + err.Error()}
 	}
-	err = s.schema.Validate(inst)
+	err = schema.Validate(inst)
 	if err == nil {
 		return nil
 	}
