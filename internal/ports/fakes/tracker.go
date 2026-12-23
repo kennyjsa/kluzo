@@ -263,6 +263,20 @@ func (t *Tracker) AddLabels(_ context.Context, issueRef string, labels []string)
 	return nil
 }
 
+// LabelAs applies label to the issue the way a person does, recording actor
+// as who applied it (the other writes record Actor, the bot).
+func (t *Tracker) LabelAs(issueRef, label, actor string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	is, err := t.find(issueRef)
+	if err != nil {
+		return err
+	}
+	t.addLabel(is, label)
+	t.events[len(t.events)-1].change.Actor = actor
+	return nil
+}
+
 // Comment implements ports.Tracker.
 func (t *Tracker) Comment(_ context.Context, issueRef, body, idemKey string) (ports.CommentRef, error) {
 	t.mu.Lock()

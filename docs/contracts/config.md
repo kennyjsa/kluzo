@@ -32,6 +32,7 @@ tracker:
     # installation_id do App: descoberto pela API
   poll_interval: 30s
   operators: [kennyjsa]        # quem pode aprovar e usar /kluzo pelo tracker
+  # Labels que decidem uma proposta pelo tracker, aplicadas por quem está em operators: kluzo/approve-<id curto> e kluzo/reject-<id curto> (os 8 últimos caracteres do id da proposta, que o comentário da issue mostra). A de quem não é operador é ignorada e registrada no log.
 
 branches:
   main: main
