@@ -32,6 +32,7 @@ O token da sandbox precisa das permissões do bot ([integrations.md](architectur
 | Comando | O que faz |
 |---|---|
 | `make build` | Compila a web (se existir) e o binário em `bin/kluzo` |
+| `make eval` | A/B do mapa de código num conjunto de nós de referência (`SET`, `OUT`, `ARGS=--prepare`); ver [code-map-ab](research/code-map-ab.md) |
 | `make test` | Testes unitários (`go test ./...`), sem rede e sem LLM |
 | `make lint` | `golangci-lint run` e `go vet` |
 | `make arch` | Teste de regras de dependência (`internal/archtest`) |
@@ -51,6 +52,7 @@ kluzo plan <título> [--ref n]    # cria o workspace, aguardando aprovação
 kluzo approve <título> [--by l]  # aprova (um dos tracker.operators); o plano vai em commit na branch da milestone
 kluzo run <título>               # executa até o PR milestone → main ser mergeado (por você)
 kluzo status <título> [--json] [--follow]
+kluzo eval <conjunto> --out <dir> [--prepare] [--json]   # A/B do mapa de código: prepara os dois braços ou compara os journals
 kluzo pause|resume <título>
 kluzo proposal list|approve <id>|reject <id>
 kluzo node retry|unblock|cancel <issue>

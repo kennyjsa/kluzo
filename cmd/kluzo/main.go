@@ -277,6 +277,27 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(reportCmd)
 
+	evalCmd := &cobra.Command{
+		Use: "eval <set>", Short: "A/B of the code map on a set of reference nodes: prepare the two arms, then compare them", Args: args(1),
+	}
+	evalOut := evalCmd.Flags().String("out", "eval", "directory with one checkout per arm (<out>/baseline and <out>/indexed)")
+	evalPrepare := evalCmd.Flags().Bool("prepare", false, "check out the base of the set once per arm, with its code_map.adapter, instead of comparing")
+	evalJSON := evalCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	evalCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		out, err := app.Eval{Host: host()}.Execute(cmd.Context(), app.EvalInput{ConfigDir: *dir, Set: a[0], Out: *evalOut, Prepare: *evalPrepare})
+		if err != nil {
+			return err
+		}
+		if *evalJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
+		printEval(stdout, out)
+		return nil
+	}
+	root.AddCommand(evalCmd)
+
 	pause := &cobra.Command{
 		Use: "pause <milestone>", Short: "pause the milestone: no new session, gate or integration", Args: args(1),
 	}
@@ -600,6 +621,43 @@ func printStatus(w io.Writer, s app.StatusOutput) {
 	}
 	for _, f := range s.Failed {
 		printf(w, "%s  %-18s %s\n", f.ID, f.Kind, f.LastError)
+	}
+}
+
+// printEval prints the arms prepared, or the A/B per node and in total.
+func printEval(w io.Writer, o app.EvalOutput) {
+	for _, a := range o.Prepared {
+		printf(w, "%-8s %s  code_map.adapter: %s  milestone: %s\n", a.Arm, a.Dir, a.Adapter, a.Milestone)
+	}
+	if o.Comparison == nil {
+		return
+	}
+	printf(w, "%-34s %-8s %9s %6s %12s %6s %8s %s\n", "node", "arm", "cost US$", "turns", "cache read", "tools", "time", "review")
+	row := func(name, arm string, m app.EvalMetrics, passed string) {
+		printf(w, "%-34s %-8s %9.2f %6d %12d %6d %8s %s\n", name, arm, m.CostUSD, m.Turns, m.CacheReadTokens, m.ToolCalls, time.Duration(m.Seconds)*time.Second, passed)
+	}
+	for _, n := range o.Comparison.Nodes {
+		name := fmt.Sprintf("#%s %s", n.Issue, n.Title)
+		if len(name) > 34 {
+			name = name[:31] + "..."
+		}
+		for _, arm := range []struct {
+			name string
+			m    *app.EvalMetrics
+		}{{app.ArmBaseline, n.Baseline}, {app.ArmIndexed, n.Indexed}} {
+			if arm.m == nil {
+				printf(w, "%-34s %-8s n/d\n", name, arm.name)
+			} else {
+				row(name, arm.name, *arm.m, map[bool]string{true: "passed", false: "not passed"}[arm.m.Passed])
+			}
+			name = ""
+		}
+	}
+	for _, t := range []struct {
+		arm string
+		app.EvalTotal
+	}{{app.ArmBaseline, o.Comparison.BaselineTotal}, {app.ArmIndexed, o.Comparison.IndexedTotal}} {
+		row("total", t.arm, t.EvalMetrics, fmt.Sprintf("%d of %d passed", t.PassedNodes, t.Nodes))
 	}
 }
 

@@ -129,7 +129,9 @@
         },
         "cache_rate": 0.5763888888888888
       },
-      "rework_cost_usd": 0.5
+      "rework_cost_usd": 0.5,
+      "turns": 17,
+      "tool_calls": 7
     },
     {
       "issue": "2",
@@ -186,7 +188,9 @@
         "tokens": null,
         "cache_rate": null
       },
-      "rework_cost_usd": 0
+      "rework_cost_usd": 0,
+      "turns": 0,
+      "tool_calls": 0
     },
     {
       "issue": "3",
@@ -228,7 +232,9 @@
         "tokens": null,
         "cache_rate": null
       },
-      "rework_cost_usd": 0
+      "rework_cost_usd": 0,
+      "turns": 0,
+      "tool_calls": 0
     }
   ],
   "gates": [
