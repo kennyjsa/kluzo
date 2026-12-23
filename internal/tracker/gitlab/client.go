@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,8 @@ const (
 	defaultBaseURL     = "https://gitlab.com"
 	defaultMaxWait     = 15 * time.Minute
 	defaultHTTPTimeout = 30 * time.Second
+	defaultCITimeout   = 30 * time.Minute
+	defaultCIInterval  = 30 * time.Second
 )
 
 // Options configure New. Only Project and Token are required.
@@ -47,6 +50,12 @@ type Options struct {
 	// limit before returning the refusal. Zero means 15 minutes.
 	MaxRateLimitWait time.Duration
 	Logger           *slog.Logger
+	// CITimeout is the longest WaitChecks waits for the checks of a commit to
+	// settle. Zero means 30 minutes.
+	CITimeout time.Duration
+	// CIPollInterval is the pause between two reads of the checks. Zero means
+	// 30 seconds.
+	CIPollInterval time.Duration
 }
 
 // Adapter reads one GitLab project.
@@ -55,6 +64,11 @@ type Adapter struct {
 	root     string // https://host/api/v4/projects/<escaped project>
 	token    string
 	redactor *redact.Redactor
+
+	clock      clock.Clock
+	sleep      func(ctx context.Context, d time.Duration) error
+	ciTimeout  time.Duration
+	ciInterval time.Duration
 }
 
 // New builds the adapter. It makes no request.
@@ -99,6 +113,10 @@ func New(opts Options) (*Adapter, error) {
 		root:     u.String() + "/api/v4/projects/" + url.PathEscape(opts.Project),
 		token:    opts.Token,
 		redactor: redact.New(opts.Token),
+
+		clock: limiter.clock, sleep: limiter.sleep,
+		ciTimeout:  cmp.Or(opts.CITimeout, defaultCITimeout),
+		ciInterval: cmp.Or(opts.CIPollInterval, defaultCIInterval),
 	}, nil
 }
 

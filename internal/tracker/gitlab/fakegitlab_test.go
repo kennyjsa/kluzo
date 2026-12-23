@@ -79,11 +79,14 @@ type fakeGitLab struct {
 	taken    string // a branch someone else creates just before our creation: it answers 400
 	racing   bool   // the next MR creation finds one opened meanwhile and answers 409
 	commits  int
+
+	statuses  map[string][]fakeStatus   // by sha: the latest status of every job
+	pipelines map[string][]fakePipeline // by sha, oldest first
 }
 
 func newFakeGitLab(t *testing.T) *fakeGitLab {
 	t.Helper()
-	f := &fakeGitLab{links: map[int][]fakeLink{}, notes: map[int][]fakeNote{}, premium: true, branches: map[string]string{"main": fakeSHA(0)}}
+	f := &fakeGitLab{links: map[int][]fakeLink{}, notes: map[int][]fakeNote{}, premium: true, branches: map[string]string{"main": fakeSHA(0)}, statuses: map[string][]fakeStatus{}, pipelines: map[string][]fakePipeline{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -199,6 +202,17 @@ func (f *fakeGitLab) serve(w http.ResponseWriter, r *http.Request) {
 			iid, _ := strconv.Atoi(parts[1])
 			page(w, r, f.links[iid])
 		}
+	case len(parts) == 4 && parts[0] == "repository" && parts[1] == "commits" && parts[3] == "statuses":
+		page(w, r, f.statuses[parts[2]])
+	case path == "/pipelines":
+		var out []fakePipeline
+		for _, p := range slices.Backward(f.pipelines[r.URL.Query().Get("sha")]) { // newest first
+			out = append(out, p)
+		}
+		if n, _ := strconv.Atoi(r.URL.Query().Get("per_page")); n > 0 && len(out) > n {
+			out = out[:n]
+		}
+		reply(w, out)
 	case strings.HasPrefix(path, "/repository/branches"):
 		f.serveBranches(w, r, strings.TrimPrefix(path, "/repository/branches"))
 	case path == "/merge_requests" || len(parts) == 2 && parts[0] == "merge_requests":
