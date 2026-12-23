@@ -54,6 +54,9 @@ const (
 	// EventQuestionAsked records a kluzo_ask escalation: the question, kept
 	// for the answer that comes with a comment on the issue.
 	EventQuestionAsked = "question.asked"
+	// EventQuestionAnswered records the answer of a person to a question,
+	// from the CLI or from a comment on the issue.
+	EventQuestionAnswered = "question.answered"
 	// EventDecisionRecorded records a kluzo_decision: a choice an agent took
 	// under ambiguity, without stopping.
 	EventDecisionRecorded = "decision.recorded"
@@ -163,6 +166,13 @@ type DecisionRecorded struct {
 	Author     string `json:"author"`
 	Title      string `json:"title"`
 	Rationale  string `json:"rationale"`
+}
+
+// QuestionAnswered is the payload of question.answered: who answered and what.
+type QuestionAnswered struct {
+	QuestionID string `json:"question_id"`
+	By         string `json:"by"`
+	Answer     string `json:"answer"`
 }
 
 // Snippet is a quoted range of a file of the worktree: lines Start to End,

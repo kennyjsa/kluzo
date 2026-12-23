@@ -350,7 +350,7 @@ func (s *Supervisor) play(ctx context.Context, sessionID string, n store.NodeRow
 		return ports.Result{}, nil, err
 	}
 	ms, err := s.d.MCP.Open(mcp.SessionSpec{
-		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID), Decide: s.decider(n.ID, sessionID, role.Name),
+		Context: wc, Changes: s.changes(n, role, cmp.Or(done.Base, r.Base)), ID: sessionID, Workspace: s.cfg.Workspace, Node: n.ID, Role: role.Name, Tools: role.MCP, Schema: schema, Check: check, Code: s.codeMapper(), Propose: s.proposer(n.ID, sessionID), Ask: s.asker(n, sessionID), Decide: s.decider(n.ID, sessionID, role.Name), Answers: s.answers(n.ID),
 		Guard: guard.Policy{Workdir: wt, ProtectedPaths: cfg.ProtectedPaths, SecretPaths: cfg.SecretPaths},
 	})
 	if err != nil {
@@ -805,8 +805,8 @@ func (s *Supervisor) promptInput(ctx context.Context, n store.NodeRow, r core.Ru
 	// Back for review findings, red gates, a failed integration: the findings stay in the
 	// task until the reviewer judges them, because the coverage asks for an
 	// answer to each.
-	if st.Role == core.RoleImplementer && (r.Rejected || len(r.GateFailures) > 0 || r.Integration != nil || r.Note != nil) {
-		t.Why = &prompt.Why{}
+	if st.Role == core.RoleImplementer && (r.Rejected || len(r.GateFailures) > 0 || r.Integration != nil || r.Note != nil || len(r.Answers) > 0) {
+		t.Why = &prompt.Why{Answers: r.Answers}
 		if r.Rejected {
 			t.Why.Review = &prompt.ReviewCause{Findings: r.Findings.Open()}
 		}

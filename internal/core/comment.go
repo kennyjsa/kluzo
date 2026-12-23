@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 )
@@ -40,6 +41,27 @@ func TransitionComment(from NodeState, to Node, ev NodeEvent, detail string) str
 	return line
 }
 
+// AnswerMarker starts the comment on the issue that answers a question.
+const AnswerMarker = "/kluzo answer"
+
+// ParseAnswer reads a comment that answers a question: it starts with
+// AnswerMarker, then the question id, then the answer.
+func ParseAnswer(body string) (id, text string, ok bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(body), AnswerMarker)
+	if !ok {
+		return "", "", false
+	}
+	rest = strings.TrimSpace(rest)
+	id, text = rest, ""
+	if i := strings.IndexFunc(rest, unicode.IsSpace); i >= 0 {
+		id, text = rest[:i], strings.TrimSpace(rest[i:])
+	}
+	if id == "" || text == "" {
+		return "", "", false
+	}
+	return id, text, true
+}
+
 // QuestionComment is the comment posted on the issue for a kluzo_ask
 // escalation: the question, why it is asked, the options, the quoted code
 // (redacted by the session) and how to answer.
@@ -63,6 +85,6 @@ func QuestionComment(q contracts.QuestionAsked) string {
 		}
 		fmt.Fprintf(&b, "\n**Code:** `%s` lines %d-%d\n\n%s\n%s\n%s\n", sn.File, sn.Start, sn.End, fence, sn.Text, fence)
 	}
-	fmt.Fprintf(&b, "\n**How to answer:** reply to this issue with a comment that starts with `/kluzo answer %s` followed by your answer.", q.QuestionID)
+	fmt.Fprintf(&b, "\n**How to answer:** reply to this issue with a comment that starts with `%s %s` followed by your answer.", AnswerMarker, q.QuestionID)
 	return b.String()
 }

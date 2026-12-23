@@ -22,3 +22,23 @@ func TestQuestionComment(t *testing.T) {
 		t.Errorf("a bare question has no options, code or block:\n%s", bare)
 	}
 }
+
+// AC2: the marker, the question id and the answer are read from a comment.
+func TestParseAnswer(t *testing.T) {
+	for _, c := range []struct {
+		body, id, text string
+		ok             bool
+	}{
+		{"/kluzo answer qs_1 Yes, they can.", "qs_1", "Yes, they can.", true},
+		{"  /kluzo answer qs_1\nline one\nline two\n", "qs_1", "line one\nline two", true},
+		{"/kluzo answer qs_1", "", "", false},
+		{"/kluzo answer", "", "", false},
+		{"please /kluzo answer qs_1 yes", "", "", false},
+		{"/kluzo approve pp_1", "", "", false},
+	} {
+		id, text, ok := ParseAnswer(c.body)
+		if id != c.id || text != c.text || ok != c.ok {
+			t.Errorf("ParseAnswer(%q) = %q, %q, %v", c.body, id, text, ok)
+		}
+	}
+}

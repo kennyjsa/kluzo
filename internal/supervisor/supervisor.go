@@ -117,6 +117,10 @@ type Supervisor struct {
 	flow core.Flow
 	// polled is when the merge on main was last observed.
 	polled time.Time
+	// answersPolled is when the comments of the questions were last read, and
+	// cursors the last comment read of each issue.
+	answersPolled time.Time
+	cursors       map[string]string
 	// impasse is the body of the last impasse notified; empty when none.
 	impasse string
 
@@ -267,6 +271,11 @@ func (s *Supervisor) Step(ctx context.Context) (bool, error) {
 	w := snap.Workspace
 	if trigger, ok := core.MilestoneTrigger(w.State, w.Milestone); ok {
 		return true, s.moveWorkspace(ctx, trigger)
+	}
+	if w.State.Active() {
+		if answered, err := s.watchAnswers(ctx); answered || err != nil {
+			return answered, err
+		}
 	}
 	work := core.WorkOf(w.State, w.Milestone, w.PauseReason)
 	var busy bool

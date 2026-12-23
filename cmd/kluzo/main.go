@@ -386,6 +386,18 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(proposal)
 
+	answer := &cobra.Command{Use: "answer <question_id> <text>", Short: "answer a question of an agent: a blocked node goes on with the answer", Args: args(2)}
+	answerBy := byFlag(answer)
+	answer.RunE = func(cmd *cobra.Command, a []string) error {
+		in := app.AnswerQuestionInput{ConfigDir: *dir, ID: a[0], Answer: a[1], By: *answerBy}
+		if err := (app.AnswerQuestion{Host: host()}).Execute(cmd.Context(), in); err != nil {
+			return err
+		}
+		printf(stdout, "question %s answered; kluzo run carries it out\n", a[0])
+		return nil
+	}
+	root.AddCommand(answer)
+
 	node := &cobra.Command{Use: "node", Short: "take a node out of blocked, or cancel it", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
 	for _, n := range []struct {
 		use, short string
