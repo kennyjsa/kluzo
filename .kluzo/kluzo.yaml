@@ -72,7 +72,7 @@ milestone_gates:
 secret_paths: [".env", ".env.*"]    # file tools may not read these (the shell can: a known limit)
 
 scheduler:
-  max_parallel: 2                   # ADR 0028
+  max_parallel: 4                   # ADR 0028; Kenny (22/12): 4 a partir da v0.2-k
 
 caches: [go]                        # ADR 0025
 

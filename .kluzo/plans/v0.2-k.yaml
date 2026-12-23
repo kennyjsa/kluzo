@@ -1,0 +1,83 @@
+version: 1
+plan_version: 1
+milestone: v0.2-k
+
+# Itens 8 e 9 da v0.2: adaptador GitLab e contexto externo (PO, 22/12). Última fatia da v0.2.
+# Kenny (22/12): menos fatias e mais cheias; primeira fatia com max_parallel 4 (kluzo.yaml).
+# Duas cadeias independentes: GitLab (#101 -> #102/#103 -> #104 -> #105) e contexto (#106 -> #107 -> #108).
+# Regra do PO: US$ 1,5 por nó planejado. 8 nós = US$ 12. Teto 3 nos nós de base de cada cadeia.
+# Critérios só testáveis dentro do nó (lição da #62): sem medição numa rodada real.
+budget:
+  usd: 12
+
+tag: v0.2.0-k
+tag_message: "v0.2-k: GitLab e contexto externo"
+
+nodes:
+  - issue: 101
+    title: 'GitLab tracker adapter: read milestones, issues, labels and dependencies'
+    areas: [tracker-gitlab, platform]
+    budget: { usd: 3 }
+    acceptance:
+      - 'leitura de milestone, issues da milestone, labels e corpo, com paginação e limite de taxa.'
+      - 'dependências pelos links `blocks` (Premium) ou pela linha `Depende de:` na descrição (Free), com o mesmo resultado do adaptador GitHub.'
+      - 'a suíte `contracttest` de leitura passa contra um fake HTTP do GitLab (sem rede nos testes).'
+  - issue: 102
+    title: 'GitLab tracker adapter: comments, labels and state writes'
+    areas: [tracker-gitlab]
+    blocks_on: [101]
+    acceptance:
+      - '`Comment` idempotente por idemKey (marcador oculto, como no GitHub), `CommentsSince` com cursor, troca de labels `orch/*`.'
+      - 'segredos e tokens nunca aparecem em erros nem em log (mesmo teste de redação do GitHub).'
+      - 'a suíte `contracttest` de escrita passa contra o fake.'
+  - issue: 103
+    title: 'GitLab SCM: branches, merge requests, merge and tags'
+    areas: [gitops, platform]
+    blocks_on: [101]
+    budget: { usd: 3 }
+    acceptance:
+      - 'criar MR da branch do nó para a da milestone e da milestone para a principal, com título e corpo do Kluzo; merge com o método configurado.'
+      - 'tag anotada no fechamento e limpeza das branches, como no GitHub.'
+      - 'testes contra o fake, incluindo MR já existente (idempotência) e conflito.'
+  - issue: 104
+    title: 'GitLab CI: read pipeline status for the milestone gates'
+    areas: [gates]
+    blocks_on: [103]
+    acceptance:
+      - 'status do pipeline do MR e do commit (`success`, `failed`, `running`, `canceled`, `skipped`) mapeado para o mesmo contrato do GitHub.'
+      - 'espera com tempo limite configurável e sem polling agressivo (respeita limite de taxa).'
+      - 'testes contra o fake para cada estado.'
+  - issue: 105
+    title: 'Select the GitLab adapter in kluzo.yaml and check it in doctor'
+    areas: [app, config]
+    blocks_on: [102, 103, 104]
+    acceptance:
+      - '`tracker.kind: gitlab` (com `base_url` para instância própria) seleciona o adaptador; o parser estrito recusa campo desconhecido; documentado em `docs/contracts/config.md`.'
+      - '`kluzo doctor` confere o token (escopos mínimos), o projeto e as labels `orch/*`, sem imprimir o token.'
+      - '`kluzo init` gera o bloco do GitLab quando pedido.'
+      - 'testes de config e golden do doctor.'
+  - issue: 106
+    title: 'Materialize external context into the workspace'
+    areas: [config, gitops]
+    budget: { usd: 3 }
+    acceptance:
+      - '`context:` no `kluzo.yaml` aceita repositórios (URL + commit fixo) e pastas do projeto; o parser recusa commit que não seja SHA completo.'
+      - 'no `plan`, cada item é copiado congelado para o workspace (repo no commit fixo, pasta como cópia), com hash registrado no journal.'
+      - 'testes com repositório git local e pasta temporária.'
+  - issue: 107
+    title: 'Hand the external context to the session as extra read-only directories'
+    areas: [supervisor, runtime-claudecode]
+    blocks_on: [106]
+    budget: { usd: 3 }
+    acceptance:
+      - 'as cópias do `context:` entram na sessão como diretório adicional do harness (Claude Code `--add-dir`) e aparecem no `Focus` da tarefa com a nota de cada uma.'
+      - 'o manifesto do prompt mostra o tamanho do que entrou.'
+      - 'teste no supervisor com o fake do runtime conferindo os diretórios passados.'
+  - issue: 108
+    title: 'Block writes to the external context and ignore it in the diff check'
+    areas: [supervisor, core]
+    blocks_on: [107]
+    acceptance:
+      - 'escrita (Edit/Write/Bash que altera) dentro das pastas de contexto é negada pelo hook e gera `guard.denied` com a regra `context_readonly`.'
+      - 'a conferência do diff do nó ignora essas pastas.'
+      - 'testes do hook e da conferência do diff.'
