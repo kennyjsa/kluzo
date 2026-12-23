@@ -132,7 +132,7 @@ func TestPersonDecisionsRespectTheSlotAndTheQueue(t *testing.T) {
 func testJournal(t *testing.T) (*config.Project, *store.DB, *ids.Generator, *clock.Manual) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), ".kluzo")
-	if _, err := config.Init(dir); err != nil {
+	if _, err := config.Init(dir, "github"); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(filepath.Join(dir, "kluzo.yaml"))

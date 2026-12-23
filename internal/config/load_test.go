@@ -147,7 +147,7 @@ func TestInit(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "my-app")
 	dir := filepath.Join(root, ".kluzo")
 
-	files, err := Init(dir)
+	files, err := Init(dir, "github")
 	if err != nil {
 		t.Fatalf("Init: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestInit(t *testing.T) {
 	if err := os.WriteFile(custom, []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Init(dir); !errors.Is(err, ErrExists) {
+	if _, err := Init(dir, "github"); !errors.Is(err, ErrExists) {
 		t.Errorf("second Init error = %v, want ErrExists", err)
 	}
 	if data, _ := os.ReadFile(custom); string(data) != "mine" {
@@ -217,7 +217,7 @@ func TestInitProjectName(t *testing.T) {
 	}
 	// A name with YAML metacharacters must still produce a loadable file.
 	dir := filepath.Join(t.TempDir(), `we"ird: name`, ".kluzo")
-	if _, err := Init(dir); err != nil {
+	if _, err := Init(dir, "github"); err != nil {
 		t.Fatal(err)
 	}
 	p, err := Load(dir)
@@ -275,7 +275,7 @@ func TestParseConfig(t *testing.T) {
 // still gets it, Init does not copy it, and a project file of its own wins.
 func TestBuiltinRouterRole(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "my-app", ".kluzo")
-	files, err := Init(dir)
+	files, err := Init(dir, "github")
 	if err != nil {
 		t.Fatal(err)
 	}

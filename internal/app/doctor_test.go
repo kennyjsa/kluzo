@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,13 +15,14 @@ import (
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 	"github.com/kennyjsa/kluzo/internal/tracker/github"
+	"github.com/kennyjsa/kluzo/internal/tracker/gitlab"
 )
 
 // doctorConfig writes a valid .kluzo/ and returns its directory and kluzo.yaml.
 func doctorConfig(t *testing.T) (dir, cfg string, raw []byte) {
 	t.Helper()
 	dir = filepath.Join(t.TempDir(), ".kluzo")
-	if _, err := config.Init(dir); err != nil {
+	if _, err := config.Init(dir, "github"); err != nil {
 		t.Fatal(err)
 	}
 	cfg = filepath.Join(dir, "kluzo.yaml")
@@ -292,5 +294,87 @@ func TestDoctorOpenCode(t *testing.T) {
 	}
 	if len(checked) != 2 || checked[0] != config.ClaudeCode || checked[1] != config.OpenCode {
 		t.Errorf("harnesses checked = %v", checked)
+	}
+}
+
+var updateDoctorGolden = flag.Bool("update-doctor-golden", false, "rewrite testdata/doctor-gitlab.golden.txt")
+
+// render prints the sections of a doctor output, one line each.
+func (o DoctorOutput) render() string {
+	var b strings.Builder
+	for _, s := range []struct {
+		name  string
+		lines []string
+	}{{"invalid", o.Invalid}, {"problems", o.Problems}, {"refused", o.Refused}, {"warnings", o.Warnings}, {"passed", o.Passed}} {
+		for _, l := range s.lines {
+			b.WriteString(s.name + ": " + l + "\n")
+		}
+	}
+	return b.String()
+}
+
+// The doctor of a GitLab project checks the token, its scopes, the project and
+// the orch/* labels, and never prints the token (golden).
+func TestDoctorGitLabGolden(t *testing.T) {
+	dir, cfg, raw := doctorConfig(t)
+	gl := strings.NewReplacer("kind: github   ", "kind: gitlab   ", "acme/demo", "acme/team/demo",
+		"    kind: github_app                # github_app | token\n    app_id_env: KLUZO_GH_APP_ID\n    key_file_env: KLUZO_GH_APP_KEY\n", "    kind: token\n",
+		"  poll_interval", "  base_url: https://gitlab.example.com\n  poll_interval").Replace(string(raw))
+	if err := os.WriteFile(cfg, []byte(gl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const token = "glpat-secret-value"
+	env := []string{"HOME=" + t.TempDir(), "KLUZO_GL_TOKEN=" + token}
+	none := func(context.Context, string, string) ([]string, error) { return nil, nil }
+	var seen config.Tracker
+	run := func(c gitlab.Check, err error) DoctorOutput {
+		d := greenDoctor(t, env, none)
+		d.Host.Connect = func(context.Context, *config.Project, []string) (Integrations, error) {
+			t.Error("a GitLab project must not go through Connect")
+			return Integrations{}, nil
+		}
+		d.GitLab = func(_ context.Context, tr config.Tracker, _ []string) (gitlab.Check, error) {
+			seen = tr
+			return c, err
+		}
+		out, derr := d.Execute(context.Background(), DoctorInput{Dir: dir})
+		if derr != nil {
+			t.Fatal(derr)
+		}
+		return out
+	}
+	green := run(gitlab.Check{User: "kluzo-bot", Project: "acme/team/demo", ScopesVerified: true}, nil)
+	if !green.OK() || seen.Kind != "gitlab" || seen.BaseURL != "https://gitlab.example.com" {
+		t.Fatalf("green: %+v, tracker %+v", green, seen)
+	}
+	weak := run(gitlab.Check{User: "kluzo-bot", Project: "acme/team/demo", ScopesVerified: true,
+		MissingScopes: []string{"write_repository"}, MissingLabels: []string{"orch/ready", "orch/done"}}, nil)
+	unknown := run(gitlab.Check{User: "kluzo-bot", Project: "acme/team/demo"}, nil)
+	refused := run(gitlab.Check{}, errors.New("KLUZO_GL_TOKEN: gitlab auth: token is empty"))
+	if weak.OK() || !unknown.OK() || refused.OK() {
+		t.Fatalf("weak %v, unknown %v, refused %v", weak.OK(), unknown.OK(), refused.OK())
+	}
+	var got strings.Builder
+	for _, c := range []struct {
+		name string
+		out  DoctorOutput
+	}{{"green", green}, {"weak", weak}, {"scopes unknown", unknown}, {"refused", refused}} {
+		got.WriteString("== " + c.name + "\n" + c.out.render())
+	}
+	if strings.Contains(got.String(), token) {
+		t.Fatal("the token is in the output of the doctor")
+	}
+	golden := filepath.Join("testdata", "doctor-gitlab.golden.txt")
+	if *updateDoctorGolden {
+		if err := os.WriteFile(golden, []byte(got.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != string(want) {
+		t.Errorf("doctor output differs from %s (run with -update-doctor-golden):\n%s", golden, got.String())
 	}
 }

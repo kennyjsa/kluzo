@@ -23,7 +23,8 @@ project:
 
 tracker:
   kind: github                 # github | gitlab
-  repo: kennyjsa/kluzo         # GitLab: grupo/projeto
+  repo: kennyjsa/kluzo         # GitLab: grupo/projeto (ou grupo/subgrupo/projeto)
+  # base_url: https://gitlab.example.com   # só com kind: gitlab; instância própria (padrão: gitlab.com)
   auth:
     kind: github_app           # github_app | token
     app_id_env: KLUZO_GH_APP_ID
@@ -262,6 +263,12 @@ Em `kluzo.yaml` (gerais) e no frontmatter do papel: lista de `{path, note?}`, le
 - Caminho vazio, absoluto, com segmento `..` ou com glob inválido é erro, com arquivo, linha e chave (`references[1].path`), no `kluzo plan`, no `kluzo roles check` e no `doctor`.
 - Só o `kluzo plan` confere a existência: cada `path` precisa casar com algo no commit de base (a ponta da `main` de onde sai a branch da milestone), senão é erro com arquivo, linha e chave. O `doctor` não tem commit de base e valida só a forma.
 - A ordem do `Focus` é a das listas: primeiro as de `kluzo.yaml`, depois as do papel da sessão.
+
+### `tracker` com GitLab
+
+`tracker.kind: gitlab` seleciona o adaptador do GitLab. O `repo` é o caminho do projeto (`grupo/projeto`, com subgrupos se houver). `base_url` aponta para uma instância própria (`https://gitlab.exemplo.com`, `http` ou `https`, sem query nem fragmento) e só vale com `kind: gitlab`; vazio é o gitlab.com. A autenticação é sempre `auth.kind: token` (o padrão), lido de `token_env` (padrão `KLUZO_GL_TOKEN`); `github_app` com GitLab é erro. Como o resto do arquivo, o parser é estrito: campo desconhecido é erro com arquivo, linha e chave.
+
+O token precisa dos escopos `api` e `write_repository`. O `kluzo doctor` confere o usuário do token, os escopos (pelo `personal_access_tokens/self`; uma instância que não os informa gera aviso), o projeto e as labels `orch/*` (as que faltam são aviso: o GitLab as cria no primeiro uso). O token nunca é impresso. `kluzo init --tracker gitlab` gera o bloco `tracker` já no formato do GitLab (`github` é o padrão).
 
 Obrigatórias em `kluzo.yaml`: `version`, `project.name`, `tracker.kind` e `tracker.repo`. `tracker.auth` só é exigido pelos comandos que falam com o tracker (`doctor`, `run`). Um papel sem harness ou modelo efetivo (nem nele, nem em `defaults`) é erro no papel.
 

@@ -52,6 +52,7 @@ type Options struct {
 // Adapter reads one GitLab project.
 type Adapter struct {
 	http     *http.Client
+	api      string // https://host/api/v4
 	root     string // https://host/api/v4/projects/<escaped project>
 	token    string
 	redactor *redact.Redactor
@@ -96,6 +97,7 @@ func New(opts Options) (*Adapter, error) {
 	}
 	return &Adapter{
 		http:     &http.Client{Transport: limiter, Timeout: client.Timeout},
+		api:      u.String() + "/api/v4",
 		root:     u.String() + "/api/v4/projects/" + url.PathEscape(opts.Project),
 		token:    opts.Token,
 		redactor: redact.New(opts.Token),
@@ -132,11 +134,16 @@ func (a *Adapter) send(ctx context.Context, method, path string, in, out any) er
 }
 
 func (a *Adapter) do(ctx context.Context, method, path string, payload []byte, out any) (next int, err error) {
+	return a.doURL(ctx, method, a.root+path, payload, out)
+}
+
+// doURL is do for a full URL, for the few endpoints outside the project.
+func (a *Adapter) doURL(ctx context.Context, method, target string, payload []byte, out any) (next int, err error) {
 	var reader io.Reader
 	if payload != nil {
 		reader = bytes.NewReader(payload)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.root+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return 0, err
 	}
@@ -158,7 +165,7 @@ func (a *Adapter) do(ctx context.Context, method, path string, payload []byte, o
 		return 0, &apiError{Status: resp.StatusCode, Message: strings.TrimSpace(string(body))}
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return 0, fmt.Errorf("decode %s: %w", path, err)
+		return 0, fmt.Errorf("decode %s: %w", target, err)
 	}
 	next, _ = strconv.Atoi(resp.Header.Get("X-Next-Page"))
 	return next, nil

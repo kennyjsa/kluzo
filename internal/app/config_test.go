@@ -12,7 +12,7 @@ func TestCheckRoles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), DefaultConfigDir)
 	ctx := context.Background()
 
-	if _, err := (InitConfig{}).Execute(ctx, InitConfigInput{Dir: dir}); err != nil {
+	if _, err := (InitConfig{}).Execute(ctx, InitConfigInput{Dir: dir, Tracker: "github"}); err != nil {
 		t.Fatalf("InitConfig: %v", err)
 	}
 	out, err := (CheckRoles{}).Execute(ctx, CheckRolesInput{Dir: dir})
@@ -33,7 +33,7 @@ func TestCheckRoles(t *testing.T) {
 func TestCheckRolesReportsFlowErrors(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), DefaultConfigDir)
 	ctx := context.Background()
-	if _, err := (InitConfig{}).Execute(ctx, InitConfigInput{Dir: dir}); err != nil {
+	if _, err := (InitConfig{}).Execute(ctx, InitConfigInput{Dir: dir, Tracker: "github"}); err != nil {
 		t.Fatalf("InitConfig: %v", err)
 	}
 	flow := filepath.Join(dir, "flows", "broken.yaml")
