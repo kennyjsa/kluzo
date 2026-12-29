@@ -70,7 +70,8 @@ func (s *Supervisor) moveWorkspace(ctx context.Context, trigger core.WorkspaceTr
 // ensureMilestone creates or adopts the milestone branch, locally and on the
 // remote: a branch on the remote is adopted (fetched, or the local one
 // fast-forwarded); a branch only local is pushed; a branch on neither side is
-// created on the remote from main, through the SCM, and fetched.
+// created on the remote from main, or from the head of the base milestone the
+// workspace started from, through the SCM, and fetched.
 func (s *Supervisor) ensureMilestone(ctx context.Context) error {
 	b := s.cfg.Branch
 	_, err := s.d.SCM.BranchHead(ctx, b)
@@ -81,7 +82,11 @@ func (s *Supervisor) ensureMilestone(ctx context.Context) error {
 			return err
 		}
 		if !local {
-			if _, err := s.d.SCM.EnsureBranch(ctx, b, s.mainBranch()); err != nil {
+			from, err := s.branchOrigin(ctx)
+			if err != nil {
+				return err
+			}
+			if _, err := s.d.SCM.EnsureBranch(ctx, b, from); err != nil {
 				return err
 			}
 		}
@@ -92,6 +97,19 @@ func (s *Supervisor) ensureMilestone(ctx context.Context) error {
 		return err
 	}
 	return s.push(ctx, branchRef(b)+":"+branchRef(b))
+}
+
+// branchOrigin is what the milestone branch is created from: main, or the
+// commit that was the head of the base milestone when kluzo plan ran.
+func (s *Supervisor) branchOrigin(ctx context.Context) (string, error) {
+	c, err := s.d.DB.Created(ctx)
+	if err != nil {
+		return "", err
+	}
+	if c.Base != "" {
+		return c.BaseSHA, nil
+	}
+	return s.mainBranch(), nil
 }
 
 // closeMilestone runs tracker.close_milestone: the milestone of the tracker

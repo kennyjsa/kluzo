@@ -81,8 +81,11 @@ type envOpts struct {
 	dockerDown bool
 	// fromPlan creates the workspace as kluzo plan does, awaiting approval.
 	fromPlan bool
-	gates    func(repo, dir string) ports.Gates      // nil: the in-memory fake
-	host     func(context.Context) ([]string, error) // nil: a clean host
+	// base starts the milestone from the branch milestone/v0, one commit
+	// ahead of main, as base: v0 in the plan does (needs fromPlan).
+	base  bool
+	gates func(repo, dir string) ports.Gates      // nil: the in-memory fake
+	host  func(context.Context) ([]string, error) // nil: a clean host
 	// prepare changes the repository before the supervisor loads it.
 	prepare func(repo string)
 	// tag and tagMessage are the tag of the plan ("": none).
@@ -106,6 +109,23 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 	if o.prepare != nil {
 		o.prepare(repo)
 	}
+	var created contracts.WorkspaceCreated
+	if o.base {
+		run := testGit(t)
+		run(repo, "checkout", "-q", "-b", "milestone/v0")
+		if err := os.WriteFile(filepath.Join(repo, "BASE.md"), []byte("base\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run(repo, "add", "-A")
+		run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+		out, err := gitRun(repo, "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		created = contracts.WorkspaceCreated{Base: "v0", BaseSHA: strings.TrimSpace(out)}
+		run(repo, "checkout", "-q", "main")
+		run(repo, "branch", "-D", "milestone/v1") // created from the base
+	}
 	scm := newRemote(t, dir)
 	budget := o.budget
 	db := openDB(t, filepath.Join(dir, "state.db"))
@@ -120,7 +140,7 @@ func newEnvWith(t *testing.T, o envOpts, steps ...step) *env {
 	e := &env{t: t, dir: dir, repo: repo, db: db, clock: clk, tracker: tracker, gates: fakes.NewGates(), notifier: &fakes.Notifier{}, scm: scm, docker: newFakeDocker(t),
 		runtime: &script{t: t, repo: repo, steps: steps, refs: map[string]bool{}}, issue: issue.Ref}
 	if o.fromPlan {
-		e.node = seedPlan(t, db, gen, clk, issue.Ref, budget)
+		e.node = seedPlan(t, db, gen, clk, issue.Ref, budget, created)
 	} else {
 		e.node = seed(t, db, gen, issue.Ref, budget)
 	}
@@ -308,11 +328,15 @@ func seed(t *testing.T, db *store.DB, gen *ids.Generator, issue string, budget i
 
 // seedPlan creates the workspace with one node as kluzo plan does, through
 // supervisor.CreateWorkspace, and returns the node id.
-func seedPlan(t *testing.T, db *store.DB, gen *ids.Generator, clk clock.Clock, issue string, budget int64) string {
+func seedPlan(t *testing.T, db *store.DB, gen *ids.Generator, clk clock.Clock, issue string, budget int64, c contracts.WorkspaceCreated) string {
 	t.Helper()
 	node, _ := gen.New(ids.Node, epoch)
+	c.ID, c.Branch, c.MilestoneRef = "ws_1", "milestone/v1", "1"
+	if c.BaseSHA == "" {
+		c.BaseSHA = "x"
+	}
 	err := supervisor.CreateWorkspace(context.Background(), db, gen, clk, supervisor.NewWorkspace{
-		Created: contracts.WorkspaceCreated{ID: "ws_1", Branch: "milestone/v1", BaseSHA: "x", MilestoneRef: "1"},
+		Created: c,
 		Nodes: []supervisor.NewNode{{ID: node, Added: contracts.NodeAdded{IssueRef: issue, Title: "Agenda API", Areas: []string{"agenda"},
 			Budget: contracts.NodeBudget{Attempts: 2, Minutes: 60, USDMicros: budget}}}},
 	})

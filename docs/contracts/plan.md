@@ -11,6 +11,7 @@ milestone: v2.0                 # título da milestone no tracker
 approved_by: kennyjsa
 approved_at: 2026-11-05T14:02:11.000Z
 profile: default
+base: v1.9                      # opcional: milestone de onde esta nasce (padrão: a main)
 
 tag: v2.0.0                     # opcional: tag anotada no merge commit da milestone na main
 tag_message: Agenda 2.0         # opcional: mensagem da tag (padrão: o nome da tag)
@@ -63,6 +64,7 @@ new_issues: []                  # issues criadas na aprovação, já com número
 ```
 
 Regras:
+- `base` é opcional; sem ele, a branch da milestone nasce da `main` do remoto, como sempre. Com ele, nasce da cabeça de `milestone/<base>` e o `workspace.created` registra a base (`base`, com `base_sha` sendo a cabeça dela). O `kluzo plan` recusa a base cujo workspace não exista nesta máquina ou não esteja em `ready_to_merge` ou `merged`, e a mensagem diz o estado atual. Depois que a base entra na `main`, a sincronização da `main` (ADR 0003) traz o merge para a milestone sem conflito, porque a história da base já está nela.
 - `tag` e `tag_message` são opcionais (`tag_message` exige `tag`). O `kluzo plan` valida que `tag` é um nome de tag git válido e que o remoto do tracker ainda não tem uma tag com esse nome; os dois casos são problema do plano.
 - **Fechamento:** ao detectar o merge da milestone na `main`, com `tag` no plano, o Kluzo cria a tag anotada no merge commit e a envia ao remoto, pelo git com o token do bot (efeito `git.tag_milestone`). Tag já existente no mesmo commit conta como feita; em outro commit é erro e notificação, sem sobrescrever. No mesmo momento, o `cleanup.workspace` apaga do remoto a branch da milestone e as branches de nó que restarem (só as do workspace; a do PR de plano fica); branch ausente conta como feita. Sem `tag`, só a limpeza acontece. Os dois efeitos são idempotentes pelo outbox e entram nos eventos `milestone.tagged` e `milestone.branches_deleted` e no `kluzo report`.
 - Todo nó tem ao menos um critério em `acceptance`. Os ids `AC1..n` seguem a ordem da lista e ficam estáveis enquanto o `plan_version` não mudar. Na v0.1, o plano escrito à mão copia os critérios da issue; a partir da v0.3, o planner os extrai.

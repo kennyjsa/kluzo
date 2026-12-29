@@ -19,6 +19,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/ports/fakes"
 	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
@@ -218,7 +219,7 @@ func TestPlanFindsTheMilestoneByTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote, _ := fakes.NewSCM("main").BranchHead(ctx, "main")
-	if created.BaseSHA != remote || created.MilestoneRef != e.milestone || created.Branch != "milestone/v0.1" {
+	if created.Base != "" || created.BaseSHA != remote || created.MilestoneRef != e.milestone || created.Branch != "milestone/v0.1" {
 		t.Errorf("workspace.created = %+v, want the base %s of the remote main", created, remote)
 	}
 }
@@ -777,5 +778,70 @@ func TestResumeAfterTheBudgetPause(t *testing.T) {
 	rep, err := Report{Host: e.host}.Execute(ctx, ReportInput{ConfigDir: e.dir, Milestone: "v0.1"})
 	if err != nil || len(rep.BudgetRaises) != 1 || rep.BudgetRaises[0].By != "kenny" || rep.BudgetRaises[0].USD != 5 || rep.BudgetUSD != 5 {
 		t.Errorf("report = %+v, %v", rep.BudgetRaises, err)
+	}
+}
+
+// With base: in the plan, the workspace starts from the head of the branch of
+// that milestone, once its workspace is ready to merge or merged, and says
+// where it is otherwise; without it, main (AC1-AC3 of the base).
+func TestPlanStartsFromAReadyMilestone(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	scm := fakes.NewSCM("main")
+	if _, err := scm.EnsureBranch(ctx, "milestone/v0.1", "main"); err != nil {
+		t.Fatal(err)
+	}
+	baseHead, err := scm.Commit("milestone/v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.host.Connect = func(context.Context, *config.Project, []string) (Integrations, error) {
+		return Integrations{Tracker: e.tracker, SCM: scm, CI: fakes.NewCI(), Remote: filepath.Join(e.data, "origin.git")}, nil
+	}
+	ms := e.tracker.AddMilestone("v0.2", "")
+	if _, err := e.tracker.CreateIssue(ctx, ports.NewIssue{Title: "issue 5", MilestoneRef: ms}, "k5"); err != nil {
+		t.Fatal(err)
+	}
+	planText := "version: 1\nplan_version: 1\nmilestone: v0.2\nbase: v0.1\nnodes:\n  - issue: 5\n    acceptance: [ships]\n"
+	if err := os.WriteFile(config.PlanPath(e.dir, "v0.2"), []byte(planText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(title string) error {
+		_, err := PlanWorkspace{Host: e.host}.Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: title})
+		return err
+	}
+	if err := plan("v0.2"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "no workspace") {
+		t.Fatalf("base without workspace: %v", err)
+	}
+	if err := plan("v0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan("v0.2"); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "is awaiting_approval") {
+		t.Fatalf("base not ready: %v", err)
+	}
+	o, err := open(ctx, e.host.fill(), e.dir, "v0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range []core.WorkspaceTrigger{core.TriggerPlanApproved, core.TriggerStart, core.TriggerAllIntegrated, core.TriggerClosingDone} {
+		if err := supervisor.MoveWorkspace(ctx, o.db, e.host.fill().IDs, e.host.Clock, tr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = o.db.Close()
+	if err := plan("v0.2"); err != nil {
+		t.Fatalf("base ready to merge: %v", err)
+	}
+	o, err = open(ctx, e.host.fill(), e.dir, "v0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = o.db.Close() }()
+	created, err := o.created(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Base != "v0.1" || created.BaseSHA != baseHead || created.Branch != "milestone/v0.2" {
+		t.Errorf("workspace.created = %+v, want the base v0.1 at %s", created, baseHead)
 	}
 }
