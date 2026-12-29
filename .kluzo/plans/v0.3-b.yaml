@@ -1,0 +1,126 @@
+version: 1
+plan_version: 2
+milestone: v0.3-b
+
+# v0.3-b (PO, 29/12): gates em paralelo. ADR 0031 (#68-#76) + gates de SAST, dependências e
+# segredos sobre o contrato de gate extensível da v0.3-a (#127) + dívidas #63 e #66.
+# Planejar só depois do merge da v0.3-a na main (os gates novos usam o contrato da #127).
+# #119 (impacto pelo índice de código) fica fora: pede ADR própria; vai para a v0.4.
+# Kenny (22/12): menos fatias e mais cheias. Primeira onda com 4+ nós em áreas disjuntas
+# (config+gates, core, app, shared, supervisor).
+# Regra do PO: US$ 1,5 por nó planejado. 14 nós = US$ 21. Teto de nó: o do kluzo.yaml.
+# Caminhos protegidos: Makefile (#69) e .golangci.yml (#74) viram proposta; a operação aprova.
+# Critérios só testáveis dentro do nó (lição da #62): #63 mede no próprio nó.
+budget:
+  usd: 21
+
+tag: v0.3.0-b
+tag_message: "v0.3-b: gates da stack em paralelo"
+
+nodes:
+  - issue: 68
+    title: 'Make the disabled and removed test guard optional with guard.tests'
+    areas: [config, gates]
+    acceptance:
+      - '`guard.tests` em `.kluzo/kluzo.yaml` é um enum de texto `on | off`, com padrão `on`; outro valor é erro de config com linha. Testes: `on`, `off`, `"off"`, e `yes`/`true` recusados.'
+      - 'a chave é lida só da base congelada, como `protected_paths`; a cópia no worktree do nó não conta.'
+      - 'com `off`, `CheckChanges` não roda `ruleTestRemoved`, `ruleTestDeclRemoved`, `ruleTestDisabled`, `pairMoves` nem `replacements`; o evento `guard.test_replaced` não é gravado e as seções "Tests replaced" do prompt e do PR não aparecem.'
+      - 'teste de aceitação: diff com um teste apagado e outro movido, com `off`, dá zero violação de teste e `Replaced`/`Moved` vazios; `ruleSuppression` e `ruleProtectedChange` continuam ativas.'
+      - '`docs/contracts/config.md` e `docs/contracts/events.md` descrevem a chave e o efeito.'
+  - issue: 71
+    title: 'Lower the cyclomatic complexity of core.GraphFromPlan'
+    areas: [core]
+    acceptance:
+      - '`core.GraphFromPlan` e as funções extraídas dela ficam com complexidade ≤ 30, conferido com `gocyclo -over 30` no pacote.'
+      - 'o comportamento não muda: os testes existentes do pacote passam sem alteração e nenhum teste é removido ou mudado.'
+      - 'sem `//nolint` novo.'
+  - issue: 72
+    title: 'Lower the cyclomatic complexity of newRoot'
+    areas: [app]
+    acceptance:
+      - '`main.newRoot` e as funções extraídas dela ficam com complexidade ≤ 30, conferido com `gocyclo -over 30` no pacote.'
+      - 'o comportamento não muda: os testes existentes do pacote passam sem alteração e nenhum teste é removido ou mudado.'
+      - 'sem `//nolint` novo.'
+  - issue: 69
+    title: 'Enforce a total coverage floor in make test'
+    areas: [shared]
+    acceptance:
+      - '`make test` roda `go test -race -count=1 -coverprofile=cover.out ./...`, lê o total com `go tool cover -func` e falha com mensagem clara abaixo de `COVER_MIN`, definido no `Makefile`.'
+      - '`COVER_MIN = 82`; se o total medido no nó ficar abaixo de 83, usar o inteiro anterior menos um e registrar o valor no resultado do nó.'
+      - 'medir no nó o tempo do gate `test` com e sem o perfil; se passar de 10 min, o perfil vai para um alvo `make cover`, rodado só no gate da milestone e no CI.'
+      - '`cover.out` entra no `.gitignore` e em `make clean`; o CI roda o mesmo comando.'
+  - issue: 66
+    title: 'Warn once that docker is not available'
+    areas: [supervisor]
+    acceptance:
+      - 'o aviso "docker is not available" sai uma vez por `kluzo run` (e no `doctor`), não a cada transição.'
+      - 'o comportamento sem Docker não muda: só o aviso deixa de se repetir.'
+      - 'teste no pacote que emite o aviso, cobrindo várias transições com um aviso só.'
+  - issue: 73
+    title: 'Lower the cyclomatic complexity of core.DeriveReview'
+    areas: [core]
+    acceptance:
+      - '`core.DeriveReview` e as funções extraídas dela ficam com complexidade ≤ 30, conferido com `gocyclo -over 30` no pacote.'
+      - 'o comportamento não muda: os testes existentes do pacote passam sem alteração e nenhum teste é removido ou mudado.'
+      - 'sem `//nolint` novo.'
+  - issue: 70
+    title: 'Lower the cyclomatic complexity of guard.split'
+    areas: [gates]
+    acceptance:
+      - '`guard.split` e as funções extraídas dela ficam com complexidade ≤ 30, conferido com `gocyclo -over 30` no pacote.'
+      - 'o comportamento não muda: os testes existentes do pacote passam sem alteração e nenhum teste é removido ou mudado.'
+      - 'sem `//nolint` novo.'
+  - issue: 63
+    title: 'Bring the test gate back under 280 seconds'
+    areas: [supervisor]
+    acceptance:
+      - 'medir onde vai o tempo (10 pacotes e 10 testes mais lentos, com `go test -json`) e registrar no resultado do nó antes de mudar código.'
+      - 'testes lentos que dependem de sleeps ou timeouts reais passam para relógio falso ou espera por condição, sem tirar asserção.'
+      - 'o tempo total de `go test -race -count=1 ./...` medido no nó cai abaixo de 280 s, com o antes e o depois no resultado do nó.'
+      - 'nenhum teste é removido ou desativado.'
+  - issue: 76
+    title: 'Count removed test files and new skips in the milestone PR'
+    areas: [supervisor]
+    blocks_on: [68]
+    acceptance:
+      - 'o corpo do PR milestone → `main` traz uma linha com a contagem de arquivos `_test.go` removidos e de chamadas `Skip`/`SkipNow`/`Skipf` adicionadas no diff da milestone; só contagem, sem classificar.'
+      - 'a linha aparece com `guard.tests` `on` e `off`.'
+      - 'testes no código que monta o corpo do PR, com repositório git local.'
+  - issue: 75
+    title: 'Document gates per stack and comment the init template'
+    areas: [config, shared]
+    blocks_on: [68]
+    acceptance:
+      - 'uma página em `docs/` com exemplos de gates por stack (lint, cobertura, complexidade, duplicação, SAST, dependências, segredos); só o exemplo de Go é verificado e marcado assim; registra que um gate de complexidade com supressão proibida pede limite folgado.'
+      - 'o modelo `internal/config/defaults/kluzo.yaml` ganha um comentário que cita os arquivos típicos da régua (`.golangci.yml`, `Makefile`, configuração de cobertura) e diz que, fora de `protected_paths`, o agente os edita sem proposta; sem lógica nova no `init`.'
+      - '`docs/architecture/security.md` ganha um parágrafo sobre `guard.tests`.'
+      - 'teste do modelo embutido: o arquivo continua válido no `config`.'
+  - issue: 128
+    title: 'Add a SAST gate with gosec'
+    areas: [gates]
+    acceptance:
+      - 'gate `sast` declarado pelo contrato de gate extensível (v0.3-a), rodando gosec e reprovando a partir de severidade média; o nó testa o gate com um verificador que emite um achado.'
+      - 'os achados atuais da main são corrigidos ou suprimidos com justificativa no código.'
+      - 'documentado em `docs/` junto dos outros gates por stack.'
+  - issue: 129
+    title: 'Add a dependency vulnerability gate with govulncheck'
+    areas: [gates]
+    acceptance:
+      - 'gate `deps` declarado pelo contrato novo, rodando govulncheck e reprovando só vulnerabilidade alcançável; teste com saída gravada de um achado alcançável e outro não.'
+      - 'o resultado aparece no `kluzo report` (passou, reprovou, achados).'
+      - 'documentado junto dos outros gates.'
+  - issue: 130
+    title: 'Add a secrets gate on the node diff'
+    areas: [gates]
+    acceptance:
+      - 'gate `secrets` que varre só o diff do nó (gitleaks ou equivalente) pelo contrato novo.'
+      - 'achado reprova o nó e a mensagem ao implementer não repete o valor encontrado.'
+      - 'teste com um segredo falso no diff.'
+  - issue: 74
+    title: 'Turn on the gocyclo gate with limit 30'
+    areas: [shared]
+    blocks_on: [70, 71, 72, 73]
+    acceptance:
+      - '`.golangci.yml` liga `gocyclo` com limite 30 (conferir nome e chave `min-complexity` na versão fixada do golangci-lint 2.15.0).'
+      - 'exclui `_test.go` e `internal/ports/contracttest` por caminho, como o `dupl` faz para testes.'
+      - '`make lint` passa na ponta da milestone sem `//nolint` novo.'
