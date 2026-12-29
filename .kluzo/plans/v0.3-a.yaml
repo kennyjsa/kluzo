@@ -1,6 +1,8 @@
 version: 1
 plan_version: 2
 milestone: v0.3-a
+approved_by: "kennyjsa"
+approved_at: 2026-12-29T15:36:36.045Z
 
 # v0.3-a (PO, 29/12): fundação de segurança + prontidão do Kluzo para a v0.4 rodar como fatia única.
 # Plano completo da v0.3: /mnt/project-files/operacao/v0.3/plano-v0.3.md (fora do repo).
