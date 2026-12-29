@@ -10,13 +10,10 @@ import (
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/platform/clock"
+	"github.com/kennyjsa/kluzo/internal/platform/ratelimit"
 )
 
-const (
-	maxRateLimitRetries = 3
-	// A secondary limit without Retry-After asks for a pause of at least this.
-	rateLimitPad = time.Second
-)
+const maxRateLimitRetries = 3
 
 // rateLimiter is an http.RoundTripper that respects GitHub's rate limits: when
 // the quota is spent it holds requests until the reset, and a request refused
@@ -88,7 +85,7 @@ func (r *rateLimiter) observe(resp *http.Response) (wait time.Duration, limited 
 	exhausted := resp.Header.Get("X-RateLimit-Remaining") == "0" && !reset.IsZero()
 	r.mu.Lock()
 	if exhausted {
-		r.resetAt = reset.Add(rateLimitPad)
+		r.resetAt = reset.Add(ratelimit.Pad)
 	} else {
 		r.resetAt = time.Time{}
 	}
@@ -97,11 +94,11 @@ func (r *rateLimiter) observe(resp *http.Response) (wait time.Duration, limited 
 	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
 		return 0, false
 	}
-	if sec, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
-		return time.Duration(sec)*time.Second + rateLimitPad, true
+	if wait, ok := ratelimit.RetryAfter(resp); ok {
+		return wait, true
 	}
 	if exhausted {
-		return max(reset.Sub(now), 0) + rateLimitPad, true
+		return max(reset.Sub(now), 0) + ratelimit.Pad, true
 	}
 	return 0, false // a plain 403: permissions, not limits
 }

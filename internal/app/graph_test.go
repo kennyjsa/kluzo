@@ -66,7 +66,7 @@ func newGraphEnvBodies(t *testing.T, bodies map[int]string, planLines ...string)
 	link(t, tr, "2", "1")
 	link(t, tr, "3", "2")
 	dir := filepath.Join(t.TempDir(), DefaultConfigDir)
-	if _, err := config.Init(dir); err != nil {
+	if _, err := config.Init(dir, "github"); err != nil {
 		t.Fatal(err)
 	}
 	areas := "\nareas:\n  store: [\"internal/store/**\"]\n  core: [\"internal/core/**\"]\n"

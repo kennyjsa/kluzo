@@ -37,7 +37,7 @@ var requiredFlags = []string{
 	"--input-format", "--output-format", "--verbose", "--restricted", "--strict-mcp-config",
 	"--disable-slash-commands", "--session-id", "--resume", "--model", "--effort", "--max-budget-usd",
 	"--exclude-dynamic-system-prompt-sections", "--tools", "--allowedTools",
-	"--permission-mode", "--permission-prompts", "--mcp-config", "--settings", "--include-hook-events",
+	"--permission-mode", "--permission-prompts", "--mcp-config", "--settings", "--include-hook-events", "--add-dir",
 }
 
 // hiddenFileFlags are flags the invocation uses that --help does not list

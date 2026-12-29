@@ -1,0 +1,37 @@
+== green
+passed: configuration: 11 roles valid
+passed: git 2.43.0
+passed: claude-code 2.1.319
+passed: tracker token: acts as kluzo-bot
+passed: tracker project: acme/team/demo
+passed: tracker scopes: api, write_repository
+passed: tracker labels: every orch/* label exists
+passed: host credentials: none visible
+passed: disk: 0B in the workspaces and caches of the project
+== weak
+problems: tracker scopes: the token lacks write_repository
+warnings: tracker labels: the project lacks orch/ready, orch/done; GitLab creates them when Kluzo first applies them
+passed: configuration: 11 roles valid
+passed: git 2.43.0
+passed: claude-code 2.1.319
+passed: tracker token: acts as kluzo-bot
+passed: tracker project: acme/team/demo
+passed: host credentials: none visible
+passed: disk: 0B in the workspaces and caches of the project
+== scopes unknown
+warnings: tracker scopes: this instance does not tell the scopes of the token; it needs api, write_repository
+passed: configuration: 11 roles valid
+passed: git 2.43.0
+passed: claude-code 2.1.319
+passed: tracker token: acts as kluzo-bot
+passed: tracker project: acme/team/demo
+passed: tracker labels: every orch/* label exists
+passed: host credentials: none visible
+passed: disk: 0B in the workspaces and caches of the project
+== refused
+problems: tracker token: KLUZO_GL_TOKEN: gitlab auth: token is empty
+passed: configuration: 11 roles valid
+passed: git 2.43.0
+passed: claude-code 2.1.319
+passed: host credentials: none visible
+passed: disk: 0B in the workspaces and caches of the project

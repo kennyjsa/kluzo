@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -113,7 +112,7 @@ func New(ctx context.Context, opts Options) (*Adapter, error) {
 		limiter.clock = clock.System{}
 	}
 	if limiter.sleep == nil {
-		limiter.sleep = sleepContext
+		limiter.sleep = clock.Sleep
 	}
 	if limiter.maxWait == 0 {
 		limiter.maxWait = defaultMaxWait
@@ -226,26 +225,6 @@ func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+b.token)
 	return b.base.RoundTrip(req)
-}
-
-func sleepContext(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
-// number parses a ref (an issue, milestone or PR number).
-func number(kind, ref string) (int, error) {
-	n, err := strconv.Atoi(ref)
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("%s ref %q is not a number: %w", kind, ref, ports.ErrInvalid)
-	}
-	return n, nil
 }
 
 // pages calls fetch for page 1, 2… until the last one. fetch returns the next

@@ -389,3 +389,17 @@ func TestPrintEval(t *testing.T) {
 		}
 	}
 }
+
+func TestInitTracker(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), ".kluzo")
+	if code, _, errOut := runIn("init", "--dir", dir, "--tracker", "gitlab"); code != 0 {
+		t.Fatalf("init gitlab: code %d, stderr %q", code, errOut)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "kluzo.yaml"))
+	if err != nil || !strings.Contains(string(raw), "kind: gitlab") {
+		t.Errorf("kluzo.yaml = %v, %q", err, raw)
+	}
+	if code, _, errOut := runIn("init", "--dir", filepath.Join(t.TempDir(), ".kluzo"), "--tracker", "svn"); code != 1 || !strings.Contains(errOut, `unknown tracker "svn"`) {
+		t.Errorf("init svn: code %d, stderr %q", code, errOut)
+	}
+}

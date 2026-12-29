@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -27,7 +28,10 @@ type Config struct {
 	Worktree    Worktree `yaml:"worktree"`
 	Caches      []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
 	// References are repository paths listed in the Focus of every task (F33).
-	References     []Reference         `yaml:"references"`
+	References []Reference `yaml:"references"`
+	// Context is external material copied, frozen, into the workspace by
+	// kluzo plan (F33 part 2).
+	Context        []ContextItem       `yaml:"context"`
 	Retention      Retention           `yaml:"retention"`
 	Gates          []Gate              `yaml:"gates"`
 	MilestoneGates []Gate              `yaml:"milestone_gates"`
@@ -51,6 +55,18 @@ type Reference struct {
 	Note string `yaml:"note"`
 }
 
+// ContextItem is one piece of external context: a git repository at a fixed
+// commit (Repo and Commit), or a folder of the project (Path). Name is the
+// directory it gets in the workspace.
+type ContextItem struct {
+	Name   string `yaml:"name"`
+	Repo   string `yaml:"repo"`
+	Commit string `yaml:"commit"`
+	Path   string `yaml:"path"`
+	// Note says what the copy is for; it is listed in the Focus of the task.
+	Note string `yaml:"note"`
+}
+
 // ProjectInfo names the project and the language of agent-written text.
 type ProjectInfo struct {
 	Name     string `yaml:"name"`
@@ -59,8 +75,11 @@ type ProjectInfo struct {
 
 // Tracker is the issue tracker and SCM the milestone lives in.
 type Tracker struct {
-	Kind         string        `yaml:"kind"`
-	Repo         string        `yaml:"repo"`
+	Kind string `yaml:"kind"`
+	Repo string `yaml:"repo"`
+	// BaseURL is the root of a self-managed GitLab (https://gitlab.example.com);
+	// empty means gitlab.com. Only valid when Kind is gitlab.
+	BaseURL      string        `yaml:"base_url"`
 	Auth         TrackerAuth   `yaml:"auth"`
 	PollInterval time.Duration `yaml:"poll_interval"`
 	Operators    []string      `yaml:"operators"`
@@ -288,6 +307,7 @@ func (c *Config) validate(r report) {
 	}
 	c.validateCodeMap(r)
 	validateReferences(r, "references", c.References)
+	validateContext(r, c.Context)
 	secrets := c.credentialEnv()
 	validateGates(r, "gates", c.Gates, secrets)
 	validateGates(r, "milestone_gates", c.MilestoneGates, secrets)
@@ -385,6 +405,15 @@ func (c *Config) validateTracker(r report) {
 	}
 	if k := t.Auth.Kind; k != "" && k != "github_app" && k != "token" {
 		r.add("tracker.auth.kind", fmt.Sprintf("unknown kind %q (want github_app or token)", k))
+	} else if k == "github_app" && t.Kind == "gitlab" {
+		r.add("tracker.auth.kind", "github_app is only valid when tracker.kind is github; GitLab uses token")
+	}
+	switch u, err := url.Parse(t.BaseURL); {
+	case t.BaseURL == "":
+	case t.Kind != "gitlab":
+		r.add("tracker.base_url", "only valid when tracker.kind is gitlab")
+	case err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "":
+		r.add("tracker.base_url", fmt.Sprintf("%q must be an http(s) URL like https://gitlab.example.com", t.BaseURL))
 	}
 	if env := t.Auth.TokenEnv; env != "" {
 		switch {
@@ -558,15 +587,56 @@ func validateReferences(r report, key string, refs []Reference) {
 			r.add(join(idx(key, i), "note"), "must be a single line")
 		}
 		p := join(idx(key, i), "path")
-		switch {
-		case strings.TrimSpace(ref.Path) == "":
-			r.add(p, "required")
-		case strings.HasPrefix(ref.Path, "/") || strings.HasPrefix(ref.Path, `\`) || filepath.IsAbs(ref.Path):
-			r.add(p, fmt.Sprintf("%q must be relative to the repository, not absolute", ref.Path))
-		case slices.Contains(strings.Split(filepath.ToSlash(ref.Path), "/"), ".."):
-			r.add(p, fmt.Sprintf("%q must not leave the repository with ..", ref.Path))
-		case glob.Valid(ref.Path) != nil:
+		if validatePath(r, p, ref.Path) && glob.Valid(ref.Path) != nil {
 			r.add(p, fmt.Sprintf("%q is not a valid glob", ref.Path))
+		}
+	}
+}
+
+// validatePath reports a path that is empty, absolute or leaving the
+// repository with "..", and says whether it is fine.
+func validatePath(r report, key, path string) bool {
+	switch {
+	case strings.TrimSpace(path) == "":
+		r.add(key, "required")
+	case strings.HasPrefix(path, "/") || strings.HasPrefix(path, `\`) || filepath.IsAbs(path):
+		r.add(key, fmt.Sprintf("%q must be relative to the repository, not absolute", path))
+	case slices.Contains(strings.Split(filepath.ToSlash(path), "/"), ".."):
+		r.add(key, fmt.Sprintf("%q must not leave the repository with ..", path))
+	default:
+		return true
+	}
+	return false
+}
+
+// validateContext checks the shape of the context list: a unique name, and
+// either a repository with a full commit id or a folder of the project.
+func validateContext(r report, items []ContextItem) {
+	seen := map[string]bool{}
+	for i, it := range items {
+		k := func(f string) string { return join(idx("context", i), f) }
+		switch {
+		case !repoSegment.MatchString(it.Name) || it.Name == "." || it.Name == "..":
+			r.add(k("name"), fmt.Sprintf("%q must be a directory name of letters, digits, . _ -", it.Name))
+		case seen[it.Name]:
+			r.add(k("name"), fmt.Sprintf("duplicate name %q", it.Name))
+		}
+		seen[it.Name] = true
+		switch {
+		case (it.Repo == "") == (it.Path == ""):
+			r.add(idx("context", i), "needs either repo and commit, or path")
+		case it.Repo != "":
+			if strings.HasPrefix(it.Repo, "-") {
+				r.add(k("repo"), "must not start with -")
+			}
+			if !contracts.IsFullCommitID(it.Commit) {
+				r.add(k("commit"), fmt.Sprintf("%q is not a full commit id (40 or 64 lowercase hex digits): a branch or tag would not stay frozen", it.Commit))
+			}
+		default:
+			if it.Commit != "" {
+				r.add(k("commit"), "only a repo has a commit")
+			}
+			validatePath(r, k("path"), it.Path)
 		}
 	}
 }

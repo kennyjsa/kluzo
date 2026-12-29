@@ -30,7 +30,7 @@ func fixedNonce() (string, error) { return testNonce, nil }
 func defaultRole(t *testing.T, name string) *config.Role {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), ".kluzo")
-	if _, err := config.Init(dir); err != nil {
+	if _, err := config.Init(dir, "github"); err != nil {
 		t.Fatal(err)
 	}
 	p, err := config.Load(dir)

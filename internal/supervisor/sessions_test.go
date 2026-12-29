@@ -597,3 +597,63 @@ func twoNodesAsk(t *testing.T, index ports.CodeMapper) (e *env, before, after st
 
 	return e, <-asked1, <-asked2
 }
+
+// AC1, AC2, AC3: the frozen copies of context: reach the session as extra
+// directories, the Focus lists them with their notes, and the manifest of the
+// prompt carries the bytes of each.
+func TestSessionGetsTheExternalContextAsDirectories(t *testing.T) {
+	var guide, specs string
+	e := newEnvWith(t, envOpts{prepare: func(repo string) {
+		ctxDir := filepath.Join(filepath.Dir(repo), "ws", "context")
+		guide, specs = filepath.Join(ctxDir, "guide"), filepath.Join(ctxDir, "specs")
+		for path, body := range map[string]string{
+			filepath.Join(guide, "a.md"):        "12345",
+			filepath.Join(guide, "sub", "b.md"): "678",
+			filepath.Join(specs, "spec.md"):     "1234567890",
+		} {
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := filepath.Join(repo, ".kluzo", "kluzo.yaml")
+		raw, err := os.ReadFile(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := "\ncontext:\n  - { name: guide, repo: \"https://example.com/guide.git\", commit: \"0123456789abcdef0123456789abcdef01234567\", note: \"house style\" }\n" +
+			"  - { name: specs, path: \"docs/specs\" }\n  - { name: gone, path: \"docs/gone\", note: \"never frozen\" }\n"
+		if err := os.WriteFile(cfg, append(raw, items...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}}, impl(implemented()), rev(reviewed(true, nil)))
+	e.drain()
+	calls := e.runtime.Calls()
+	if len(calls) != 2 {
+		t.Fatalf("%d calls", len(calls))
+	}
+	want := []string{guide, specs}
+	for _, c := range calls {
+		if !slices.Equal(c.dirs, want) {
+			t.Errorf("%s got directories %v, want %v", c.role, c.dirs, want)
+		}
+		if f := "external context, read-only copies → " + guide + " (house style), " + specs; !strings.Contains(c.prompt, f) || strings.Contains(c.prompt, "never frozen") {
+			t.Errorf("the Focus of %s lacks %q:\n%s", c.role, f, c.prompt)
+		}
+	}
+	for _, ev := range e.events(contracts.EventSessionStarted) {
+		var p contracts.SessionStarted
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		var m prompt.Manifest
+		if err := json.Unmarshal(p.Manifest, &m); err != nil {
+			t.Fatal(err)
+		}
+		if w := []prompt.ContextSize{{Name: "guide", Bytes: 8}, {Name: "specs", Bytes: 10}}; !slices.Equal(m.Context, w) {
+			t.Errorf("manifest context = %+v, want %+v", m.Context, w)
+		}
+	}
+}

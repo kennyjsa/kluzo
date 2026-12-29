@@ -126,7 +126,7 @@ func call(t *testing.T, cs *sdk.ClientSession, tool string, args any) (map[strin
 	return out, res.IsError
 }
 
-var testGuard = guard.Policy{Workdir: "/work/tree", ProtectedPaths: []string{".kluzo/**"}, SecretPaths: []string{".env"}}
+var testGuard = guard.Policy{Workdir: "/work/tree", ProtectedPaths: []string{".kluzo/**"}, SecretPaths: []string{".env"}, ContextDirs: []string{"/ws/context"}}
 
 var (
 	validReport   = map[string]any{"v": 1, "summary": "done", "markdown": "## Report"}
@@ -440,6 +440,19 @@ func TestHookDeniesWhatThePolicyForbids(t *testing.T) {
 	// Every PreToolUse call is remembered by id, allowed or denied, for the canary.
 	if !s.Hooked("toolu_1") || s.Hooked("toolu_2") || s.Hooked("") {
 		t.Errorf("Hooked: toolu_1 %t, toolu_2 %t, empty %t", s.Hooked("toolu_1"), s.Hooked("toolu_2"), s.Hooked(""))
+	}
+}
+
+func TestHookDeniesWritesToTheContext(t *testing.T) {
+	e := newEnv(t)
+	s := e.open(t, "s1", ToolResult)
+	body := `{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/ws/context/docs/a.md","content":"x"},"tool_use_id":"toolu_1"}`
+	code, out := hookCall(t, s.HookURL(), s.Token(), body)
+	if code != 200 || out["hookSpecificOutput"] == nil {
+		t.Fatalf("reply = %d %v", code, out)
+	}
+	if len(e.rec.denied) != 1 || e.rec.denied[0].Rule != guard.RuleContextRO {
+		t.Errorf("denied = %+v", e.rec.denied)
 	}
 }
 

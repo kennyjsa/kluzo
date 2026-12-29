@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -78,8 +77,6 @@ func RunTracker(t *testing.T, env Env) {
 		for name, err := range map[string]error{
 			"milestone": second(tr.Milestone(ctx, "999999")),
 			"issue":     second(tr.Issue(ctx, "999999")),
-			"comment":   second(tr.Comment(ctx, "999999", "x", env.Prefix+"/missing")),
-			"label":     tr.SetStateLabel(ctx, "999999", "orch/ready"),
 			"close":     tr.CloseMilestone(ctx, "999999"),
 		} {
 			if !errors.Is(err, ports.ErrNotFound) || !ports.IsPermanent(err) {
@@ -99,70 +96,7 @@ func RunTracker(t *testing.T, env Env) {
 		}
 	})
 
-	t.Run("one orch label per issue", func(t *testing.T) {
-		is := newIssue(t, "labels")
-		if err := tr.AddLabels(ctx, is.Ref, []string{env.Prefix + "-area", env.Prefix + "-area"}); err != nil {
-			t.Fatal(err)
-		}
-		for _, label := range []string{"orch/ready", "orch/running", "orch/running"} {
-			if err := tr.SetStateLabel(ctx, is.Ref, label); err != nil {
-				t.Fatalf("SetStateLabel(%s): %v", label, err)
-			}
-		}
-		got, err := tr.Issue(ctx, is.Ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		labels := slices.Clone(got.Labels)
-		slices.Sort(labels)
-		if want := []string{"orch/running", env.Prefix + "-area"}; !slices.Equal(labels, sorted(want)) {
-			t.Errorf("labels = %v, want %v", labels, sorted(want))
-		}
-		if err := tr.SetStateLabel(ctx, is.Ref, "bug"); !errors.Is(err, ports.ErrInvalid) {
-			t.Errorf("SetStateLabel(bug): err = %v, want ErrInvalid", err)
-		}
-		if err := tr.AddLabels(ctx, is.Ref, []string{"orch/done"}); !errors.Is(err, ports.ErrInvalid) {
-			t.Errorf("AddLabels(orch/done): err = %v, want ErrInvalid", err)
-		}
-	})
-
-	t.Run("a comment is posted once per key", func(t *testing.T) {
-		is := newIssue(t, "comments")
-		key := env.Prefix + "/comment/1"
-		first, err := tr.Comment(ctx, is.Ref, "node is running", key)
-		if err != nil || first.ID == "" {
-			t.Fatalf("Comment = %+v, %v", first, err)
-		}
-		again, err := tr.Comment(ctx, is.Ref, "node is running", key)
-		if err != nil || again.ID != first.ID {
-			t.Fatalf("repeat = %+v, %v; want comment %s again", again, err, first.ID)
-		}
-		if _, err := tr.Comment(ctx, is.Ref, "node is in review", env.Prefix+"/comment/2"); err != nil {
-			t.Fatal(err)
-		}
-
-		all, cursor, err := tr.CommentsSince(ctx, is.Ref, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := bodies(all); !slices.Equal(got, []string{"node is running", "node is in review"}) {
-			t.Fatalf("comments = %q (hidden markers must not leak into the body)", got)
-		}
-		if all[0].Author == "" || all[0].CreatedAt.IsZero() {
-			t.Errorf("comment = %+v, want author and time", all[0])
-		}
-		none, next, err := tr.CommentsSince(ctx, is.Ref, cursor)
-		if err != nil || len(none) != 0 || next != cursor {
-			t.Errorf("after the cursor: %v, %q, %v; want nothing and the same cursor", bodies(none), next, err)
-		}
-		if _, err := tr.Comment(ctx, is.Ref, "third", env.Prefix+"/comment/3"); err != nil {
-			t.Fatal(err)
-		}
-		news, next, err := tr.CommentsSince(ctx, is.Ref, cursor)
-		if err != nil || !slices.Equal(bodies(news), []string{"third"}) || next == cursor {
-			t.Errorf("new comments = %q, cursor %q -> %q, %v", bodies(news), cursor, next, err)
-		}
-	})
+	RunTrackerWrite(t, WriteEnv{Tracker: tr, Prefix: env.Prefix, NewIssue: func(t *testing.T, name string) string { return newIssue(t, name).Ref }})
 
 	t.Run("dependencies", func(t *testing.T) {
 		a, b, c := newIssue(t, "dep-a"), newIssue(t, "dep-b"), newIssue(t, "dep-c")
@@ -297,20 +231,6 @@ func RunTracker(t *testing.T, env Env) {
 			}
 		}
 	})
-}
-
-func bodies(cs []ports.Comment) []string {
-	out := make([]string, len(cs))
-	for i, c := range cs {
-		out[i] = strings.TrimSpace(c.Body)
-	}
-	return out
-}
-
-func sorted(s []string) []string {
-	s = slices.Clone(s)
-	slices.Sort(s)
-	return s
 }
 
 func second[T any](_ T, err error) error { return err }

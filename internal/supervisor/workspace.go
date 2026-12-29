@@ -94,6 +94,8 @@ type NewWorkspace struct {
 	Nodes   []NewNode
 	// Edges join issue references of Nodes.
 	Edges []core.Edge
+	// Context are the items of context kluzo plan froze into the workspace.
+	Context []contracts.ContextFrozen
 }
 
 // NewNode is a node of a new workspace.
@@ -123,6 +125,11 @@ func CreateWorkspace(ctx context.Context, db *store.DB, gen *ids.Generator, clk 
 		}
 		if err := appendEvent(contracts.EventWorkspaceCreated, "", w.Created); err != nil {
 			return err
+		}
+		for _, c := range w.Context {
+			if err := appendEvent(contracts.EventContextFrozen, "", c); err != nil {
+				return err
+			}
 		}
 		h, err := s.header()
 		if err != nil {

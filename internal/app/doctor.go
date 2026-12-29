@@ -11,11 +11,13 @@ import (
 
 	"github.com/kennyjsa/kluzo/internal/codemap/lsp"
 	"github.com/kennyjsa/kluzo/internal/config"
+	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/platform/hostcred"
 	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/runtime/claudecode"
 	"github.com/kennyjsa/kluzo/internal/tracker/github"
+	"github.com/kennyjsa/kluzo/internal/tracker/gitlab"
 )
 
 // ErrDoctor means kluzo doctor is not green.
@@ -38,6 +40,9 @@ type Doctor struct {
 	Runtime func(ctx context.Context, h config.Harness, rt config.Runtime, env []string) (RuntimeCheck, error)
 	// CodeMap returns the version of the code map binary (lsp.Version when nil).
 	CodeMap func(ctx context.Context, env []string) (string, error)
+	// GitLab checks the token, the project and the labels of a GitLab
+	// tracker (checkGitLab when nil).
+	GitLab func(ctx context.Context, t config.Tracker, env []string) (gitlab.Check, error)
 }
 
 // RuntimeCheck is what the check of a harness CLI found: its version, and
@@ -127,8 +132,9 @@ func (d Doctor) Execute(ctx context.Context, in DoctorInput) (DoctorOutput, erro
 		out.Warnings = append(out.Warnings, "runtimes.opencode.free_models is allow: free models may use the prompts and the code for training; use it only in a public repository")
 	}
 
-	integ, err := h.Connect(ctx, p, h.Env)
-	if err == nil {
+	if p.Config.Tracker.Kind == "gitlab" {
+		d.gitlab(ctx, &out, p.Config.Tracker, h.Env)
+	} else if integ, err := h.Connect(ctx, p, h.Env); err == nil {
 		var who string
 		who, err = integ.Tracker.Whoami(ctx)
 		check("tracker token: acts as", who, err)
@@ -165,6 +171,51 @@ func (d Doctor) Execute(ctx context.Context, in DoctorInput) (DoctorOutput, erro
 		out.Passed = append(out.Passed, "disk: "+HumanSize(s.Disk)+" in the workspaces and caches of the project")
 	}
 	return out, nil
+}
+
+// gitlab checks the token of a GitLab tracker: who it acts as, its scopes, the
+// project and the orch/* labels. Only the login is ever printed, never the token.
+func (d Doctor) gitlab(ctx context.Context, out *DoctorOutput, t config.Tracker, env []string) {
+	check := d.GitLab
+	if check == nil {
+		check = checkGitLab
+	}
+	c, err := check(ctx, t, env)
+	if err != nil {
+		out.Problems = append(out.Problems, "tracker token: "+err.Error())
+		return
+	}
+	out.Passed = append(out.Passed, "tracker token: acts as "+c.User, "tracker project: "+c.Project)
+	required := strings.Join(gitlab.RequiredScopes, ", ")
+	switch {
+	case !c.ScopesVerified:
+		out.Warnings = append(out.Warnings, "tracker scopes: this instance does not tell the scopes of the token; it needs "+required)
+	case len(c.MissingScopes) > 0:
+		out.Problems = append(out.Problems, "tracker scopes: the token lacks "+strings.Join(c.MissingScopes, ", "))
+	default:
+		out.Passed = append(out.Passed, "tracker scopes: "+required)
+	}
+	if len(c.MissingLabels) > 0 {
+		out.Warnings = append(out.Warnings, "tracker labels: the project lacks "+strings.Join(c.MissingLabels, ", ")+"; GitLab creates them when Kluzo first applies them")
+	} else {
+		out.Passed = append(out.Passed, "tracker labels: every orch/* label exists")
+	}
+}
+
+// checkGitLab reads the token from the environment and asks the instance.
+func checkGitLab(ctx context.Context, t config.Tracker, env []string) (gitlab.Check, error) {
+	name := t.Auth.TokenEnvName(t.Kind)
+	a, err := gitlab.New(gitlab.Options{Project: t.Repo, BaseURL: t.BaseURL, Token: getenv(env, name)})
+	if err != nil {
+		return gitlab.Check{}, fmt.Errorf("%s: %w", name, err)
+	}
+	var labels []string
+	for _, s := range core.NodeStates {
+		if l := s.Label(); !slices.Contains(labels, l) {
+			labels = append(labels, l)
+		}
+	}
+	return a.Check(ctx, labels)
 }
 
 // permissions checks the permissions of the bot (F29): the missing ones of a

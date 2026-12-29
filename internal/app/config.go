@@ -17,7 +17,10 @@ const DefaultConfigDir = ".kluzo"
 type InitConfig struct{}
 
 // InitConfigInput selects the directory to create.
-type InitConfigInput struct{ Dir string }
+type InitConfigInput struct {
+	Dir     string
+	Tracker string // github | gitlab
+}
 
 // InitConfigOutput lists the files created, relative to Dir.
 type InitConfigOutput struct{ Files []string }
@@ -25,7 +28,7 @@ type InitConfigOutput struct{ Files []string }
 // Execute writes the default configuration. It fails, writing nothing, if any
 // of the files already exists.
 func (InitConfig) Execute(_ context.Context, in InitConfigInput) (InitConfigOutput, error) {
-	files, err := config.Init(in.Dir)
+	files, err := config.Init(in.Dir, in.Tracker)
 	if err != nil {
 		return InitConfigOutput{}, err
 	}

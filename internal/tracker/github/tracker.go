@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 	"strconv"
-	"strings"
 
 	gh "github.com/google/go-github/v93/github"
 
@@ -16,7 +15,7 @@ import (
 
 // Milestone implements ports.Tracker. A milestone ref is its number.
 func (a *Adapter) Milestone(ctx context.Context, ref string) (ports.Milestone, error) {
-	n, err := number("milestone", ref)
+	n, err := ports.RefNumber("milestone", ref)
 	if err != nil {
 		return ports.Milestone{}, err
 	}
@@ -30,7 +29,7 @@ func (a *Adapter) Milestone(ctx context.Context, ref string) (ports.Milestone, e
 // CloseMilestone implements ports.Tracker: setting "closed" on a closed
 // milestone changes nothing.
 func (a *Adapter) CloseMilestone(ctx context.Context, ref string) error {
-	n, err := number("milestone", ref)
+	n, err := ports.RefNumber("milestone", ref)
 	if err != nil {
 		return err
 	}
@@ -66,7 +65,7 @@ func (a *Adapter) Issue(ctx context.Context, ref string) (ports.Issue, error) {
 
 // getIssue fetches an issue; a pull request is not an issue for the Kluzo.
 func (a *Adapter) getIssue(ctx context.Context, ref string) (*gh.Issue, error) {
-	n, err := number("issue", ref)
+	n, err := ports.RefNumber("issue", ref)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +80,7 @@ func (a *Adapter) getIssue(ctx context.Context, ref string) (*gh.Issue, error) {
 }
 
 func toIssue(is *gh.Issue) ports.Issue {
-	body, _ := splitMarker(is.GetBody())
+	body, _ := ports.SplitMarker(is.GetBody())
 	out := ports.Issue{
 		Ref: strconv.Itoa(is.GetNumber()), Title: is.GetTitle(), Body: body, State: is.GetState(), URL: is.GetHTMLURL(),
 	}
@@ -97,10 +96,10 @@ func toIssue(is *gh.Issue) ports.Issue {
 // CreateIssue implements ports.Tracker. The issue carries the idempotency key
 // in a hidden marker; a repeat finds it and returns the issue already created.
 func (a *Adapter) CreateIssue(ctx context.Context, in ports.NewIssue, idemKey string) (ports.Issue, error) {
-	if err := checkKey(idemKey); err != nil {
+	if err := ports.CheckKey(idemKey); err != nil {
 		return ports.Issue{}, a.fail("create issue", err)
 	}
-	if i := slices.IndexFunc(in.Labels, isStateLabel); i >= 0 {
+	if i := slices.IndexFunc(in.Labels, ports.IsStateLabel); i >= 0 {
 		return ports.Issue{}, a.fail("create issue", fmt.Errorf("label %q at creation, use SetStateLabel: %w", in.Labels[i], ports.ErrInvalid))
 	}
 	existing, err := a.listIssues(ctx, in.MilestoneRef)
@@ -108,16 +107,16 @@ func (a *Adapter) CreateIssue(ctx context.Context, in ports.NewIssue, idemKey st
 		return ports.Issue{}, a.fail("look for issue "+idemKey, err)
 	}
 	for _, is := range existing {
-		if _, key := splitMarker(is.GetBody()); key == idemKey {
+		if _, key := ports.SplitMarker(is.GetBody()); key == idemKey {
 			return toIssue(is), nil
 		}
 	}
-	req := gh.CreateIssueRequest{Title: in.Title, Body: new(withMarker(in.Body, idemKey))}
+	req := gh.CreateIssueRequest{Title: in.Title, Body: new(ports.WithMarker(in.Body, idemKey))}
 	if len(in.Labels) > 0 {
 		req.Labels = in.Labels
 	}
 	if in.MilestoneRef != "" {
-		m, err := number("milestone", in.MilestoneRef)
+		m, err := ports.RefNumber("milestone", in.MilestoneRef)
 		if err != nil {
 			return ports.Issue{}, err
 		}
@@ -130,13 +129,11 @@ func (a *Adapter) CreateIssue(ctx context.Context, in ports.NewIssue, idemKey st
 	return toIssue(is), nil
 }
 
-func isStateLabel(l string) bool { return strings.HasPrefix(l, ports.StateLabelPrefix) }
-
 // SetStateLabel implements ports.Tracker: the labels become the issue's other
 // labels plus label, in one call, so no orch/* is left over. Repeating it
 // changes nothing.
 func (a *Adapter) SetStateLabel(ctx context.Context, issueRef, label string) error {
-	if !isStateLabel(label) {
+	if !ports.IsStateLabel(label) {
 		return a.fail("set state label", fmt.Errorf("label %q must start with %s: %w", label, ports.StateLabelPrefix, ports.ErrInvalid))
 	}
 	is, err := a.getIssue(ctx, issueRef)
@@ -148,7 +145,7 @@ func (a *Adapter) SetStateLabel(ctx context.Context, issueRef, label string) err
 		switch name := l.GetName(); {
 		case name == label:
 			changed = false // already there; any other orch/* still has to go
-		case !isStateLabel(name):
+		case !ports.IsStateLabel(name):
 			wanted = append(wanted, name)
 		}
 	}
@@ -164,10 +161,10 @@ func (a *Adapter) SetStateLabel(ctx context.Context, issueRef, label string) err
 
 // AddLabels implements ports.Tracker.
 func (a *Adapter) AddLabels(ctx context.Context, issueRef string, labels []string) error {
-	if i := slices.IndexFunc(labels, isStateLabel); i >= 0 {
+	if i := slices.IndexFunc(labels, ports.IsStateLabel); i >= 0 {
 		return a.fail("add labels", fmt.Errorf("label %q is an orch/* label, use SetStateLabel: %w", labels[i], ports.ErrInvalid))
 	}
-	n, err := number("issue", issueRef)
+	n, err := ports.RefNumber("issue", issueRef)
 	if err != nil {
 		return err
 	}
@@ -183,10 +180,10 @@ func (a *Adapter) AddLabels(ctx context.Context, issueRef string, labels []strin
 // Comment implements ports.Tracker. The comment ends with a hidden marker with
 // the key; a repeat finds it and posts nothing.
 func (a *Adapter) Comment(ctx context.Context, issueRef, body, idemKey string) (ports.CommentRef, error) {
-	if err := checkKey(idemKey); err != nil {
+	if err := ports.CheckKey(idemKey); err != nil {
 		return ports.CommentRef{}, a.fail("comment", err)
 	}
-	n, err := number("issue", issueRef)
+	n, err := ports.RefNumber("issue", issueRef)
 	if err != nil {
 		return ports.CommentRef{}, err
 	}
@@ -195,11 +192,11 @@ func (a *Adapter) Comment(ctx context.Context, issueRef, body, idemKey string) (
 		return ports.CommentRef{}, a.fail("list comments of issue "+issueRef, err)
 	}
 	for _, c := range all {
-		if _, key := splitMarker(c.GetBody()); key == idemKey {
+		if _, key := ports.SplitMarker(c.GetBody()); key == idemKey {
 			return toCommentRef(c), nil
 		}
 	}
-	c, _, err := a.gh.Issues.CreateComment(ctx, a.owner, a.repo, n, gh.IssueCommentRequest{Body: withMarker(body, idemKey)})
+	c, _, err := a.gh.Issues.CreateComment(ctx, a.owner, a.repo, n, gh.IssueCommentRequest{Body: ports.WithMarker(body, idemKey)})
 	if err != nil {
 		return ports.CommentRef{}, a.fail("comment on issue "+issueRef, err)
 	}
@@ -225,11 +222,11 @@ func (a *Adapter) listComments(ctx context.Context, issue int) ([]*gh.IssueComme
 // CommentsSince implements ports.Tracker. The cursor is the id of the last
 // comment seen.
 func (a *Adapter) CommentsSince(ctx context.Context, issueRef, cursor string) ([]ports.Comment, string, error) {
-	n, err := number("issue", issueRef)
+	n, err := ports.RefNumber("issue", issueRef)
 	if err != nil {
 		return nil, "", err
 	}
-	after, err := parseCursor(cursor)
+	after, err := ports.ParseCursor(cursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -243,7 +240,7 @@ func (a *Adapter) CommentsSince(ctx context.Context, issueRef, cursor string) ([
 		if c.GetID() <= after {
 			continue
 		}
-		body, _ := splitMarker(c.GetBody())
+		body, _ := ports.SplitMarker(c.GetBody())
 		out = append(out, ports.Comment{ID: strconv.FormatInt(c.GetID(), 10), Author: c.GetUser().GetLogin(), Body: body, CreatedAt: c.GetCreatedAt().Time})
 		next = max(next, c.GetID())
 	}
@@ -256,7 +253,7 @@ func (a *Adapter) Changes(ctx context.Context, milestoneRef, cursor string) ([]p
 	if _, err := a.Milestone(ctx, milestoneRef); err != nil {
 		return nil, "", err
 	}
-	after, err := parseCursor(cursor)
+	after, err := ports.ParseCursor(cursor)
 	if err != nil {
 		return nil, "", err
 	}
@@ -331,17 +328,6 @@ func toChange(e *gh.IssueEvent, milestoneRef string) (ports.Change, bool) {
 		Kind: kind, IssueRef: strconv.Itoa(is.GetNumber()), Label: e.Label.GetName(),
 		Actor: e.GetActor().GetLogin(), At: e.GetCreatedAt().Time,
 	}, true
-}
-
-func parseCursor(c string) (int64, error) {
-	if c == "" {
-		return 0, nil
-	}
-	n, err := strconv.ParseInt(c, 10, 64)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("cursor %q: %w", c, ports.ErrInvalid)
-	}
-	return n, nil
 }
 
 func nextPage(resp *gh.Response) int {

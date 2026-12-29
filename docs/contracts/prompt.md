@@ -76,6 +76,8 @@ UNTRUSTED:{nonce}>>>
 
 A parte `leitura recomendada, sob demanda` lista os `references` de [config.md](config.md#references): primeiro os de `kluzo.yaml`, depois os do papel da sessão, cada um como `caminho (nota)`. Só caminho e nota entram no prompt; o conteúdo dos arquivos nunca é colado, o agente os lê quando precisar. Sem `references`, a linha não muda. Por ficar no segmento 3, mudar as referências muda o hash `segments.task` do manifesto e não os de protocolo e de papel. Vale também numa sessão despachada pelo supervisor.
 
+As cópias de `context:` presentes no workspace entram na sessão como diretórios adicionais do harness (Claude Code: `--add-dir`, um por cópia, `<workspace>/context/<name>`) e a parte `external context, read-only copies` do Focus lista cada diretório com a `note` do item. A escrita nelas continua bloqueada pelo hook.
+
 ### Causas de retentativa
 
 | Causa | Conteúdo | Instruções adicionais |
@@ -146,11 +148,12 @@ O supervisor o grava no campo `manifest` do evento `session.started` ([events.md
   "limits": { "findings": 20, "log_head": 60, "log_tail": 120 },
   "sizes": { "protocol": 5200, "role": 1800, "rules": 3100, "task": 4600 },
   "references": 3,
+  "context": [{ "name": "guia", "bytes": 48213 }],
   "argv": ["-p", "--restricted", "…", "--append-system-prompt-file", "sha256:…"]
 }
 ```
 
-`sizes` são os bytes de cada segmento enviado (`rules` é 0 quando o projeto não tem regras) e `references` é o número de leituras recomendadas listadas na tarefa. Numa retomada, `sizes.task` é o tamanho da tarefa reduzida efetivamente enviada e `references` é 0, pois a tarefa reduzida não as lista. Os hashes de `segments` não mudam com isso.
+`sizes` são os bytes de cada segmento enviado (`rules` é 0 quando o projeto não tem regras) e `references` é o número de leituras recomendadas listadas na tarefa e `context` lista as cópias externas entregues, cada uma com `name` e `bytes` (soma dos arquivos). Numa retomada, `sizes.task` é o tamanho da tarefa reduzida efetivamente enviada e `references` é 0 e `context` é vazio, pois a tarefa reduzida não os lista. Os hashes de `segments` não mudam com isso.
 
 O texto completo (system prompt e tarefa) vai para `logs/sessions/<id>.<n>.prompt.md`, depois de passar pelo redact (`platform/redact`): um arquivo por execução do harness, com `n` a partir de 1, e uma execução nunca sobrescreve a outra. A retenção `retention.logs` ([config.md](config.md)) vale para esse nome como para o resto de `logs/sessions/`.
 

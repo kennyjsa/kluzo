@@ -128,10 +128,11 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		Run: func(*cobra.Command, []string) { printf(stdout, "kluzo %s\n", version) },
 	})
 
-	root.AddCommand(&cobra.Command{
+	initCmd := &cobra.Command{
 		Use: "init", Short: "create the default .kluzo/ configuration", Args: args(0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			out, err := app.InitConfig{}.Execute(cmd.Context(), app.InitConfigInput{Dir: *dir})
+			tracker, _ := cmd.Flags().GetString("tracker")
+			out, err := app.InitConfig{}.Execute(cmd.Context(), app.InitConfigInput{Dir: *dir, Tracker: tracker})
 			if err != nil {
 				return usageError{err}
 			}
@@ -141,7 +142,9 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 			printf(stdout, "\nEdit the items marked TODO, then run `kluzo roles check`.\n")
 			return nil
 		},
-	})
+	}
+	initCmd.Flags().String("tracker", "github", "the tracker of the project: github or gitlab")
+	root.AddCommand(initCmd)
 
 	roles := &cobra.Command{Use: "roles", Short: "work with the roles", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
 	roles.AddCommand(&cobra.Command{

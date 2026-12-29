@@ -23,7 +23,8 @@ project:
 
 tracker:
   kind: github                 # github | gitlab
-  repo: kennyjsa/kluzo         # GitLab: grupo/projeto
+  repo: kennyjsa/kluzo         # GitLab: grupo/projeto (ou grupo/subgrupo/projeto)
+  # base_url: https://gitlab.example.com   # só com kind: gitlab; instância própria (padrão: gitlab.com)
   auth:
     kind: github_app           # github_app | token
     app_id_env: KLUZO_GH_APP_ID
@@ -112,6 +113,10 @@ caches: [go, node]               # ecossistemas com cache de download compartilh
 references:                      # F33 parte 1: leitura recomendada, listada no Focus da tarefa; nada é colado no prompt
   - { path: "docs/contracts/", note: "contratos; valem sobre os outros docs" }
   - { path: "docs/architecture/packages.md" }
+
+context:                         # F33 parte 2: material externo copiado, congelado, para o workspace pelo `kluzo plan`
+  - { name: guia, repo: "https://github.com/org/guia.git", commit: "0123456789abcdef0123456789abcdef01234567" }
+  - { name: specs, path: "docs/specs", note: "contratos de API do parceiro" }   # note é opcional e aparece no Focus
 
 retention:
   logs: 90d                      # logs de sessão e de gate: compactados (.gz) após metade do prazo, removidos após o prazo; vazio é 90d, 0d desliga
@@ -247,6 +252,10 @@ Validações (também em `kluzo roles check`, que carrega a configuração intei
 - O `fallback.model`, se houver, é válido para o harness efetivo do papel, ou o de `fallback.harness` (mesma checagem de `model`).
 - `runtimes.opencode.env` lista nomes de variáveis (`^[A-Za-z_][A-Za-z0-9_]*$`); as sessões do OpenCode recebem os valores, e o `doctor` só confere que estão definidos. `free_models` é `deny` ou `allow`: um modelo grátis (id terminado em `:free`, OpenRouter, ou `-free`, OpenCode Zen) só inicia sessão com `allow`, porque o provedor pode usar os dados para treino; o `doctor` avisa quando `allow` está ligado. Use `allow` só em repositório público.
 
+### `context`
+
+Lista de itens copiados para `<workspace>/context/<name>` quando o `kluzo plan` cria o workspace. Cada item tem `name` (nome da pasta; único; letras, dígitos, `.`, `_`, `-`) e **ou** `repo` + `commit`, **ou** `path`. `commit` é o id completo (40 ou 64 dígitos hexadecimais minúsculos): branch, tag ou id abreviado são recusados, porque não ficariam congelados. `path` é uma pasta do projeto, relativa à raiz, sem `..`; links simbólicos dentro dela são erro. O repositório é buscado no commit fixo e exportado sem `.git`; a pasta é copiada. O hash sha256 de cada árvore copiada vai para o journal em `context.frozen` ([events.md](events.md)).
+
 ### `references`
 
 Em `kluzo.yaml` (gerais) e no frontmatter do papel: lista de `{path, note?}`, leitura recomendada do próprio repositório. O `path` é um caminho ou glob relativo à raiz do repositório (`docs/contracts/` vale pela pasta inteira; `**` atravessa pastas). A `note` é opcional e uma linha; `note: |` com uma linha só é aceito e a quebra final é aparada (também no frontmatter do papel). Quebra de linha no meio da `note`, isto é, mais de uma linha, é erro de validação. O agente lê sob demanda: o prompt leva só caminho e nota, nunca o conteúdo dos arquivos ([prompt.md](prompt.md)).
@@ -254,6 +263,12 @@ Em `kluzo.yaml` (gerais) e no frontmatter do papel: lista de `{path, note?}`, le
 - Caminho vazio, absoluto, com segmento `..` ou com glob inválido é erro, com arquivo, linha e chave (`references[1].path`), no `kluzo plan`, no `kluzo roles check` e no `doctor`.
 - Só o `kluzo plan` confere a existência: cada `path` precisa casar com algo no commit de base (a ponta da `main` de onde sai a branch da milestone), senão é erro com arquivo, linha e chave. O `doctor` não tem commit de base e valida só a forma.
 - A ordem do `Focus` é a das listas: primeiro as de `kluzo.yaml`, depois as do papel da sessão.
+
+### `tracker` com GitLab
+
+`tracker.kind: gitlab` seleciona o adaptador do GitLab. O `repo` é o caminho do projeto (`grupo/projeto`, com subgrupos se houver). `base_url` aponta para uma instância própria (`https://gitlab.exemplo.com`, `http` ou `https`, sem query nem fragmento) e só vale com `kind: gitlab`; vazio é o gitlab.com. A autenticação é sempre `auth.kind: token` (o padrão), lido de `token_env` (padrão `KLUZO_GL_TOKEN`); `github_app` com GitLab é erro. Como o resto do arquivo, o parser é estrito: campo desconhecido é erro com arquivo, linha e chave.
+
+O token precisa dos escopos `api` e `write_repository`. O `kluzo doctor` confere o usuário do token, os escopos (pelo `personal_access_tokens/self`; uma instância que não os informa gera aviso), o projeto e as labels `orch/*` (as que faltam são aviso: o GitLab as cria no primeiro uso). O token nunca é impresso. `kluzo init --tracker gitlab` gera o bloco `tracker` já no formato do GitLab (`github` é o padrão).
 
 Obrigatórias em `kluzo.yaml`: `version`, `project.name`, `tracker.kind` e `tracker.repo`. `tracker.auth` só é exigido pelos comandos que falam com o tracker (`doctor`, `run`). Um papel sem harness ou modelo efetivo (nem nele, nem em `defaults`) é erro no papel.
 

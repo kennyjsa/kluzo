@@ -96,6 +96,8 @@ func TestLoadErrors(t *testing.T) {
 		}},
 		{"cfg-bad-token-env", []want{{"kluzo.yaml", 12, "tracker.auth.token_env", "not an environment variable name"}}},
 		{"cfg-token-env-with-app", []want{{"kluzo.yaml", 14, "tracker.auth.token_env", "only valid when tracker.auth.kind is token"}}},
+		{"cfg-bad-base-url", []want{{"kluzo.yaml", 10, "tracker.base_url", "http(s) URL"}}},
+		{"cfg-base-url-on-github", []want{{"kluzo.yaml", 10, "tracker.base_url", "only valid when tracker.kind is gitlab"}}},
 		{"cfg-bad-gates", []want{
 			{"kluzo.yaml", 41, "gates[3]", "either run or source"},
 			{"kluzo.yaml", 44, "gates[4]", "needs run"},
@@ -127,6 +129,16 @@ func TestLoadErrors(t *testing.T) {
 			{"kluzo.yaml", 99, "references[4].path", "required"},
 			{"kluzo.yaml", 100, "references[5].path", "not a valid glob"},
 			{"kluzo.yaml", 101, "references[6].note", "single line"},
+		}},
+		{"cfg-bad-context", []want{
+			{"kluzo.yaml", 96, "context[1].commit", "not a full commit id"},
+			{"kluzo.yaml", 97, "context[2].commit", "not a full commit id"},
+			{"kluzo.yaml", 98, "context[3].name", `duplicate name "ok"`},
+			{"kluzo.yaml", 99, "context[4]", "either repo and commit, or path"},
+			{"kluzo.yaml", 100, "context[5]", "either repo and commit, or path"},
+			{"kluzo.yaml", 101, "context[6].commit", "only a repo has a commit"},
+			{"kluzo.yaml", 102, "context[7].path", "not absolute"},
+			{"kluzo.yaml", 103, "context[8].name", "directory name"},
 		}},
 		// roles: frontmatter
 		{"role-bad-references", []want{
@@ -395,5 +407,44 @@ func TestReferenceNoteBlockScalar(t *testing.T) {
 	}
 	if got := p.Roles["implementer"].References[0].Note; got != "Definition of Done" {
 		t.Errorf("role note = %q", got)
+	}
+}
+
+func TestGitLabTracker(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "app", ".kluzo")
+	if _, err := Init(dir, "gitlab"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "kluzo.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "kind: gitlab") || strings.Contains(string(raw), "github_app") {
+		t.Fatalf("init --tracker gitlab wrote the wrong block:\n%s", raw)
+	}
+	edited := strings.NewReplacer("GROUP/PROJECT", "acme/team/payments", "# base_url:", "base_url:").Replace(string(raw))
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	tr := p.Config.Tracker
+	if tr.Kind != "gitlab" || tr.Repo != "acme/team/payments" || tr.BaseURL != "https://gitlab.example.com" ||
+		tr.Auth.TokenEnvName(tr.Kind) != "KLUZO_GL_TOKEN" {
+		t.Errorf("tracker = %+v", tr)
+	}
+	// GitLab has no GitHub App.
+	app := strings.Replace(edited, "    kind: token\n", "    kind: github_app\n", 1)
+	if err := os.WriteFile(path, []byte(app), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "tracker.auth.kind") {
+		t.Errorf("github_app on gitlab: %v", err)
+	}
+	if _, err := Init(filepath.Join(t.TempDir(), "x", ".kluzo"), "svn"); err == nil {
+		t.Error("unknown tracker accepted")
 	}
 }

@@ -1,6 +1,8 @@
 package clock
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -20,5 +22,16 @@ func TestManualAdvance(t *testing.T) {
 	c.Advance(90 * time.Second)
 	if got, want := c.Now(), start.Add(90*time.Second); !got.Equal(want) {
 		t.Fatalf("after Advance, Now = %v, want %v", got, want)
+	}
+}
+
+func TestSleep(t *testing.T) {
+	if err := Sleep(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("Sleep = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sleep on a canceled context = %v, want context.Canceled", err)
 	}
 }

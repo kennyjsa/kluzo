@@ -78,6 +78,9 @@ type SessionSpec struct {
 	Prompt   string
 	Segments SegmentHashes
 	Workdir  string // worktree of the node, or the repository upstream
+	// AddDirs are extra read-only directories the session may read: the
+	// frozen external context (F33). The hook still refuses a write there.
+	AddDirs []string
 	// Verify are the gate commands the test tool may run.
 	Verify []string
 	// MCPEndpoint and MCPToken reach the MCP server of Kluzo for this session;

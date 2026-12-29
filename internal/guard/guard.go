@@ -28,6 +28,7 @@ const (
 	RuleProtectedPath = "protected_path"
 	RuleSecretPath    = "secret_path"
 	RuleOutsideTree   = "outside_worktree"
+	RuleContextRO     = "context_readonly"
 	// Rules of the check after the round (ADR 0020, item 2).
 	RuleTestRemoved  = "test_removed"
 	RuleTestDisabled = "test_disabled"
@@ -39,6 +40,7 @@ type Policy struct {
 	Workdir        string   // worktree of the node: relative paths are relative to it
 	ProtectedPaths []string // protected_paths of kluzo.yaml
 	SecretPaths    []string // secret_paths of kluzo.yaml
+	ContextDirs    []string // absolute folders of the external context: read-only, and not part of the diff
 }
 
 // Call is a tool call of the harness, with the tool names of Claude Code.
@@ -129,6 +131,9 @@ func (p Policy) CheckChanges(changes []Change) Result {
 	res := Result{Replaced: replacements(changes, m), Moved: m.list}
 	rules := changeRules(m)
 	for _, ch := range changes {
+		if p.inContext(ch.Path) {
+			continue
+		}
 		for _, r := range rules {
 			res.Violations = append(res.Violations, r(p, ch)...)
 		}
@@ -155,6 +160,15 @@ func (p Policy) rel(name string) (string, bool) {
 	return filepath.ToSlash(name), false
 }
 
+// inContext reports whether the path (relative to the worktree or absolute) is
+// inside a folder of the external context.
+func (p Policy) inContext(name string) bool {
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(p.Workdir, name)
+	}
+	return slices.ContainsFunc(p.ContextDirs, func(d string) bool { return paths.WithinAbs(d, name) })
+}
+
 func (p Policy) protected(name string) bool { return matchAny(p.ProtectedPaths, name) }
 func (p Policy) secret(name string) bool    { return matchAny(p.SecretPaths, name) }
 
@@ -167,6 +181,8 @@ func ruleWrite(p Policy, c Call, in toolInput) *Decision {
 	target := cmpOr(in.FilePath, in.NotebookPath)
 	r, inside := p.rel(target)
 	switch {
+	case p.inContext(target):
+		return deny(RuleContextRO, "%s writes to the external context, which is read-only: %s", c.Tool, target)
 	case !inside:
 		return deny(RuleOutsideTree, "%s writes outside the worktree: %s", c.Tool, target)
 	case p.protected(r):

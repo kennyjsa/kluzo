@@ -104,7 +104,7 @@ func getenv(env []string, key string) string {
 func Connect(ctx context.Context, p *config.Project, env []string) (Integrations, error) {
 	t := p.Config.Tracker
 	if t.Kind != "github" {
-		return Integrations{}, fmt.Errorf("tracker %q: only github is supported in v0.1", t.Kind)
+		return Integrations{}, fmt.Errorf("tracker %q: kluzo run supports only github until the GitLab adapter implements the whole tracker port; kluzo doctor already checks it", t.Kind)
 	}
 	auth := github.Auth{Kind: github.AuthToken}
 	switch t.Auth.Kind {

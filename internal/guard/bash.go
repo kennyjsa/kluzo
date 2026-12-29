@@ -110,6 +110,8 @@ func (p Policy) writeTarget(verb, dir, target string) *Decision {
 	}
 	r, inside := p.rel(target)
 	switch {
+	case p.inContext(target):
+		return deny(RuleContextRO, "%s %s: the external context is read-only", verb, target)
 	case p.protected(r):
 		return deny(RuleProtectedPath, "%s %s: it is a protected path; record the need in gaps instead", verb, r)
 	case !inside && path.IsAbs(target) && !strings.HasPrefix(target, "/tmp/"):

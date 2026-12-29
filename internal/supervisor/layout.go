@@ -26,6 +26,10 @@ func (l Layout) Worktree(issue string) string { return filepath.Join(l.Worktrees
 // GatesCheckout is the clean checkout the gates of the node of an issue run in.
 func (l Layout) GatesCheckout(issue string) string { return filepath.Join(l.Gates(), issue) }
 
+// Context is the directory of the frozen external context (F33): one
+// directory per item of context: of kluzo.yaml.
+func (l Layout) Context() string { return filepath.Join(l.Dir, "context") }
+
 // SessionsHome is the synthetic HOME of the sessions (ADR 0024).
 func (l Layout) SessionsHome() string { return l.home(sessionsPlace) }
 

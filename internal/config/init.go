@@ -24,6 +24,28 @@ const builtinRouter = "roles/router.md"
 // projectNameToken is replaced, in the default kluzo.yaml, by the project name.
 const projectNameToken = "__PROJECT_NAME__"
 
+// githubBlock is the tracker block of the default kluzo.yaml; gitlabBlock
+// replaces it for `kluzo init --tracker gitlab`; TestGitLabTracker fails when
+// githubBlock drifts from the file.
+const githubBlock = `tracker:
+  kind: github                      # github | gitlab
+  repo: OWNER/REPO                  # TODO: your repository
+  auth:
+    kind: github_app                # github_app | token
+    app_id_env: KLUZO_GH_APP_ID
+    key_file_env: KLUZO_GH_APP_KEY
+    # kind: token -> token_env: KLUZO_GH_TOKEN (the default; GitLab: KLUZO_GL_TOKEN)
+`
+
+const gitlabBlock = `tracker:
+  kind: gitlab                      # github | gitlab
+  repo: GROUP/PROJECT               # TODO: your project (GROUP/SUBGROUP/PROJECT also works)
+  # base_url: https://gitlab.example.com   # a self-managed instance; the default is gitlab.com
+  auth:
+    kind: token
+    token_env: KLUZO_GL_TOKEN       # the default; scopes: api, write_repository
+`
+
 // ErrExists is returned by Init when it would overwrite an existing file.
 var ErrExists = errors.New("already exists")
 
@@ -33,7 +55,10 @@ var ErrExists = errors.New("already exists")
 //
 // The default roles and gates are placeholders that pass validation but are
 // marked TODO (docs/planning/questions.md, Q8).
-func Init(dir string) ([]string, error) {
+func Init(dir, tracker string) ([]string, error) {
+	if tracker != "github" && tracker != "gitlab" {
+		return nil, fmt.Errorf("unknown tracker %q (want github or gitlab)", tracker)
+	}
 	name := projectName(dir)
 	var files []string
 	err := fs.WalkDir(defaultsFS, defaultsRoot, func(p string, d fs.DirEntry, err error) error {
@@ -57,6 +82,9 @@ func Init(dir string) ([]string, error) {
 			return nil, fmt.Errorf("read embedded %s: %w", f, err)
 		}
 		data = []byte(strings.ReplaceAll(string(data), projectNameToken, string(quoted)))
+		if f == "kluzo.yaml" && tracker == "gitlab" {
+			data = []byte(strings.Replace(string(data), githubBlock, gitlabBlock, 1))
+		}
 		target := filepath.Join(dir, f)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return nil, fmt.Errorf("create %s: %w", filepath.Dir(target), err)

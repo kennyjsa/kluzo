@@ -352,25 +352,6 @@ func TestSetContractLine(t *testing.T) {
 	}
 }
 
-func TestMarkers(t *testing.T) {
-	body := withMarker("hello\n\nworld", "ef_1/comment")
-	clean, key := splitMarker(body)
-	if clean != "hello\n\nworld" || key != "ef_1/comment" {
-		t.Errorf("split = %q, %q", clean, key)
-	}
-	if clean, key := splitMarker(withMarker("", "k")); clean != "" || key != "k" {
-		t.Errorf("empty body: %q, %q", clean, key)
-	}
-	if clean, key := splitMarker("no marker <!-- kluzo:idem=k --> in the middle\nand more"); key != "" || !strings.Contains(clean, "more") {
-		t.Errorf("a marker that is not last is plain text: %q, %q", clean, key)
-	}
-	for _, bad := range []string{"", "a b", "a-->b", "a--b", "x\ny", strings.Repeat("a", 201)} {
-		if err := checkKey(bad); !errors.Is(err, ports.ErrInvalid) {
-			t.Errorf("checkKey(%q) = %v, want ErrInvalid", bad, err)
-		}
-	}
-}
-
 func TestRateLimit(t *testing.T) {
 	limited := func(remaining string, reset time.Time, retryAfter string) func(http.ResponseWriter, *http.Request) bool {
 		return func(w http.ResponseWriter, _ *http.Request) bool {
