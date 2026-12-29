@@ -63,6 +63,7 @@ func reportJournal() []store.Event {
 	add(291, contracts.EventGateFinished, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1", State: "failed"})
 	// The return by the gate carries its signature; the others of the fixture
 	// are from a journal before the signatures.
+	add(250, contracts.EventQueueWarned, "n2", "", contracts.QueueWarned{WaitedMS: 1_860_000, Areas: []string{"app"}, Held: []string{"1"}})
 	add(299, contracts.EventTriageDecided, "n1", "", contracts.TriageDecided{Rule: "gate-red", Action: contracts.TriageReturnImplementer, Cause: "gate_failed", Stage: "gate", Gate: "test", Count: 1})
 	add(300, contracts.EventNodeTransition, "n1", "", contracts.NodeTransition{From: "gating", To: "running", Reason: "gate_failed", Attempt: 1, Round: 1, Detail: "gates failed: test",
 		Signature: core.NewSignature("gate_failed", "gate", "test", "--- FAIL: TestX (0.12s)")})
@@ -170,6 +171,21 @@ func TestReportDecisionsHaveOneFormat(t *testing.T) {
 	}
 	if !reflect.DeepEqual(out.Decisions, want) {
 		t.Errorf("decisions = %+v, want %+v", out.Decisions, want)
+	}
+}
+
+// The report lists, per node, the waits for an area that were warned.
+func TestReportQueueWarnings(t *testing.T) {
+	out, err := buildReport("v1", reportSnapshot(), reportJournal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ReportQueueWarning{{At: "2026-11-08T12:04:10Z", QueueWarned: contracts.QueueWarned{WaitedMS: 1_860_000, Areas: []string{"app"}, Held: []string{"1"}}}}
+	if got := out.Nodes[1].QueueWarnings; !reflect.DeepEqual(got, want) {
+		t.Errorf("queue warnings = %+v, want %+v", got, want)
+	}
+	if got := out.Nodes[0].QueueWarnings; got == nil || len(got) != 0 {
+		t.Errorf("a node without a warning must have an empty list, got %#v", got)
 	}
 }
 

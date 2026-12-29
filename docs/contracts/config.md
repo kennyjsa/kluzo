@@ -86,6 +86,7 @@ milestone_gates:
 
 scheduler:
   max_parallel: 3              # nós em trabalho e sessões e gates ao mesmo tempo; padrão embutido 1 (ADR 0028)
+  queue_warn: 30m              # nó esperando área por mais que isso grava queue.warned e notifica, uma vez por espera (padrão 30m; 0 desliga)
 
 code_map:                      # opcional (ADR 0021)
   adapter: none                # none | cartog | lsp; só com um adaptador diferente de none as ferramentas kluzo_code_* são listadas (e só aos papéis que as declaram em mcp:)

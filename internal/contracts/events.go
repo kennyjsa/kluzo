@@ -43,6 +43,9 @@ const (
 	EventBudgetExhausted = "budget.exhausted"
 	EventBudgetRaised    = "budget.raised"
 	EventSessionStalled  = "session.stalled"
+	// EventQueueWarned records that a node waited for an area longer than
+	// scheduler.queue_warn.
+	EventQueueWarned = "queue.warned"
 	// EventModelSwitched records switch_model: the role of a node moved to
 	// its fallback model for the rest of the attempt.
 	EventModelSwitched = "model.switched"
@@ -226,6 +229,14 @@ type BudgetRaised struct {
 type SessionStalled struct {
 	IdleMS   int64  `json:"idle_ms"`
 	LastKind string `json:"last_kind"`
+}
+
+// QueueWarned is the payload of queue.warned: the node waited WaitedMS for the
+// Areas, held by the nodes of Held (issue references).
+type QueueWarned struct {
+	WaitedMS int64    `json:"waited_ms"`
+	Areas    []string `json:"areas"`
+	Held     []string `json:"held"`
 }
 
 // ModelSwitched is the payload of model.switched.

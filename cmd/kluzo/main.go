@@ -734,6 +734,9 @@ func printReport(w io.Writer, r app.ReportOutput) {
 			}
 			printf(w, "\n")
 		}
+		for _, v := range n.QueueWarnings {
+			printf(w, "  %s waited %d min for the areas %s, held by #%s\n", v.At, v.WaitedMS/60000, strings.Join(v.Areas, ", "), strings.Join(v.Held, ", #"))
+		}
 		for _, v := range n.Triage {
 			printf(w, "  %s triage: %s -> %s (%s", v.At, v.Cause, v.Action, ruleText(v.Rule))
 			if v.Count > 0 {
