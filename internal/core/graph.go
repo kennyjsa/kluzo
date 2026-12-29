@@ -337,17 +337,7 @@ func (g Graph) findCycle() []string {
 }
 
 // ShareArea reports whether two area lists share an area; the shared area never counts.
-func ShareArea(a, b []string) bool {
-	for _, x := range a {
-		if x == SharedArea {
-			continue
-		}
-		if slices.Contains(b, x) {
-			return true
-		}
-	}
-	return false
-}
+func ShareArea(a, b []string) bool { return len(sharedAreas(a, b)) > 0 }
 
 // NextToIntegrate picks the queued node whose turn it is in the merge queue:
 // none while a node integrates; otherwise the smallest reference among the
@@ -463,10 +453,8 @@ func (g Graph) Deadlock(maxParallel int) (Impasse, bool) {
 				continue
 			}
 			out.Queued, out.Blocked = appendNew(out.Queued, q), appendNew(out.Blocked, b)
-			for _, a := range qa {
-				if a != SharedArea && slices.Contains(ba, a) {
-					out.Areas = appendNew(out.Areas, a)
-				}
+			for _, a := range sharedAreas(qa, ba) {
+				out.Areas = appendNew(out.Areas, a)
 			}
 		}
 	}
