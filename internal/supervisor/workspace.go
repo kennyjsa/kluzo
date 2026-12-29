@@ -338,6 +338,19 @@ func person(db *store.DB, gen *ids.Generator, clk clock.Clock, project *config.P
 	return s, nil
 }
 
+// BranchOfIssue is the branch of the node of an issue, read from the journal.
+func BranchOfIssue(ctx context.Context, db *store.DB, project *config.Project, issue string) (string, error) {
+	snap, err := db.Snapshot(ctx)
+	if err != nil {
+		return "", err
+	}
+	n, err := snap.NodeByIssue(issue)
+	if err != nil {
+		return "", err
+	}
+	return NodeBranch(project, n), nil
+}
+
 // DecideNode applies the decision of a person on the node of an issue
 // (kluzo node retry, unblock, cancel), in one transaction with the moves,
 // their labels and comments, and the work it queues. A node is cancelled only

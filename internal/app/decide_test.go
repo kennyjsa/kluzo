@@ -31,7 +31,7 @@ func TestProposalAndNodeCommands(t *testing.T) {
 		t.Errorf("proposal decided without operators: %v", err)
 	}
 	for _, a := range []NodeAction{NodeRetry, NodeUnblock, NodeCancel} {
-		if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "1", Action: a}); !errors.Is(err, ErrNotOperator) {
+		if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "1", Action: a}); !errors.Is(err, ErrNotOperator) {
 			t.Errorf("node %s without operators: %v", a, err)
 		}
 	}
@@ -46,7 +46,8 @@ func TestProposalAndNodeCommands(t *testing.T) {
 		t.Fatalf("list = %+v, %v", items, err)
 	}
 	node1 := func(a NodeAction) error {
-		return DecideNode{Host: e.host}.Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "1", Action: a})
+		_, err := DecideNode{Host: e.host}.Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "1", Action: a})
+		return err
 	}
 	if err := node1(NodeUnblock); !errors.Is(err, ErrRefused) {
 		t.Errorf("unblock of a node blocked for a proposal: %v", err)
@@ -67,15 +68,15 @@ func TestProposalAndNodeCommands(t *testing.T) {
 	if err := node1(NodeCancel); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "#2") {
 		t.Errorf("cancel of a node #2 depends on: %v", err)
 	}
-	if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "2", Action: NodeCancel}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "#3") {
+	if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "2", Action: NodeCancel}); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "#3") {
 		t.Errorf("cancel of a node #3 depends on: %v", err)
 	}
 	for _, issue := range []string{"3", "2"} {
-		if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: issue, Action: NodeCancel}); err != nil {
+		if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: issue, Action: NodeCancel}); err != nil {
 			t.Fatalf("cancel #%s: %v", issue, err)
 		}
 	}
-	if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "77", Action: NodeRetry}); !errors.Is(err, ErrNoWorkspace) {
+	if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "77", Action: NodeRetry}); !errors.Is(err, ErrNoWorkspace) {
 		t.Errorf("unknown issue: %v", err)
 	}
 	st, err := Status{Host: e.host}.Execute(ctx, StatusInput{ConfigDir: e.dir, Milestone: "v0.1"})
@@ -149,7 +150,7 @@ func TestNodeCommandOnAnOlderJournal(t *testing.T) {
 	}
 	_ = raw.Close()
 	e.operators(t, "kenny")
-	if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: NodeCancel}); err != nil {
+	if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: NodeCancel}); err != nil {
 		t.Fatalf("cancel on an older journal: %v", err)
 	}
 	items, err := ListProposals{Host: e.host}.Execute(ctx, e.dir)
@@ -207,11 +208,11 @@ func TestNodeCancelOfAFailedNode(t *testing.T) {
 		}
 	}
 	detail("refs/heads/main moved")
-	if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: NodeCancel}); err != nil {
+	if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: NodeCancel}); err != nil {
 		t.Fatalf("cancel of a failed node: %v", err)
 	}
 	for _, a := range []NodeAction{NodeRetry, NodeUnblock, NodeCancel} {
-		if err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: a}); !errors.Is(err, ErrRefused) {
+		if _, err := (DecideNode{Host: e.host}).Execute(ctx, DecideNodeInput{ConfigDir: e.dir, Issue: "3", Action: a}); !errors.Is(err, ErrRefused) {
 			t.Errorf("%s of a cancelled node: %v", a, err)
 		}
 	}
