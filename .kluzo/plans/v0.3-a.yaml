@@ -1,0 +1,76 @@
+version: 1
+plan_version: 2
+milestone: v0.3-a
+
+# v0.3-a (PO, 29/12): fundação de segurança + prontidão do Kluzo para a v0.4 rodar como fatia única.
+# Plano completo da v0.3: /mnt/project-files/operacao/v0.3/plano-v0.3.md (fora do repo).
+# Kenny (22/12): menos fatias e mais cheias. Primeira onda com 4 nós em áreas disjuntas
+# (core, supervisor, gitops, gates+contracts) para testar max_parallel 4 de verdade
+# (na v0.2-k o paralelismo real ficou em 2).
+# Regra do PO: US$ 1,5 por nó planejado. 8 nós = US$ 12. Teto de nó: o do kluzo.yaml (sem teto próprio).
+# Critérios só testáveis dentro do nó (lição da #62).
+budget:
+  usd: 12
+
+tag: v0.3.0-a
+tag_message: "v0.3-a: fundação de segurança e prontidão para a fatia única"
+
+nodes:
+  - issue: 121
+    title: 'Release the areas of a node blocked on budget'
+    areas: [core]
+    acceptance:
+      - 'um nó bloqueado por orçamento ou cancelado deixa de segurar as áreas no `core.Graph` (`NextToDispatch`).'
+      - 'quando o nó volta (`node retry`/`unblock`), ele espera as áreas como um nó na fila, sem passar na frente de quem já está rodando.'
+      - 'testes de grafo cobrem: bloqueado solta a área, nó da fila entra, retry espera.'
+  - issue: 122
+    title: 'Warn when a node waits for an area longer than a limit'
+    areas: [supervisor]
+    acceptance:
+      - '`scheduler.queue_warn` no kluzo.yaml (padrão 30m) e notificação uma vez por nó quando ele passa do limite esperando área, nomeando o nó e a área que espera.'
+      - 'o evento entra no journal e aparece no `kluzo report` (tempo parado por nó).'
+      - 'teste com relógio falso: avisa uma vez, não repete, e para de avisar quando o nó sai da fila.'
+  - issue: 124
+    title: 'Push the node branch when a node is cancelled'
+    areas: [gitops]
+    acceptance:
+      - '`node cancel` faz push da branch do nó para o remoto antes de marcar o nó como cancelado, com o token do Kluzo.'
+      - 'a saída do comando mostra a branch publicada, pronta para PR.'
+      - 'teste com remoto git local; se o push falhar, o cancel falha e o nó não muda de estado.'
+  - issue: 127
+    title: 'Extensible gate contract for external checkers'
+    areas: [gates, contracts]
+    acceptance:
+      - 'um gate declarado no kluzo.yaml com comando, formato de saída (SARIF ou linhas `arquivo:linha: mensagem`) e severidade mínima que reprova.'
+      - 'os achados viram feedback para o implementer com arquivo e linha, como os gates atuais.'
+      - 'o contrato está em `docs/contracts/` e tem teste com um verificador falso que emite SARIF.'
+  - issue: 120
+    title: 'Start a milestone from a ready milestone with base: in the plan'
+    areas: [app, config]
+    acceptance:
+      - 'campo opcional `base: <milestone>` no plano (`internal/config/plan.go`, `docs/contracts/plan.md`); sem ele, nada muda.'
+      - 'com `base`, a branch da milestone nasce da cabeça de `milestone/<base>` e o evento `WorkspaceCreated` registra a base.'
+      - '`kluzo plan` recusa a base se o workspace dela não estiver `ready_to_merge` ou `merged`, com mensagem que diz o estado atual.'
+      - 'depois do merge da base na main, a sincronização de main existente roda sem conflito (teste com repositório git local).'
+  - issue: 123
+    title: 'Resume every active workspace with one command'
+    areas: [app]
+    acceptance:
+      - '`kluzo run --active` roda todos os workspaces não fechados do projeto (incluindo `ready_to_merge`, que espera o merge para fechar), cada um com seu log.'
+      - 'um workspace com erro não derruba os outros; o comando sai só quando todos fecharem.'
+      - '`docs/development.md` mostra como usá-lo como comando do container do runner.'
+  - issue: 126
+    title: 'Warn in doctor about credentials present but unused'
+    areas: [app]
+    acceptance:
+      - '`kluzo doctor` avisa quando há credencial do GitHub ou do modelo presente que o modo configurado não usa, dizendo só o nome da variável ou do arquivo (nunca o valor).'
+      - 'o aviso não falha o doctor; `--strict` o torna erro.'
+      - 'testes com ambiente falso para cada modo de autenticação.'
+  - issue: 125
+    title: 'Declare control_paths and list changed control code in the milestone PR'
+    areas: [config, gates, supervisor]
+    blocks_on: [127]
+    acceptance:
+      - '`control_paths` no kluzo.yaml (lista de globs, opcional) validado no carregamento.'
+      - 'o corpo do PR da milestone ganha a seção "código de controle alterado" com os arquivos e os nós que mexeram neles; sem alteração, a seção diz que não houve.'
+      - 'teste do corpo do PR com e sem arquivo de controle alterado.'
