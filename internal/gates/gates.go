@@ -6,6 +6,7 @@
 package gates
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/platform/exec"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
 	"github.com/kennyjsa/kluzo/internal/ports"
@@ -123,6 +125,7 @@ func (r *Runner) command(ctx context.Context, run ports.GateRun, timeout time.Du
 	}
 	rd := redact.New(append(append([]string(nil), r.cfg.Secrets...), run.Secrets...)...)
 	out := newSink(f, rd, r.cfg.LogMax)
+	out.wantLines = run.Format == contracts.GateFormatLines
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	st, runErr := exec.RunTo(runCtx, exec.Spec{Bin: "sh", Args: []string{"-c", run.Command}, Dir: run.Workdir, Env: run.Env}, out, outputGrace)
@@ -145,20 +148,8 @@ func (r *Runner) command(ctx context.Context, run ports.GateRun, timeout time.Du
 	case st.Code != 0:
 		res.State = ports.GateFailed
 	}
-	if run.Report != "" && res.State != ports.GatePassed {
-		report, junit, err := readReport(run.Workdir, run.Report)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			out.text.add(fmt.Sprintf("\n[kluzo] the report %s was not written\n", run.Report))
-		case err != nil:
-			out.text.add(fmt.Sprintf("\n[kluzo] the report %s could not be read: %v\n", run.Report, err))
-		default:
-			res.Failures = append(res.Failures, junit...)
-			res.Report = strings.TrimSuffix(log, ".log") + ".junit.xml"
-			if err := os.WriteFile(res.Report, []byte(rd.String(string(report))), 0o600); err != nil {
-				return ports.GateResult{}, fmt.Errorf("gate report: %w", err)
-			}
-		}
+	if err := r.report(run, &res, out, rd); err != nil {
+		return ports.GateResult{}, err
 	}
 	res.Failures = res.Failures[:min(len(res.Failures), failuresMax)]
 	for i := range res.Failures {
@@ -167,6 +158,65 @@ func (r *Runner) command(ctx context.Context, run ports.GateRun, timeout time.Du
 	}
 	res.Summary = out.text.String()
 	return res, nil
+}
+
+// report adds to res the failures the gate's report or output holds. A JUnit
+// report is read only when the gate did not pass; SARIF and lines findings
+// decide the gate themselves: a checker that exits 0 with a finding at or above
+// fail_on fails it, and a SARIF report that is missing or unreadable is an
+// error, never a pass.
+func (r *Runner) report(run ports.GateRun, res *ports.GateResult, out *sink, rd *redact.Redactor) error {
+	if res.State == ports.GateError {
+		return nil
+	}
+	sarif := run.Format == contracts.GateFormatSARIF
+	findings := run.Format == contracts.GateFormatLines || sarif
+	if run.Report == "" || (!findings && res.State == ports.GatePassed) {
+		if run.Format == contracts.GateFormatLines {
+			recordFindings(res, out.lines)
+		}
+		return nil
+	}
+	data, junit, err := readReport(run)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		out.text.add(fmt.Sprintf("\n[kluzo] the report %s was not written\n", run.Report))
+	case err != nil:
+		out.text.add(fmt.Sprintf("\n[kluzo] the report %s could not be read: %v\n", run.Report, err))
+	default:
+		res.Report = strings.TrimSuffix(res.LogRef, ".log") + "." + reportExt(run.Format)
+		if err := os.WriteFile(res.Report, []byte(rd.String(string(data))), 0o600); err != nil {
+			return fmt.Errorf("gate report: %w", err)
+		}
+		if findings {
+			recordFindings(res, junit)
+			return nil
+		}
+		res.Failures = append(res.Failures, junit...)
+		return nil
+	}
+	if findings && res.State == ports.GatePassed {
+		res.State = ports.GateError // no report to trust: the checker did not say it passed
+	}
+	return nil
+}
+
+// findings records the findings of a checker: they reprove the gate.
+func recordFindings(res *ports.GateResult, found []ports.TestFailure) {
+	res.Failures = append(res.Failures, found...)
+	if len(found) > 0 && res.State == ports.GatePassed {
+		res.State = ports.GateFailed
+	}
+}
+
+func reportExt(format string) string {
+	switch format {
+	case contracts.GateFormatSARIF:
+		return "sarif"
+	case contracts.GateFormatLines:
+		return "txt"
+	}
+	return "junit.xml"
 }
 
 // newLog returns a new log file for the run: <node>-<gate>-<sha>[-n].log.
@@ -218,13 +268,13 @@ func removeReport(workdir, report string) error {
 
 // readReport reads the JUnit report from inside the worktree: a path that
 // leaves it, through .. or a symlink, is refused by os.Root.
-func readReport(workdir, report string) ([]byte, []ports.TestFailure, error) {
-	root, err := os.OpenRoot(workdir)
+func readReport(run ports.GateRun) ([]byte, []ports.TestFailure, error) {
+	root, err := os.OpenRoot(run.Workdir)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.Open(report)
+	f, err := root.Open(run.Report)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -233,7 +283,15 @@ func readReport(workdir, report string) ([]byte, []ports.TestFailure, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	failures, err := junitFailures(data)
+	var failures []ports.TestFailure
+	switch run.Format {
+	case contracts.GateFormatSARIF:
+		failures, err = sarifFindings(data, cmp.Or(run.FailOn, contracts.SeverityError))
+	case contracts.GateFormatLines:
+		failures = lineFindings(string(data))
+	default:
+		failures, err = junitFailures(data)
+	}
 	return data, failures, err
 }
 

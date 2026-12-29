@@ -134,6 +134,11 @@ type Gate struct {
 	// Report is a JUnit XML report the command writes, relative to the
 	// worktree: its failures reach the prompt structured.
 	Report string `yaml:"report"`
+	// Format is what the command emits: junit (default), sarif (read from
+	// report) or lines (`file:line: message`, read from report or the output).
+	Format string `yaml:"format"`
+	// FailOn is the lowest SARIF level that fails the gate (default error).
+	FailOn string `yaml:"fail_on"`
 }
 
 // Scheduler configures node dispatch.
@@ -528,7 +533,29 @@ func validateGates(r report, path string, gates []Gate, secrets []string) {
 		case g.Report != "" && !filepath.IsLocal(g.Report):
 			r.add(join(p, "report"), fmt.Sprintf("%q must be a path inside the worktree", g.Report))
 		}
+		validateFormat(r, p, g)
 		validateEnvAllow(r, join(p, "env_allow"), g.EnvAllow, secrets)
+	}
+}
+
+// validateFormat checks the output format of a gate and its severity threshold.
+func validateFormat(r report, p string, g Gate) {
+	switch g.Format {
+	case "", contracts.GateFormatJUnit, contracts.GateFormatLines, contracts.GateFormatSARIF:
+	default:
+		r.add(join(p, "format"), fmt.Sprintf("unknown format %q (want junit, sarif or lines)", g.Format))
+	}
+	switch {
+	case g.Format != "" && g.Run == "":
+		r.add(join(p, "format"), "only valid with run")
+	case g.Format == contracts.GateFormatSARIF && g.Report == "":
+		r.add(join(p, "report"), "required when format is sarif")
+	}
+	switch {
+	case g.FailOn != "" && g.Format != contracts.GateFormatSARIF:
+		r.add(join(p, "fail_on"), "only valid with format: sarif")
+	case g.FailOn != "" && !contracts.SeverityKnown(g.FailOn):
+		r.add(join(p, "fail_on"), fmt.Sprintf("unknown severity %q (want note, warning or error)", g.FailOn))
 	}
 }
 

@@ -29,7 +29,9 @@ type GateRun struct {
 	Tracker        bool          // source: tracker: the checks of the CI for SHA
 	RequiredChecks []string      // with Tracker
 	Timeout        time.Duration // zero: the default of the implementation
-	Report         string        // a JUnit XML report the command writes, relative to Workdir
+	Report         string        // a report the command writes (JUnit, or SARIF), relative to Workdir
+	Format         string        // output format: junit (default), sarif or lines
+	FailOn         string        // with sarif: the lowest level that fails the gate (default error)
 	// Env is the whole environment of the command: env_allow of the gate,
 	// the caches and COMPOSE_PROJECT_NAME; nothing else of Kluzo.
 	Env []string
