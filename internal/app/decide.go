@@ -13,6 +13,7 @@ import (
 	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/store"
 	"github.com/kennyjsa/kluzo/internal/supervisor"
 )
@@ -393,16 +394,24 @@ type DecideNodeInput struct {
 	By        string // a login of tracker.operators; empty: the only operator
 }
 
-// Execute records the decision as an input of the core of the node.
-func (u DecideNode) Execute(ctx context.Context, in DecideNodeInput) error {
+// DecideNodeOutput is what the decision left: the branch a cancel published.
+type DecideNodeOutput struct {
+	Published string // "" when no branch was pushed
+}
+
+// Execute records the decision as an input of the core of the node. A cancel
+// first pushes the branch of the node, when it has one, with the token of the
+// bot: if the push fails the node keeps its state.
+func (u DecideNode) Execute(ctx context.Context, in DecideNodeInput) (DecideNodeOutput, error) {
+	var out DecideNodeOutput
 	h := u.Host.fill()
 	p, err := project(in.ConfigDir)
 	if err != nil {
-		return err
+		return out, err
 	}
 	who, err := operator(p, in.By)
 	if err != nil {
-		return err
+		return out, err
 	}
 	var input core.Input
 	switch in.Action {
@@ -413,11 +422,11 @@ func (u DecideNode) Execute(ctx context.Context, in DecideNodeInput) error {
 	case NodeCancel:
 		input = core.Cancel{By: who}
 	default:
-		return fmt.Errorf("unknown node action %q", in.Action)
+		return out, fmt.Errorf("unknown node action %q", in.Action)
 	}
 	ws, err := journalsOf(ctx, h, p, in.ConfigDir)
 	if err != nil {
-		return err
+		return out, err
 	}
 	var found []machineWorkspace
 	for _, w := range ws {
@@ -427,13 +436,55 @@ func (u DecideNode) Execute(ctx context.Context, in DecideNodeInput) error {
 	}
 	switch len(found) {
 	case 0:
-		return fmt.Errorf("%w is active with issue #%s", ErrNoWorkspace, in.Issue)
+		return out, fmt.Errorf("%w is active with issue #%s", ErrNoWorkspace, in.Issue)
 	case 1:
-		return writeJournal(ctx, found[0], func(db *store.DB) error {
+		err := writeJournal(ctx, found[0], func(db *store.DB) error {
+			if in.Action == NodeCancel {
+				branch, err := publishNode(ctx, h, p, in, db)
+				if err != nil {
+					return err
+				}
+				out.Published = branch
+			}
 			return supervisor.DecideNode(ctx, db, h.IDs, h.Clock, p, in.Issue, input)
 		})
+		if err != nil {
+			out.Published = "" // the node was not cancelled
+		}
+		return out, err
 	}
-	return fmt.Errorf("issue #%s is in %d active workspaces", in.Issue, len(found))
+	return out, fmt.Errorf("issue #%s is in %d active workspaces", in.Issue, len(found))
+}
+
+// publishNode pushes the branch of the node to the remote with the token of
+// the bot and returns it; a node that never had a branch publishes none.
+func publishNode(ctx context.Context, h Host, p *config.Project, in DecideNodeInput, db *store.DB) (string, error) {
+	branch, err := supervisor.BranchOfIssue(ctx, db, p, in.Issue)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(in.ConfigDir)
+	if err != nil {
+		return "", err
+	}
+	repo := filepath.Dir(abs)
+	git := gitops.New(gitops.Config{ParentEnv: h.Env})
+	has, err := git.HasBranch(ctx, repo, branch)
+	if err != nil || !has {
+		return "", err
+	}
+	integ, err := h.Connect(ctx, p, h.Env)
+	if err != nil {
+		return "", err
+	}
+	r, err := gitRemote(ctx, integ)
+	if err != nil {
+		return "", err
+	}
+	if err := git.Push(ctx, repo, r, "+refs/heads/"+branch+":refs/heads/"+branch); err != nil {
+		return "", fmt.Errorf("push %s before the cancel: %w", branch, err)
+	}
+	return branch, nil
 }
 
 // RetryEffects returns failed effects to pending (kluzo effect retry, the

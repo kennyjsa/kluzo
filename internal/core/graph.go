@@ -212,13 +212,15 @@ func HoldsSlot(s NodeState) bool {
 // limits integrating to one node, whatever max_parallel is.
 func HoldsMergeQueue(s NodeState) bool { return s == NodeIntegrating }
 
-// TakesArea reports whether a node in state s holds its areas. A blocked node
-// keeps its worktree and areas, though it holds no slot.
-func TakesArea(s NodeState) bool { return HoldsSlot(s) || s == NodeBlocked }
+// TakesArea reports whether a node in state s holds its areas: the nodes that
+// hold a slot do. A blocked node keeps its worktree but releases slot and
+// areas, so it does not hold up the nodes that wait for them; when it comes
+// back (retry, unblock) it waits for the areas like a node in the queue.
+func TakesArea(s NodeState) bool { return HoldsSlot(s) }
 
 // NextToDispatch picks the nodes to start now among the ready ones (in state
 // ready, or planned with their dependencies satisfied). It fills the free slots
-// (maxParallel minus the nodes that hold a slot; a blocked node holds none), never picks two nodes that share an area
+// (maxParallel minus the nodes that hold a slot; a blocked node holds none, nor areas), never picks two nodes that share an area
 // or a node that shares an area with an active one, and prefers the heaviest
 // critical weight, then the smallest ID. The result is deterministic.
 func (g Graph) NextToDispatch(maxParallel int) []string {
@@ -417,49 +419,6 @@ func sharedAreas(a, b []string) []string {
 		}
 	}
 	return out
-}
-
-// Impasse is a deadlock of the merge queue: queued nodes wait for blocked
-// nodes that share an area with them, and nothing else can advance.
-type Impasse struct {
-	Queued, Blocked []string // issue references, sorted
-	Areas           []string // the areas the two sides share, sorted
-}
-
-// Deadlock reports the impasse the graph is in, if any: no node works, none
-// is picked for the merge queue or for dispatch, and a queued node shares an
-// area with a blocked one (a blocked node takes its areas, so the queued node
-// waits for a person to decide it; ADR 0011, ADR 0028 D5).
-func (g Graph) Deadlock(maxParallel int) (Impasse, bool) {
-	var queued, blocked []string
-	for _, id := range g.ids() {
-		switch s := g.Nodes[id].State; {
-		case s == NodeQueued:
-			queued = append(queued, id)
-		case s == NodeBlocked:
-			blocked = append(blocked, id)
-		case HoldsSlot(s):
-			return Impasse{}, false // a node in work may still free the areas
-		}
-	}
-	if _, ok := g.NextToIntegrate(); ok || len(g.NextToDispatch(maxParallel)) > 0 {
-		return Impasse{}, false
-	}
-	var out Impasse
-	for _, q := range queued {
-		for _, b := range blocked {
-			qa, ba := g.Nodes[q].Areas, g.Nodes[b].Areas
-			if !ShareArea(qa, ba) {
-				continue
-			}
-			out.Queued, out.Blocked = appendNew(out.Queued, q), appendNew(out.Blocked, b)
-			for _, a := range sharedAreas(qa, ba) {
-				out.Areas = appendNew(out.Areas, a)
-			}
-		}
-	}
-	slices.Sort(out.Areas)
-	return out, len(out.Queued) > 0
 }
 
 func appendNew(list []string, s string) []string {
