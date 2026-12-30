@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/platform/glob"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
 	"github.com/kennyjsa/kluzo/internal/platform/text"
 	"github.com/kennyjsa/kluzo/internal/ports"
@@ -191,6 +193,11 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 		return err
 	}
 	body = syncsSection(body, syncs)
+	control, err := s.controlChanges(ctx, snap.Nodes)
+	if err != nil {
+		return err
+	}
+	body = controlSection(body, control)
 	pr, err := s.d.SCM.OpenPR(ctx, ports.NewPR{Title: "Milestone " + s.cfg.Milestone, Body: body, Head: b, Base: s.mainBranch()}, f.IdemKey)
 	if err != nil {
 		return err
@@ -267,6 +274,64 @@ func syncsSection(body string, syncs []contracts.MilestoneSynced) string {
 	b.WriteString("\n### Synced with main\n\nThese commits of the main branch entered the milestone between integrations, each followed by the gates.\n\n")
 	for _, s := range syncs {
 		b.WriteString("- " + s.Line() + "\n")
+	}
+	return body + b.String()
+}
+
+// controlChange is a file of the control code (control_paths) and the issues
+// of the integrated nodes that changed it.
+type controlChange struct {
+	Path  string
+	Nodes []string
+}
+
+// controlChanges lists the files matching control_paths that the integrated
+// nodes changed in their merges, in path order. Nothing is listed when
+// control_paths is empty.
+func (s *Supervisor) controlChanges(ctx context.Context, nodes []store.NodeRow) ([]controlChange, error) {
+	globs := s.cfg.Project.Config.ControlPaths
+	if len(globs) == 0 {
+		return nil, nil
+	}
+	by := map[string][]string{}
+	for _, n := range nodes {
+		if n.State != core.NodeIntegrated || n.MergedSHA == "" {
+			continue
+		}
+		files, err := s.d.Git.Diff(ctx, s.cfg.Repo, n.MergedSHA+"^1", n.MergedSHA)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if slices.ContainsFunc(globs, func(g string) bool { return glob.Match(g, f.Path) }) {
+				by[f.Path] = append(by[f.Path], n.IssueRef)
+			}
+		}
+	}
+	out := make([]controlChange, 0, len(by))
+	for path, refs := range by {
+		out = append(out, controlChange{Path: path, Nodes: refs})
+	}
+	slices.SortFunc(out, func(a, b controlChange) int { return cmp.Compare(a.Path, b.Path) })
+	return out, nil
+}
+
+// controlSection adds the section Control code changed to the PR body: each
+// file with the nodes that changed it, or that nothing changed.
+func controlSection(body string, changes []controlChange) string {
+	var b strings.Builder
+	b.WriteString("\n### Control code changed\n\n")
+	if len(changes) == 0 {
+		b.WriteString("No control code changed.\n")
+		return body + b.String()
+	}
+	b.WriteString("Review these files with care: they enforce the rules the agents work under.\n\n")
+	for _, c := range changes {
+		refs := make([]string, len(c.Nodes))
+		for i, n := range c.Nodes {
+			refs[i] = "#" + n
+		}
+		fmt.Fprintf(&b, "- %s (%s)\n", c.Path, strings.Join(refs, ", "))
 	}
 	return body + b.String()
 }

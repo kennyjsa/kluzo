@@ -88,3 +88,22 @@ func TestPRBodyListsTheSyncsWithMain(t *testing.T) {
 		t.Errorf("body:\n%s", got)
 	}
 }
+
+// The PR has the section Control code changed: the files and the nodes that
+// changed them, or the word that nothing changed.
+func TestPRBodyListsTheControlCodeChanged(t *testing.T) {
+	body := "Milestone v1.\n"
+	none := controlSection(body, nil)
+	if !strings.Contains(none, "### Control code changed\n\nNo control code changed.\n") {
+		t.Errorf("without changes:\n%s", none)
+	}
+	got := controlSection(body, []controlChange{{Path: "internal/guard/guard.go", Nodes: []string{"3", "5"}}, {Path: "internal/platform/redact/redact.go", Nodes: []string{"5"}}})
+	for _, want := range []string{"### Control code changed\n", "- internal/guard/guard.go (#3, #5)\n", "- internal/platform/redact/redact.go (#5)\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("body:\n%s\nwant %q", got, want)
+		}
+	}
+	if strings.Contains(got, "No control code changed") {
+		t.Errorf("body says nothing changed:\n%s", got)
+	}
+}

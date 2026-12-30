@@ -77,7 +77,7 @@ code_map:
   exclude: ["vendor/**", "web/dist/**"]
 
 secret_paths: ["[bad"]
-
+control_paths: ["[bad"]
 worktree:
   include: ["../outside"]
   timeout: -1m
