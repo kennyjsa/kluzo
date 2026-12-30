@@ -125,6 +125,9 @@ type Supervisor struct {
 	// cursors the last comment read of each issue.
 	answersPolled time.Time
 	cursors       map[string]string
+	// queueWarned are the nodes (ids) already warned for the wait they are
+	// in; a node that stops waiting leaves the set.
+	queueWarned map[string]bool
 
 	// indexed is the commit the code index reflects, under indexMu.
 	indexMu sync.Mutex
@@ -455,6 +458,7 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot, work cor
 	if err != nil {
 		return false, err
 	}
+	s.warnQueueWaits(ctx, snap, g)
 	// The graph names its nodes by issue: every ref it returns is a node of
 	// the snapshot.
 	byRef := func(ref string) store.NodeRow { n, _ := snap.NodeByIssue(ref); return n }

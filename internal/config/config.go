@@ -144,6 +144,21 @@ type Gate struct {
 // Scheduler configures node dispatch.
 type Scheduler struct {
 	MaxParallel int `yaml:"max_parallel"`
+	// QueueWarn is how long a node may wait for an area before a warning is
+	// journaled and notified; nil means DefaultQueueWarn, 0 off.
+	QueueWarn *time.Duration `yaml:"queue_warn"`
+}
+
+// DefaultQueueWarn is scheduler.queue_warn when unset.
+const DefaultQueueWarn = 30 * time.Minute
+
+// QueueWarnLimit is scheduler.queue_warn, DefaultQueueWarn when unset. Zero
+// means the warning is off.
+func (c *Config) QueueWarnLimit() time.Duration {
+	if c.Scheduler.QueueWarn != nil {
+		return *c.Scheduler.QueueWarn
+	}
+	return DefaultQueueWarn
 }
 
 // CodeMap configures the code map used by the kluzo_code_* tools (v0.3, ADR 0021).
@@ -304,6 +319,9 @@ func (c *Config) validate(r report) {
 	c.validateTracker(r)
 	if c.Scheduler.MaxParallel < 0 {
 		r.add("scheduler.max_parallel", "must not be negative")
+	}
+	if c.Scheduler.QueueWarn != nil && *c.Scheduler.QueueWarn < 0 {
+		r.add("scheduler.queue_warn", "must not be negative")
 	}
 	for name, globs := range c.Areas {
 		if len(globs) == 0 {

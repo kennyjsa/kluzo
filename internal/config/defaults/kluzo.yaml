@@ -49,6 +49,7 @@ secret_paths: [".env", ".env.*"]    # file tools may not read these (the shell c
 
 scheduler:
   max_parallel: 1
+  queue_warn: 30m
 
 security:
   allow_host_credentials: false

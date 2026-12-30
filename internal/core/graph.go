@@ -339,17 +339,7 @@ func (g Graph) findCycle() []string {
 }
 
 // ShareArea reports whether two area lists share an area; the shared area never counts.
-func ShareArea(a, b []string) bool {
-	for _, x := range a {
-		if x == SharedArea {
-			continue
-		}
-		if slices.Contains(b, x) {
-			return true
-		}
-	}
-	return false
-}
+func ShareArea(a, b []string) bool { return len(sharedAreas(a, b)) > 0 }
 
 // NextToIntegrate picks the queued node whose turn it is in the merge queue:
 // none while a node integrates; otherwise the smallest reference among the
@@ -371,6 +361,71 @@ func (g Graph) NextToIntegrate() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// AreaWait is a node that waits for areas another node holds.
+type AreaWait struct {
+	Node  string   // issue reference of the waiting node
+	Areas []string // the areas it shares with the holders, sorted
+	Held  []string // issue references of the nodes that hold them, sorted
+}
+
+// WaitingForArea lists the nodes that wait for an area: a queued node that
+// shares an area with a node still in work (the rule of NextToIntegrate), and
+// a ready node, or a planned one with its dependencies satisfied, that shares
+// an area with a node that takes areas (the rule of NextToDispatch). In
+// reference order.
+func (g Graph) WaitingForArea() []AreaWait {
+	ready := map[string]bool{}
+	for _, id := range g.Ready() {
+		ready[id] = true
+	}
+	var out []AreaWait
+	for _, id := range g.ids() {
+		n := g.Nodes[id]
+		queued := n.State == NodeQueued
+		if !queued && n.State != NodeReady && !ready[id] {
+			continue
+		}
+		w := AreaWait{Node: id}
+		for _, hid := range g.ids() {
+			h := g.Nodes[hid]
+			if hid == id || !TakesArea(h.State) || (queued && h.State == NodeQueued) {
+				continue
+			}
+			shared := sharedAreas(n.Areas, h.Areas)
+			if len(shared) == 0 {
+				continue
+			}
+			w.Held = append(w.Held, hid)
+			for _, a := range shared {
+				w.Areas = appendNew(w.Areas, a)
+			}
+		}
+		if len(w.Held) > 0 {
+			slices.Sort(w.Areas)
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// sharedAreas are the areas two lists have in common; the shared area never counts.
+func sharedAreas(a, b []string) []string {
+	var out []string
+	for _, x := range a {
+		if x != SharedArea && slices.Contains(b, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func appendNew(list []string, s string) []string {
+	if slices.Contains(list, s) {
+		return list
+	}
+	return append(list, s)
 }
 
 // AreaDeviation lists, sorted, the areas a node's diff touched that it did

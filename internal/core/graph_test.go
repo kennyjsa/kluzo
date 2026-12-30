@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -280,6 +281,35 @@ func TestHoldsSlot(t *testing.T) {
 			}
 			if got := HoldsMergeQueue(tt.state); got != tt.queue {
 				t.Errorf("HoldsMergeQueue = %v, want %v", got, tt.queue)
+			}
+		})
+	}
+}
+
+// A node waits for an area when it is queued behind a node in work, or ready
+// (or planned with its dependencies met) behind a node that takes areas.
+func TestWaitingForArea(t *testing.T) {
+	node := func(s NodeState, areas ...string) GraphNode { return GraphNode{State: s, Areas: areas} }
+	tests := []struct {
+		name  string
+		nodes map[string]GraphNode
+		want  []AreaWait
+	}{
+		{"queued behind a running node", map[string]GraphNode{"1": node(NodeRunning, "app", "db"), "2": node(NodeQueued, "db", "web")},
+			[]AreaWait{{Node: "2", Areas: []string{"db"}, Held: []string{"1"}}}},
+		{"a blocked node holds no area", map[string]GraphNode{"1": node(NodeBlocked, "app"), "2": node(NodeReady, "app")}, nil},
+		{"planned with no dependency waits as ready", map[string]GraphNode{"1": node(NodeRunning, "app"), "2": node(NodePlanned, "app")},
+			[]AreaWait{{Node: "2", Areas: []string{"app"}, Held: []string{"1"}}}},
+		{"queued nodes do not hold each other", map[string]GraphNode{"1": node(NodeQueued, "app"), "2": node(NodeQueued, "app")}, nil},
+		{"no area in common", map[string]GraphNode{"1": node(NodeRunning, "app"), "2": node(NodeQueued, "web")}, nil},
+		{"the shared area never counts", map[string]GraphNode{"1": node(NodeRunning, SharedArea), "2": node(NodeQueued, SharedArea)}, nil},
+		{"two holders", map[string]GraphNode{"1": node(NodeRunning, "a"), "2": node(NodeGating, "b"), "3": node(NodeReady, "a", "b")},
+			[]AreaWait{{Node: "3", Areas: []string{"a", "b"}, Held: []string{"1", "2"}}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := (Graph{Nodes: tt.nodes}).WaitingForArea(); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("got %+v, want %+v", got, tt.want)
 			}
 		})
 	}
