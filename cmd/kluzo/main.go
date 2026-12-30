@@ -408,15 +408,19 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}{
 		{"retry <issue>", "start a new attempt of a blocked node, if one is left", app.NodeRetry},
 		{"unblock <issue>", "put a blocked node back where it was, after you acted, and run its step again", app.NodeUnblock},
-		{"cancel <issue>", "remove the node from the milestone (its branch stays on the remote)", app.NodeCancel},
+		{"cancel <issue>", "remove the node from the milestone (its branch is pushed to the remote first)", app.NodeCancel},
 	} {
 		c := &cobra.Command{Use: n.use, Short: n.short, Args: args(1)}
 		by := byFlag(c)
 		c.RunE = func(cmd *cobra.Command, a []string) error {
 			issue := strings.TrimPrefix(a[0], "#")
 			in := app.DecideNodeInput{ConfigDir: *dir, Issue: issue, Action: n.action, By: *by}
-			if err := (app.DecideNode{Host: host()}).Execute(cmd.Context(), in); err != nil {
+			out, err := (app.DecideNode{Host: host()}).Execute(cmd.Context(), in)
+			if err != nil {
 				return err
+			}
+			if out.Published != "" {
+				printf(stdout, "branch %s published, ready for a PR\n", out.Published)
 			}
 			printf(stdout, "node #%s: %s recorded; kluzo run carries it out\n", issue, n.action)
 			return nil
