@@ -445,3 +445,57 @@ func TestAnswerCommand(t *testing.T) {
 		t.Errorf("answered twice: %v", err)
 	}
 }
+
+// AC1, AC2 of kluzo run --active: every workspace not closed is run, the
+// ready_to_merge ones too; a workspace that fails does not stop the others.
+func TestRunActive(t *testing.T) {
+	for state, want := range map[core.WorkspaceState]bool{
+		core.WorkspaceRunning: true, core.WorkspacePaused: true, core.WorkspaceClosing: true, core.WorkspaceReadyToMerge: true,
+		core.WorkspaceApproved: true, core.WorkspaceMerged: false, core.WorkspaceArchived: false, core.WorkspaceCancelled: false,
+		core.WorkspaceFailed: false, core.WorkspaceAwaitingApproval: false, core.WorkspaceRefining: false,
+	} {
+		if runnable(state) != want {
+			t.Errorf("runnable(%s) = %v", state, !want)
+		}
+	}
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	called := false
+	run := func(_ context.Context, _ Host, _ RunWorkspaceInput) (core.WorkspaceState, error) {
+		called = true
+		return core.WorkspaceMerged, nil
+	}
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RunActive{Host: e.host, Run: run}.Execute(ctx, e.dir)
+	if err != nil || len(got) != 0 || called {
+		t.Errorf("workspace awaiting approval: %+v, %v, called=%v", got, err, called)
+	}
+}
+
+// The failure of one workspace is in its result and the others still run.
+func TestRunActiveKeepsGoingAfterAnError(t *testing.T) {
+	ctx := context.Background()
+	e := newWorkspaceEnv(t)
+	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	e.operators(t, "kenny")
+	if err := (ApprovePlan{Host: e.host}).Execute(ctx, ApprovePlanInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	var logged Host
+	run := func(_ context.Context, h Host, _ RunWorkspaceInput) (core.WorkspaceState, error) {
+		logged = h
+		return "", boom
+	}
+	got, err := RunActive{Host: e.host, Run: run}.Execute(ctx, e.dir)
+	if err != nil || len(got) != 1 || got[0].Milestone != "v0.1" || !errors.Is(got[0].Err, boom) {
+		t.Fatalf("results = %+v, %v", got, err)
+	}
+	if logged.Log == nil {
+		t.Error("the workspace runs without its log")
+	}
+}

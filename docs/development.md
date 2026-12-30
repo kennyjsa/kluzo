@@ -51,6 +51,7 @@ kluzo doctor                     # 0 ok, 2 configuração inválida, 3 integraç
 kluzo plan <título> [--ref n]    # cria o workspace, aguardando aprovação
 kluzo approve <título> [--by l]  # aprova (um dos tracker.operators); o plano vai em commit na branch da milestone
 kluzo run <título>               # executa até o PR milestone → main ser mergeado (por você)
+kluzo run --active               # executa todos os workspaces não fechados do projeto, cada um com seu log; sai quando todos fecharem
 kluzo status <título> [--json] [--follow]
 kluzo eval <conjunto> --out <dir> [--prepare] [--json]   # A/B do mapa de código: prepara os dois braços ou compara os journals
 kluzo pause|resume <título>
@@ -58,6 +59,14 @@ kluzo proposal list|approve <id>|reject <id>
 kluzo node retry|unblock|cancel <issue>
 kluzo effect retry <id>|--all    # devolve um efeito failed a pending, depois de corrigir a causa
 kluzo clean [--yes] [--images]   # lista o que sobrou; --yes remove
+```
+
+### Retomar tudo depois de um restart do Docker
+
+Um `kluzo run` morre com o container e não volta sozinho. Use `kluzo run --active` como comando do container do runner, com a política de restart do Docker: ele retoma do journal todos os workspaces do projeto que não fecharam (inclusive `ready_to_merge`, que espera o merge) e cada linha do log leva `milestone=<título>`. Um workspace com erro não derruba os outros: o erro sai no fim, com código diferente de zero, e o comando só sai quando todos pararem. Workspaces aguardando aprovação do plano ficam de fora.
+
+```
+docker run -d --restart unless-stopped <imagem-do-runner> kluzo run --active
 ```
 
 Variáveis lidas pelo Kluzo (nunca de `.kluzo/`): o token do bot (`KLUZO_GH_TOKEN`, ou `tracker.auth.token_env`; ou o GitHub App em `KLUZO_GH_APP_ID` e `KLUZO_GH_APP_KEY`), com as permissões de [integrations.md](architecture/integrations.md#permissões-no-github), e a credencial do modelo das sessões (`CLAUDE_CODE_OAUTH_TOKEN` ou `ANTHROPIC_API_KEY`, ADR 0024; um login do `claude` não substitui a variável e conta como credencial do host). Na v0.1 as notificações saem no log do `kluzo run`.
