@@ -71,6 +71,7 @@ func TestLoadErrors(t *testing.T) {
 		}},
 		{"cfg-bad-resources", []want{
 			{"kluzo.yaml", 79, "secret_paths[0]", "not a valid glob"},
+			{"kluzo.yaml", 80, "control_paths[0]", "not a valid glob"},
 			{"kluzo.yaml", 82, "worktree.include[0]", "clean path"},
 			{"kluzo.yaml", 83, "worktree.timeout", "negative"},
 			{"kluzo.yaml", 84, "worktree.env_allow[1]", `"NPM-TOKEN" is not an environment variable name`},

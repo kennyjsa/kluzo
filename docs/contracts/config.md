@@ -119,6 +119,7 @@ worktree:                      # preparo de cada worktree, executado pelo Kluzo 
 # env_allow (gates, runtimes, worktree) não aceita HOME, PATH, SSH_AUTH_SOCK, GIT_*, KLUZO_*,
 # CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY nem as variáveis de credencial do tracker e do notify
 secret_paths: [".env", ".env.*"]   # o hook nega leitura por ferramenta de arquivo; leitura via shell é limite conhecido
+control_paths: []                  # opcional: globs do código de controle; o PR da milestone lista os arquivos alterados e os nós (ADR 0029)
 
 caches: [go, node]               # ecossistemas com cache de download compartilhado (ADR 0025)
 

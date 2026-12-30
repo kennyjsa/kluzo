@@ -1,12 +1,19 @@
 package supervisor
 
 import (
+	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/kennyjsa/kluzo/internal/config"
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -86,5 +93,104 @@ func TestPRBodyListsTheSyncsWithMain(t *testing.T) {
 	got := syncsSection(body, []contracts.MilestoneSynced{{BeforeSHA: "1111111aaa", AfterSHA: "2222222bbb", MainSHA: "3333333ccc"}})
 	if !strings.Contains(got, "### Synced with main") || !strings.Contains(got, "- sync main 3333333: milestone 1111111 -> 2222222") {
 		t.Errorf("body:\n%s", got)
+	}
+}
+
+// The PR has the section Control code changed: the files and the nodes that
+// changed them, or the word that nothing changed.
+func TestPRBodyListsTheControlCodeChanged(t *testing.T) {
+	body := "Milestone v1.\n"
+	none := controlSection(body, nil)
+	if !strings.Contains(none, "### Control code changed\n\nNo control code changed.\n") {
+		t.Errorf("without changes:\n%s", none)
+	}
+	got := controlSection(body, []controlChange{{Path: "internal/guard/guard.go", Nodes: []string{"3", "5"}}, {Path: "internal/platform/redact/redact.go", Nodes: []string{"5"}}})
+	for _, want := range []string{"### Control code changed\n", "- internal/guard/guard.go (#3, #5)\n", "- internal/platform/redact/redact.go (#5)\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("body:\n%s\nwant %q", got, want)
+		}
+	}
+	if strings.Contains(got, "No control code changed") {
+		t.Errorf("body says nothing changed:\n%s", got)
+	}
+}
+
+// controlChanges reads the merge of each integrated node: a file matching
+// control_paths is listed with the nodes that changed it, a cancelled node does
+// not count, and without a match or without control_paths the body says that
+// nothing changed.
+func TestControlChangesReadsTheMergesOfTheIntegratedNodes(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(repo, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit("add", name)
+	}
+	runGit("init", "-q", "-b", "main")
+	write("README.md", "base")
+	runGit("commit", "-q", "-m", "base")
+	merge := func(branch string, files ...string) string {
+		runGit("checkout", "-q", "-b", branch, "main")
+		for _, f := range files {
+			write(f, branch)
+		}
+		runGit("commit", "-q", "-m", branch)
+		runGit("checkout", "-q", "main")
+		runGit("merge", "-q", "--no-ff", "-m", "merge "+branch, branch)
+		return runGit("rev-parse", "HEAD")
+	}
+	a := merge("a", "internal/guard/guard.go", "docs/a.md")
+	b := merge("b", "internal/guard/guard.go")
+	c := merge("c", "internal/gates/gates.go")
+
+	nodes := []store.NodeRow{
+		{IssueRef: "1", State: core.NodeIntegrated, MergedSHA: a},
+		{IssueRef: "2", State: core.NodeIntegrated, MergedSHA: b},
+		{IssueRef: "3", State: core.NodeCancelled, MergedSHA: c},
+	}
+	s := &Supervisor{d: Deps{Git: gitops.New(gitops.Config{ParentEnv: os.Environ()})}}
+	s.cfg.Repo = repo
+	s.cfg.Project = &config.Project{}
+
+	s.cfg.Project.Config.ControlPaths = []string{"internal/guard/**", "internal/gates/**"}
+	got, err := s.controlChanges(context.Background(), nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []controlChange{{Path: "internal/guard/guard.go", Nodes: []string{"1", "2"}}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("controlChanges = %+v, want %+v", got, want)
+	}
+	if body := controlSection("", got); !strings.Contains(body, "- internal/guard/guard.go (#1, #2)\n") || strings.Contains(body, "docs/a.md") {
+		t.Errorf("body:\n%s", body)
+	}
+
+	s.cfg.Project.Config.ControlPaths = []string{"internal/gates/**"}
+	got, err = s.controlChanges(context.Background(), nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := controlSection("", got); !strings.Contains(body, "No control code changed.") {
+		t.Errorf("no integrated node touched a control file, body:\n%s", body)
+	}
+
+	s.cfg.Project.Config.ControlPaths = nil
+	if got, err = s.controlChanges(context.Background(), nodes); err != nil || len(got) != 0 {
+		t.Errorf("without control_paths: %+v, %v", got, err)
 	}
 }

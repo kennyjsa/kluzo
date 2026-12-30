@@ -25,8 +25,12 @@ type Config struct {
 	ProtectedPaths []string            `yaml:"protected_paths"`
 	// SecretPaths are files the harness hook refuses to let a file tool read.
 	SecretPaths []string `yaml:"secret_paths"`
-	Worktree    Worktree `yaml:"worktree"`
-	Caches      []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
+	// ControlPaths are globs of the control code (guard, gates, redaction,
+	// credentials, session environment, the secret_paths hook); the milestone PR
+	// lists the changes to them (ADR 0029).
+	ControlPaths []string `yaml:"control_paths"`
+	Worktree     Worktree `yaml:"worktree"`
+	Caches       []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
 	// References are repository paths listed in the Focus of every task (F33).
 	References []Reference `yaml:"references"`
 	// Context is external material copied, frozen, into the workspace by
@@ -473,11 +477,16 @@ var (
 	retentionSize = regexp.MustCompile(`^[0-9]+(MB|GB|TB)$`)
 )
 
-// validateWorkspaceResources checks secret_paths, worktree, caches and retention.
+// validateWorkspaceResources checks secret_paths, control_paths, worktree, caches and retention.
 func (c *Config) validateWorkspaceResources(r report) {
 	for i, g := range c.SecretPaths {
 		if glob.Valid(g) != nil {
 			r.add(idx("secret_paths", i), fmt.Sprintf("%q is not a valid glob", g))
+		}
+	}
+	for i, g := range c.ControlPaths {
+		if glob.Valid(g) != nil {
+			r.add(idx("control_paths", i), fmt.Sprintf("%q is not a valid glob", g))
 		}
 	}
 	if c.Worktree.Timeout < 0 {
