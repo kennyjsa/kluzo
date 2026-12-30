@@ -206,19 +206,39 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(approveCmd)
 
-	root.AddCommand(&cobra.Command{
-		Use: "run <milestone>", Short: "run (or go on running) the milestone until it is over or interrupted", Args: args(1),
-		RunE: func(cmd *cobra.Command, a []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			state, err := app.RunWorkspace{Host: host(), Version: version}.Execute(ctx, app.RunWorkspaceInput{ConfigDir: *dir, Milestone: a[0]})
+	runCmd := &cobra.Command{
+		Use: "run <milestone> | --active", Short: "run (or go on running) the milestone until it is over or interrupted; --active runs every workspace not closed", Args: cobra.MaximumNArgs(1),
+	}
+	active := runCmd.Flags().Bool("active", false, "run every workspace of the project that is not closed, each with its own log; exits when all are closed")
+	runCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if *active == (len(a) == 1) {
+			return usageError{errors.New("run takes a milestone or --active, not both nor neither")}
+		}
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if *active {
+			results, err := app.RunActive{Host: host(), Version: version}.Execute(ctx, *dir)
 			if err != nil {
 				return err
 			}
-			printf(stdout, "workspace %s: %s\n", a[0], state)
-			return nil
-		},
-	})
+			var errs []error
+			for _, r := range results {
+				if r.Err != nil {
+					errs = append(errs, fmt.Errorf("workspace %s: %w", r.Milestone, r.Err))
+					continue
+				}
+				printf(stdout, "workspace %s: %s\n", r.Milestone, r.State)
+			}
+			return errors.Join(errs...)
+		}
+		state, err := app.RunWorkspace{Host: host(), Version: version}.Execute(ctx, app.RunWorkspaceInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		printf(stdout, "workspace %s: %s\n", a[0], state)
+		return nil
+	}
+	root.AddCommand(runCmd)
 
 	statusCmd := &cobra.Command{
 		Use: "status [milestone]", Short: "state of the milestone and its nodes; without one, the workspaces of the project", Args: cobra.MaximumNArgs(1),
