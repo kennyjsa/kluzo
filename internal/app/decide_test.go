@@ -5,15 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
 	"github.com/kennyjsa/kluzo/internal/platform/ids"
+	"github.com/kennyjsa/kluzo/internal/ports"
 	"github.com/kennyjsa/kluzo/internal/store"
 )
 
@@ -474,28 +477,92 @@ func TestRunActive(t *testing.T) {
 	}
 }
 
-// The failure of one workspace is in its result and the others still run.
+// moveTo appends a transition of the workspace of a milestone to the state
+// given, as the supervisor would have left it.
+func moveTo(t *testing.T, e workspaceEnv, milestone string, to core.WorkspaceState) {
+	t.Helper()
+	ctx := context.Background()
+	p, err := project(e.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl, err := place(e.host.fill().Env, p, e.dir, milestone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, pl.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	evs, err := db.Events(ctx, 0, 1)
+	if err != nil || len(evs) == 0 {
+		t.Fatal(err)
+	}
+	snap, err := db.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hd := evs[0].Header
+	hd.ID += "-to-" + string(to)
+	payload := `{"from":"` + string(snap.Workspace.State) + `","to":"` + string(to) + `","reason":"test"}`
+	err = db.Tx(ctx, func(x *store.Tx) error {
+		_, err := x.Append(store.Event{Header: hd, Kind: contracts.EventWorkspaceTransition, Payload: []byte(payload)})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Of two workspaces to run, one ready_to_merge and one that fails, both are
+// passed to Run, both results come back, and a merged one is left alone.
 func TestRunActiveKeepsGoingAfterAnError(t *testing.T) {
 	ctx := context.Background()
 	e := newWorkspaceEnv(t)
-	if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
-		t.Fatal(err)
+	for _, m := range []string{"v0.1", "v0.2", "v0.3"} {
+		if m != "v0.1" {
+			ms := e.tracker.AddMilestone(m, "")
+			issue, err := e.tracker.CreateIssue(ctx, ports.NewIssue{Title: "issue", MilestoneRef: ms}, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := strings.Join([]string{"version: 1", "plan_version: 1", "milestone: " + m, "nodes:", "  - issue: " + issue.Ref, "    areas: [store]", "    acceptance: [persists]", ""}, "\n")
+			if err := os.WriteFile(filepath.Join(e.dir, "plans", m+".yaml"), []byte(plan), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := (PlanWorkspace{Host: e.host}).Execute(ctx, PlanWorkspaceInput{ConfigDir: e.dir, Milestone: m}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	e.operators(t, "kenny")
-	if err := (ApprovePlan{Host: e.host}).Execute(ctx, ApprovePlanInput{ConfigDir: e.dir, Milestone: "v0.1"}); err != nil {
-		t.Fatal(err)
-	}
+	moveTo(t, e, "v0.1", core.WorkspaceReadyToMerge)
+	moveTo(t, e, "v0.2", core.WorkspaceRunning)
+	moveTo(t, e, "v0.3", core.WorkspaceMerged)
 	boom := errors.New("boom")
-	var logged Host
-	run := func(_ context.Context, h Host, _ RunWorkspaceInput) (core.WorkspaceState, error) {
-		logged = h
-		return "", boom
+	var mu sync.Mutex
+	called := map[string]bool{}
+	logs := map[string]*slog.Logger{}
+	run := func(_ context.Context, h Host, in RunWorkspaceInput) (core.WorkspaceState, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		called[in.Milestone], logs[in.Milestone] = true, h.Log
+		if in.Milestone == "v0.1" {
+			return "", boom
+		}
+		return core.WorkspaceMerged, nil
 	}
 	got, err := RunActive{Host: e.host, Run: run}.Execute(ctx, e.dir)
-	if err != nil || len(got) != 1 || got[0].Milestone != "v0.1" || !errors.Is(got[0].Err, boom) {
+	if err != nil || len(got) != 2 {
 		t.Fatalf("results = %+v, %v", got, err)
 	}
-	if logged.Log == nil {
-		t.Error("the workspace runs without its log")
+	if got[0].Milestone != "v0.1" || !errors.Is(got[0].Err, boom) || got[1].Milestone != "v0.2" || got[1].Err != nil || got[1].State != core.WorkspaceMerged {
+		t.Errorf("results = %+v", got)
+	}
+	if !called["v0.1"] || !called["v0.2"] || called["v0.3"] {
+		t.Errorf("run called for %v", called)
+	}
+	if logs["v0.1"] == nil || logs["v0.1"] == logs["v0.2"] {
+		t.Error("each workspace needs its own log")
 	}
 }
