@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
+	"github.com/kennyjsa/kluzo/internal/ports"
 )
 
 // sink receives the output of a gate command as it arrives: each line,
@@ -21,6 +22,10 @@ type sink struct {
 	pending []byte
 	text    headTail
 	tests   goTests
+	// lines collects the findings `file:line: message` of the output, when
+	// the gate has format lines and no report.
+	lines     []ports.TestFailure
+	wantLines bool
 }
 
 func newSink(log io.Writer, rd *redact.Redactor, logMax int) *sink {
@@ -71,6 +76,9 @@ func (s *sink) line(raw []byte) {
 		return
 	}
 	s.text.add(l)
+	if f, ok := parseLine(l); ok && s.wantLines && len(s.lines) < 4*failuresMax {
+		s.lines = append(s.lines, f)
+	}
 }
 
 // headTail keeps the start and the end of a long text.

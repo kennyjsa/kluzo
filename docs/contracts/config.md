@@ -67,6 +67,11 @@ gates:                         # lidos da ponta da milestone no despacho, nunca 
     timeout: 15m
     env_allow: [DATABASE_URL_TEST]   # gates não recebem segredos por padrão
     report: reports/junit.xml  # opcional: relatório JUnit XML escrito pelo comando (caminho dentro do worktree)
+  - name: sast                 # verificador externo (v0.3): os achados reprovam o gate mesmo com exit 0
+    run: semgrep scan --sarif -o reports/sast.sarif
+    report: reports/sast.sarif # obrigatório com format: sarif
+    format: sarif              # junit (padrão) | sarif | lines
+    fail_on: warning           # só com sarif: nível mínimo que reprova (note | warning | error; padrão error)
   - name: ci                   # usa os checks do tracker em vez de um comando
     source: tracker
     required_checks: ["build", "test"]
@@ -77,6 +82,12 @@ gates:                         # lidos da ponta da milestone no despacho, nunca 
 # gates, separados dos das sessões), com timeout (padrão 30m), env só com env_allow + caches +
 # COMPOSE_PROJECT_NAME, e o log (redigido, até 64 MiB) em logs/gates/. Falhas estruturadas vêm de
 # `go test -json` (detectado na saída) ou do `report`, apagado antes de cada execução.
+# `format` diz o que o comando emite. `sarif` (SARIF 2.1.0, lido do `report`): cada resultado com nível
+# igual ou acima de `fail_on` vira uma falha com regra, arquivo, linha e mensagem; o nível vem do
+# resultado, depois da regra, depois `warning`. `lines`: linhas `arquivo:linha: mensagem` (coluna opcional),
+# lidas do `report` ou, sem ele, da saída do comando; todas reprovam. Com `sarif` ou `lines` um achado
+# reprova o gate mesmo com exit 0; um relatório SARIF ausente ou ilegível dá estado `error`, nunca passa.
+# Os achados chegam ao implementer como as falhas de teste, com arquivo e linha (docs/contracts/gates.md).
 # Um gate `source: tracker` lê os checks do CI para o commit do nó até nenhum estar pendente.
 
 milestone_gates:

@@ -7,6 +7,7 @@ Formatos e interfaces que o código do Kluzo implementa. Quando outro documento 
 | [state-machine.md](state-machine.md) | Estados e transições do workspace e do nó; labels espelhadas no tracker |
 | [data-model.md](data-model.md) | Tabelas do SQLite e o journal |
 | [config.md](config.md) | `kluzo.yaml`, papéis, flows e perfis |
+| [gates.md](gates.md) | gates com verificadores externos: `format` (SARIF ou linhas), `fail_on` e os achados como feedback |
 | [plan.md](plan.md) | Formato do plano (`.kluzo/plans/<milestone>.yaml`) |
 | [results.md](results.md) | Saídas estruturadas de cada papel |
 | [events.md](events.md) | Eventos normalizados (runtime, núcleo, SSE) |
