@@ -2,7 +2,6 @@ package core
 
 import (
 	"errors"
-	"reflect"
 	"slices"
 	"testing"
 
@@ -161,13 +160,13 @@ func TestDispatchRespectsAreas(t *testing.T) {
 	}
 }
 
-func TestBlockedNodeKeepsItsArea(t *testing.T) {
+func TestBlockedNodeReleasesItsArea(t *testing.T) {
 	g := Graph{Nodes: map[string]GraphNode{
 		"1": {ID: "1", State: NodeBlocked, Areas: []string{"agenda"}},
 		"2": {ID: "2", State: NodePlanned, Areas: []string{"agenda"}},
 	}}
-	if got := g.NextToDispatch(5); got != nil {
-		t.Fatalf("dispatched %v into the area of a blocked node", got)
+	if got := g.NextToDispatch(5); !slices.Equal(got, []string{"2"}) {
+		t.Fatalf("NextToDispatch = %v, want [2] into the area of the blocked node", got)
 	}
 }
 
@@ -215,8 +214,9 @@ func TestAreaDeviation(t *testing.T) {
 	}
 }
 
-// A blocked node takes its areas but holds no slot (ADR 0028, D5).
-func TestBlockedHoldsAreasNotSlot(t *testing.T) {
+// A blocked node holds neither slot nor areas (ADR 0028, D5): it releases
+// them to the nodes that wait, and when it comes back it waits like a queued one.
+func TestBlockedReleasesAreasAndSlot(t *testing.T) {
 	node := func(id string, s NodeState, areas ...string) GraphNode {
 		return GraphNode{ID: id, State: s, Areas: areas}
 	}
@@ -228,11 +228,13 @@ func TestBlockedHoldsAreasNotSlot(t *testing.T) {
 		integ    string
 	}{
 		{"blocked frees the slot", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodePlanned, "b")}, 1, []string{"2"}, ""},
-		{"blocked keeps the area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodePlanned, "a")}, 1, nil, ""},
+		{"blocked releases the area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodePlanned, "a")}, 1, []string{"2"}, ""},
+		{"cancelled releases the area", []GraphNode{node("1", NodeCancelled, "a"), node("2", NodePlanned, "a")}, 1, []string{"2"}, ""},
+		{"a blocked retry waits for the running node", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeRunning, "a"), node("3", NodePlanned, "b")}, 2, []string{"3"}, ""},
 		{"running holds the slot", []GraphNode{node("1", NodeRunning, "a"), node("2", NodePlanned, "b")}, 1, nil, ""},
 		{"blocked and running, N=2", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeRunning, "b"), node("3", NodePlanned, "c")}, 2, []string{"3"}, ""},
 		{"blocked and running, N=1", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeRunning, "b"), node("3", NodePlanned, "c")}, 1, nil, ""},
-		{"queued waits for blocked area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeQueued, "a")}, 1, nil, ""},
+		{"queued goes past blocked in the same area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeQueued, "a")}, 1, nil, "2"},
 		{"queued goes past blocked in other area", []GraphNode{node("1", NodeBlocked, "a"), node("2", NodeQueued, "b")}, 1, nil, "2"},
 	}
 	for _, tt := range tests {
@@ -278,36 +280,6 @@ func TestHoldsSlot(t *testing.T) {
 			}
 			if got := HoldsMergeQueue(tt.state); got != tt.queue {
 				t.Errorf("HoldsMergeQueue = %v, want %v", got, tt.queue)
-			}
-		})
-	}
-}
-
-func TestDeadlock(t *testing.T) {
-	node := func(s NodeState, areas ...string) GraphNode { return GraphNode{State: s, Areas: areas} }
-	tests := []struct {
-		name  string
-		nodes map[string]GraphNode
-		want  Impasse
-		ok    bool
-	}{
-		{"queued and blocked share an area", map[string]GraphNode{"1": node(NodeBlocked, "app", "config"), "2": node(NodeQueued, "config")},
-			Impasse{Queued: []string{"2"}, Blocked: []string{"1"}, Areas: []string{"config"}}, true},
-		{"no area in common", map[string]GraphNode{"1": node(NodeBlocked, "app"), "2": node(NodeQueued, "config")}, Impasse{}, false},
-		{"only the shared area in common", map[string]GraphNode{"1": node(NodeBlocked, SharedArea), "2": node(NodeQueued, SharedArea)}, Impasse{}, false},
-		{"a node is in work", map[string]GraphNode{"1": node(NodeBlocked, "config"), "2": node(NodeQueued, "config"), "3": node(NodeRunning, "x")}, Impasse{}, false},
-		{"a ready node can be dispatched", map[string]GraphNode{"1": node(NodeBlocked, "config"), "2": node(NodeQueued, "config"), "3": node(NodeReady, "x")}, Impasse{}, false},
-		{"queued with nothing blocked", map[string]GraphNode{"2": node(NodeQueued, "config")}, Impasse{}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			for id, n := range tt.nodes {
-				n.ID = id
-				tt.nodes[id] = n
-			}
-			got, ok := Graph{Nodes: tt.nodes}.Deadlock(2)
-			if ok != tt.ok || !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Deadlock = %+v, %v; want %+v, %v", got, ok, tt.want, tt.ok)
 			}
 		})
 	}
