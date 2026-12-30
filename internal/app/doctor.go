@@ -66,7 +66,11 @@ type DoctorOutput struct {
 	Problems []string
 	Refused  []string
 	Warnings []string
-	Passed   []string
+	// Unused are the credentials present in the environment that the
+	// configured authentication does not use (ADR 0029): only names, never
+	// values. They are warnings; kluzo doctor --strict turns them into errors.
+	Unused []string
+	Passed []string
 }
 
 // OK reports whether the doctor is green.
@@ -162,6 +166,7 @@ func (d Doctor) Execute(ctx context.Context, in DoctorInput) (DoctorOutput, erro
 	if len(found) == 0 {
 		out.Passed = append(out.Passed, "host credentials: none visible")
 	}
+	out.Unused = unusedCredentials(p, h.Env)
 	s, err := surveyProject(ctx, h, p, in.Dir)
 	if err != nil {
 		return out, err
@@ -289,4 +294,35 @@ func checkRuntime(ctx context.Context, h config.Harness, rt config.Runtime, env 
 	}
 	login, lerr := cc.HostLogin(ctx)
 	return RuntimeCheck{Version: info.Version, HostLogin: login}, errors.Join(err, lerr)
+}
+
+// unusedCredentials lists the credentials of the environment that the
+// configured authentication does not use, by name: the variables of the other
+// GitHub mode (the token with a GitHub App, the App with a token), the key
+// file of the App, and the model credentials no harness would read (ADR 0029).
+func unusedCredentials(p *config.Project, env []string) []string {
+	var out []string
+	add := func(name, why string) {
+		if name != "" && getenv(env, name) != "" {
+			out = append(out, fmt.Sprintf("%s is set but %s", name, why))
+		}
+	}
+	t := p.Config.Tracker
+	if t.Kind == "github" {
+		if t.Auth.Kind == "github_app" {
+			add(t.Auth.TokenEnvName(t.Kind), "tracker.auth.kind is github_app, which does not use a token")
+		} else {
+			why := "tracker.auth.kind is token, which does not use a GitHub App"
+			add(cmp.Or(t.Auth.AppIDEnv, "KLUZO_GH_APP_ID"), why)
+			add(cmp.Or(t.Auth.KeyFileEnv, "KLUZO_GH_APP_KEY"), why)
+		}
+	}
+	if !slices.Contains(harnesses(p), config.ClaudeCode) {
+		why := "no role uses the claude-code harness"
+		add("CLAUDE_CODE_OAUTH_TOKEN", why)
+		add("ANTHROPIC_API_KEY", why)
+	} else if used := modelCredential(env); used.Name == "CLAUDE_CODE_OAUTH_TOKEN" {
+		add("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN takes precedence")
+	}
+	return out
 }

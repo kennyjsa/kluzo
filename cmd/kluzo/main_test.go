@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -401,5 +402,19 @@ func TestInitTracker(t *testing.T) {
 	}
 	if code, _, errOut := runIn("init", "--dir", filepath.Join(t.TempDir(), ".kluzo"), "--tracker", "svn"); code != 1 || !strings.Contains(errOut, `unknown tracker "svn"`) {
 		t.Errorf("init svn: code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestReportUnusedCredentialsStrict(t *testing.T) {
+	out := app.DoctorOutput{Unused: []string{"KLUZO_GH_TOKEN is set but unused"}}
+	var so, se bytes.Buffer
+	if err := report(&so, &se, out, false); err != nil || !strings.Contains(so.String(), "warning: KLUZO_GH_TOKEN") {
+		t.Fatalf("warning only: %v %q", err, so.String())
+	}
+	so.Reset()
+	se.Reset()
+	var ee exitError
+	if err := report(&so, &se, out, true); !errors.As(err, &ee) || ee.code != exitIntegration || !strings.Contains(se.String(), "KLUZO_GH_TOKEN") {
+		t.Fatalf("strict: %v %q", err, se.String())
 	}
 }

@@ -167,16 +167,18 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	})
 	root.AddCommand(roles)
 
-	root.AddCommand(&cobra.Command{
+	doctorCmd := &cobra.Command{
 		Use: "doctor", Short: "check the CLIs, the token, the configuration and the credentials of the host", Args: args(0),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			out, err := app.Doctor{Host: host()}.Execute(cmd.Context(), app.DoctorInput{Dir: *dir})
-			if err != nil {
-				return err
-			}
-			return report(stdout, stderr, out)
-		},
-	})
+	}
+	strict := doctorCmd.Flags().Bool("strict", false, "treat credentials present but unused by the configured authentication as errors")
+	doctorCmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		out, err := app.Doctor{Host: host()}.Execute(cmd.Context(), app.DoctorInput{Dir: *dir})
+		if err != nil {
+			return err
+		}
+		return report(stdout, stderr, out, *strict)
+	}
+	root.AddCommand(doctorCmd)
 
 	planCmd := &cobra.Command{
 		Use: "plan <milestone>", Short: "create the workspace of a milestone from .kluzo/plans/<milestone>.yaml", Args: args(1),
@@ -531,7 +533,7 @@ func group(stderr io.Writer) func(*cobra.Command, []string) error {
 
 // report prints what the doctor found and returns its exit code: 2 for an
 // invalid configuration, 3 for integrations or credentials of the host.
-func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
+func report(stdout, stderr io.Writer, out app.DoctorOutput, strict bool) error {
 	if len(out.Invalid) > 0 {
 		for _, p := range out.Invalid {
 			printf(stderr, "%s\n", p)
@@ -544,6 +546,13 @@ func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
 	for _, w := range out.Warnings {
 		printf(stdout, "warning: %s\n", w)
 	}
+	for _, u := range out.Unused {
+		if strict {
+			printf(stderr, "problem: %s\n", u)
+		} else {
+			printf(stdout, "warning: %s\n", u)
+		}
+	}
 	for _, p := range out.Problems {
 		printf(stderr, "problem: %s\n", p)
 	}
@@ -553,7 +562,7 @@ func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
 	if len(out.Refused) > 0 {
 		printf(stderr, "\nKluzo will not start sessions while credentials of the host are visible to them (ADR 0020).\nRun Kluzo as a dedicated user, in a container or a VM, or set security.allow_host_credentials: true.\n")
 	}
-	if !out.OK() {
+	if !out.OK() || (strict && len(out.Unused) > 0) {
 		return exitError{exitIntegration}
 	}
 	return nil
