@@ -25,6 +25,9 @@ type Plan struct {
 	ApprovedBy  string    `yaml:"approved_by"`
 	ApprovedAt  time.Time `yaml:"approved_at"`
 	Profile     string    `yaml:"profile"`
+	// Base is the milestone (its title) this one starts from, instead of main
+	// (optional): the branch is created from the head of its branch.
+	Base string `yaml:"base"`
 	// Tag is the annotated tag put on the merge commit of the milestone on
 	// main (optional); TagMessage is its message (default: the tag name).
 	Tag        string     `yaml:"tag"`
@@ -226,6 +229,13 @@ func (p *Plan) validate(r report, name string) {
 		r.add("milestone", "required")
 	case p.Milestone != name:
 		r.add("milestone", fmt.Sprintf("is %q but the file is the plan of %q", p.Milestone, name))
+	}
+	if p.Base != "" {
+		if err := CheckPlanName("", p.Base); err != nil || p.Base != strings.TrimSpace(p.Base) {
+			r.add("base", fmt.Sprintf("%q cannot name a milestone", p.Base))
+		} else if p.Base == p.Milestone {
+			r.add("base", "must not be the milestone itself")
+		}
 	}
 	if p.Budget.USD < 0 {
 		r.add("budget.usd", "must not be negative")

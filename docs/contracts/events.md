@@ -27,7 +27,7 @@ Um único formato de evento serve para três coisas:
 
 | `kind` | Payload |
 |---|---|
-| `workspace.created` | `{id, branch, base_sha, profile?, budget_usd_micros?, node_target_usd_micros?, milestone_ref?, plan_source?}` (`node_target_usd_micros`: `budget.node_target_usd` do plano; `plan_source` = `{ref, sha, hash}` quando o plano veio de `kluzo plan --plan-ref`; dados iniciais; o estado nasce vazio e a transição `create` o leva a `refining`) |
+| `workspace.created` | `{id, branch, base_sha, base?, profile?, budget_usd_micros?, node_target_usd_micros?, milestone_ref?, plan_source?}` (`base`: a milestone de `base:` do plano, de cuja cabeça `base_sha` vem; `node_target_usd_micros`: `budget.node_target_usd` do plano; `plan_source` = `{ref, sha, hash}` quando o plano veio de `kluzo plan --plan-ref`; dados iniciais; o estado nasce vazio e a transição `create` o leva a `refining`) |
 | `context.frozen` | `{name, kind, source, commit?, hash}` (gravado por `kluzo plan` junto com `workspace.created`, um por item de `context:` de `kluzo.yaml`: `kind` é `repo` ou `folder`, `source` a URL ou a pasta do projeto, `commit` só no repo; `hash` é o sha256 da árvore copiada para `<workspace>/context/<name>`) | — |
 | `workspace.transition` | `{from, to, reason}` |
 | `node.added` | `{issue_ref, title, areas, budget}` (o nó nasce `planned`; o id vai no `node` do envelope) |

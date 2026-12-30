@@ -142,3 +142,43 @@ func TestMergeMainWithTwoSessionsInFlight(t *testing.T) {
 		t.Errorf("the sync was undone: milestone at %s, want %s", got, m.Commit)
 	}
 }
+
+// A milestone that started from another one (base: in the plan) takes main
+// without conflict once the base is merged into it: the history of the base is
+// already in the milestone (AC4 of the base).
+func TestMergeMainAfterTheBaseWasMerged(t *testing.T) {
+	ctx := context.Background()
+	g := newGit()
+	repo, r := withRemote(t, g) // main and milestone/v1, the base
+	git(t, g, repo, "checkout", "-q", "milestone/v1")
+	commit(t, g, repo, map[string]string{"base.txt": "base\n", "README.md": "base\n"})
+	git(t, g, repo, "checkout", "-q", "-b", "milestone/v2")
+	child := commit(t, g, repo, map[string]string{"child.txt": "child\n"})
+	git(t, g, repo, "checkout", "-q", "main")
+	if err := g.Push(ctx, repo, r, "refs/heads/milestone/v1:refs/heads/milestone/v1", "refs/heads/milestone/v2:refs/heads/milestone/v2"); err != nil {
+		t.Fatal(err)
+	}
+	// The human merges the base into main, with a merge commit.
+	git(t, g, repo, "-c", "user.name=test", "-c", "user.email=test@example.com", "merge", "-q", "--no-ff", "-m", "merge v1", "milestone/v1")
+	main := git(t, g, repo, "rev-parse", "main")
+	if err := g.Push(ctx, repo, r, "refs/heads/main:refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := g.MergeMain(ctx, repo, r, "main", "milestone/v2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Conflict != nil || m.Commit == "" || m.Main != main || m.Tip != child {
+		t.Fatalf("merge = %+v, main %s tip %s", m, main, child)
+	}
+	if err := g.AdvanceBranch(ctx, repo, m, "milestone/v2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, g, repo, "show", "milestone/v2:base.txt"); got != "base" {
+		t.Errorf("base.txt = %q", got)
+	}
+	if got := git(t, g, repo, "show", "milestone/v2:child.txt"); got != "child" {
+		t.Errorf("child.txt = %q", got)
+	}
+}

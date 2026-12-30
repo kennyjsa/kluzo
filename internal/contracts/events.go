@@ -249,9 +249,12 @@ type ContextFrozen struct {
 // WorkspaceCreated is the payload of workspace.created: the facts the
 // workspace row needs that no transition carries (docs/contracts/events.md).
 type WorkspaceCreated struct {
-	ID              string `json:"id"`
-	Branch          string `json:"branch"`
-	BaseSHA         string `json:"base_sha"`
+	ID      string `json:"id"`
+	Branch  string `json:"branch"`
+	BaseSHA string `json:"base_sha"`
+	// Base is the milestone the plan starts from (base: in the plan), whose
+	// branch head BaseSHA is; empty when it starts from main.
+	Base            string `json:"base,omitempty"`
 	Profile         string `json:"profile,omitempty"`
 	BudgetUSDMicros int64  `json:"budget_usd_micros,omitempty"`
 	// NodeTargetUSDMicros is the cost per node the plan aims at

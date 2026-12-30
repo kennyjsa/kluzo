@@ -223,3 +223,21 @@ func TestCreateWorkspaceRefusesAnEdgeWithoutSource(t *testing.T) {
 		t.Errorf("%d events journaled by a refused creation", len(evs))
 	}
 }
+
+// A workspace planned with base: starts its branch from the head of the base
+// milestone, not from main (AC2 of the base).
+func TestMilestoneBranchStartsFromTheBase(t *testing.T) {
+	e := newEnvWith(t, envOpts{fromPlan: true, base: true})
+	e.drain()
+	snap, _ := e.db.Snapshot(context.Background())
+	if snap.Workspace.Milestone != core.MilestoneDone {
+		t.Fatalf("milestone %s", snap.Workspace.Milestone)
+	}
+	base := e.git(e.bare(), "rev-parse", "milestone/v0")
+	if got := e.git(e.bare(), "rev-parse", "milestone/v1"); got != base || got == e.git(e.bare(), "rev-parse", "main") {
+		t.Errorf("milestone/v1 = %s, want the head of milestone/v0 %s", got, base)
+	}
+	if got := e.git(e.repo, "show", "milestone/v1:BASE.md"); got != "base" {
+		t.Errorf("BASE.md in the local branch = %q", got)
+	}
+}
