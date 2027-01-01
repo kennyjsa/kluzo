@@ -388,6 +388,39 @@ type ReviewOutcome struct {
 // open. At the last round a major no longer blocks: it becomes a gap; a
 // blocking finding or an unmet criterion sends the node to triage.
 func DeriveReview(in ReviewInput) ReviewOutcome {
+	fs := applyPrevious(in)
+	fs, added := fs.Add(in.Attempt, in.Round, newFindings(in)...)
+
+	met := true
+	for _, c := range in.Result.Criteria {
+		met = met && c.Met
+	}
+	last := in.Round >= in.MaxRounds
+	blocking, majors := openSeverities(fs)
+	out := ReviewOutcome{Verdict: VerdictRequestChanges}
+	switch {
+	case met && !blocking && (!majors || last):
+		out.Verdict, out.Event = VerdictApprove, NodeEvent{Trigger: TriggerReviewApproved}
+	case last:
+		out.Event = NodeEvent{Trigger: TriggerBlock, Reason: BlockedTriage}
+	default:
+		out.Event = NodeEvent{Trigger: TriggerReviewRejected}
+	}
+	if out.Verdict == VerdictApprove && last {
+		// The node moves on: the majors left open no longer block and are
+		// recorded as gaps (results.md).
+		out.Gaps = majorsToGaps(fs)
+	}
+	out.Findings = fs
+	for _, f := range added {
+		out.New = append(out.New, fs.List[fs.index(f.ID)])
+	}
+	return out
+}
+
+// applyPrevious records the implementer's responses and the reviewer's
+// verdicts on the previous findings in a copy of the ledger.
+func applyPrevious(in ReviewInput) Findings {
 	fs := Findings{List: slices.Clone(in.Findings.List), Last: in.Findings.Last}
 	for _, r := range in.Responses {
 		if i := fs.index(r.ID); i >= 0 {
@@ -404,6 +437,12 @@ func DeriveReview(in ReviewInput) ReviewOutcome {
 		fs.List[i].Status = p.Status
 		fs.List[i].ContestAccepted = p.Status == FindingResolved && fs.List[i].Contested
 	}
+	return fs
+}
+
+// newFindings turns the findings of the review into ledger findings,
+// demoting to minor those outside the changed lines from round 2.
+func newFindings(in ReviewInput) []Finding {
 	news := make([]Finding, len(in.Result.Findings))
 	for i, r := range in.Result.Findings {
 		news[i] = Finding{Severity: r.Severity, Category: r.Category, File: r.File, Line: r.Line, Message: r.Message, Check: r.Check}
@@ -414,44 +453,30 @@ func DeriveReview(in ReviewInput) ReviewOutcome {
 			news[i].Severity = SeverityMinor
 		}
 	}
-	fs, added := fs.Add(in.Attempt, in.Round, news...)
+	return news
+}
 
-	met := true
-	for _, c := range in.Result.Criteria {
-		met = met && c.Met
-	}
-	last := in.Round >= in.MaxRounds
-	blocking, majors := false, false
+// openSeverities reports whether a blocking and a major finding are open.
+func openSeverities(fs Findings) (blocking, majors bool) {
 	for _, f := range fs.List {
 		if f.Status == FindingOpen {
 			blocking = blocking || f.Severity == SeverityBlocking
 			majors = majors || f.Severity == SeverityMajor
 		}
 	}
-	out := ReviewOutcome{Verdict: VerdictRequestChanges}
-	switch {
-	case met && !blocking && (!majors || last):
-		out.Verdict, out.Event = VerdictApprove, NodeEvent{Trigger: TriggerReviewApproved}
-	case last:
-		out.Event = NodeEvent{Trigger: TriggerBlock, Reason: BlockedTriage}
-	default:
-		out.Event = NodeEvent{Trigger: TriggerReviewRejected}
-	}
-	if out.Verdict == VerdictApprove && last {
-		// The node moves on: the majors left open no longer block and are
-		// recorded as gaps (results.md).
-		for i, f := range fs.List {
-			if f.Status == FindingOpen && f.Severity == SeverityMajor {
-				fs.List[i].Status = FindingGap
-				out.Gaps = append(out.Gaps, fs.List[i])
-			}
+	return blocking, majors
+}
+
+// majorsToGaps marks the open majors of the ledger as gaps and returns them.
+func majorsToGaps(fs Findings) []Finding {
+	var gaps []Finding
+	for i, f := range fs.List {
+		if f.Status == FindingOpen && f.Severity == SeverityMajor {
+			fs.List[i].Status = FindingGap
+			gaps = append(gaps, fs.List[i])
 		}
 	}
-	out.Findings = fs
-	for _, f := range added {
-		out.New = append(out.New, fs.List[fs.index(f.ID)])
-	}
-	return out
+	return gaps
 }
 
 // inChanged reports whether file:line is inside the lines the round changed.
