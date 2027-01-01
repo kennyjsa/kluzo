@@ -255,13 +255,17 @@
     {
       "gate": "test",
       "runs": 2,
+      "passed": 1,
       "failures": 1,
+      "findings": 2,
       "avg_seconds": 15
     },
     {
       "gate": "lint",
       "runs": 1,
+      "passed": 0,
       "failures": 0,
+      "findings": 0,
       "avg_seconds": 0
     }
   ],

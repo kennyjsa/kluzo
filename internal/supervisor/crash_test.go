@@ -51,6 +51,8 @@ func TestCrashResumesWithoutDuplicates(t *testing.T) {
 	// Every point: after each step and inside each session.
 	for k := 1; k < total; k++ {
 		t.Run(fmt.Sprintf("kill after line %d of %d", k, total), func(t *testing.T) {
+			// Each point has its own directory, repository and journal.
+			t.Parallel()
 			dir := newCrashDir(t)
 			// The sessions run in goroutines, so the lines of a run vary: a
 			// run may end before the kill point, and the kill is then a no-op.
@@ -222,12 +224,23 @@ func TestCrashChild(t *testing.T) {
 	rt := &script{t: t, repo: filepath.Join(dir, "repo"), refs: map[string]bool{}, byRole: byRole,
 		announce: func() { fmt.Println(lineSession) }}
 	sup := build(t, dir, deps{db: db, clock: clk, ids: ids.NewGenerator(rand.Reader), tracker: tracker, runtime: rt, gates: fakes.NewGates(), notifier: &fakes.Notifier{}}, "1")
+	var last int64
 	for i := 0; i < 400; i++ {
 		busy, err := sup.Step(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		fmt.Println(lineStep)
+		// A step that only waited for a session moved nothing: a kill after it
+		// leaves what a kill after the last step that moved left, so it is not
+		// a point of its own. How many of them a run spins depends on the load.
+		seq, err := db.LastSeq(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seq != last || !busy {
+			fmt.Println(lineStep)
+		}
+		last = seq
 		if !busy {
 			return
 		}

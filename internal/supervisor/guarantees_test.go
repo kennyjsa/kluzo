@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,6 +56,16 @@ func withGates(t *testing.T, repo, gatesYAML string) string {
 	return s[:start] + gatesYAML + "\n" + s[end:]
 }
 
+// withGuardTestsOff adds guard.tests: off to kluzo.yaml.
+func withGuardTestsOff(t *testing.T, repo string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repo, ".kluzo", "kluzo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(string(raw), "gates:\n", "guard:\n  tests: off\n\ngates:\n", 1)
+}
+
 // recording wraps the real gates and calls before ahead of each run.
 type recording struct {
 	ports.Gates
@@ -88,7 +100,7 @@ func TestGatesAreRealAndFrozen(t *testing.T) {
     run: test -f agenda.go && test ! -e gate.flag
     fast: true
   - name: test
-    run: test "$DB_URL_TEST" = db && test -z "$LEAK_X" && echo "$COMPOSE_PROJECT_NAME" | grep -q '^kluzo-'
+    run: test "$DB_URL_TEST" = db && test -z "$LEAK_X" && echo "$COMPOSE_PROJECT_NAME" | grep -q '^kluzo-' && test -n "$KLUZO_BASE_SHA" && test "$(git rev-parse "$KLUZO_BASE_SHA^{commit}")" = "$KLUZO_BASE_SHA"
     env_allow: [DB_URL_TEST]`)})
 		},
 		gates: func(repo, dir string) ports.Gates {
@@ -230,6 +242,39 @@ func TestGuaranteesAfterTheRound(t *testing.T) {
 			tt.check(t, e)
 		})
 	}
+}
+
+// guard.tests: off is read from the frozen base, like protected_paths: with it
+// there, a deleted, moved and renamed test pass without a proposal or a
+// guard.test_replaced event; written only in the worktree of the node, it does
+// not count (ADR 0031).
+func TestGuardTestsOffReadsTheFrozenBase(t *testing.T) {
+	old := "package agenda\n\nimport \"testing\"\n\nfunc TestList(t *testing.T) {}\n"
+	tests := map[string]string{"agenda_test.go": old, "other_test.go": "package agenda\n\nfunc TestMoved(t *testing.T) {}\n", "gone_test.go": "package agenda\n"}
+	t.Run("off in the base", func(t *testing.T) {
+		prepare := func(repo string) {
+			files := map[string]string{".kluzo/kluzo.yaml": withGuardTestsOff(t, repo)}
+			maps.Copy(files, tests)
+			onMilestone(t, repo, files)
+		}
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			step{role: core.RoleImplementer, remove: []string{"gone_test.go", "other_test.go"}, files: map[string]string{"agenda.go": "package agenda\n", "moved_test.go": "package agenda\n\nfunc TestMoved(t *testing.T) {}\n", "agenda_test.go": strings.Replace(old, "TestList", "TestListAll", 1)}, results: []any{implemented()}},
+			rev(reviewed(true, nil)))
+		e.drain()
+		if n, _ := e.nodeRow(); n.State != core.NodeIntegrated {
+			t.Fatalf("node %s/%s", n.State, n.BlockedReason)
+		}
+		if got := len(e.events(contracts.EventTestReplaced)); got != 0 {
+			t.Errorf("guard.test_replaced events = %d", got)
+		}
+	})
+	t.Run("off only in the worktree", func(t *testing.T) {
+		prepare := func(repo string) { onMilestone(t, repo, tests) }
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			step{role: core.RoleImplementer, remove: []string{"gone_test.go"}, files: map[string]string{"agenda.go": "package agenda\n", ".kluzo/kluzo.yaml": "version: 1\nguard:\n  tests: off\n"}, results: []any{implemented()}})
+		e.drain()
+		proposal("gone_test.go is a test file and was deleted")(t, e)
+	})
 }
 
 // A test renamed or rewritten in a kept file does not stop the node: the
@@ -497,5 +542,47 @@ func TestBlockedNodeFreesTheSlotAndItsAreas(t *testing.T) {
 			n, _ := snap.Node(id)
 			t.Errorf("node %s is %s: %s %s", id, s, n.BlockedReason, n.BlockedDetail)
 		}
+	}
+}
+
+// The PR milestone → main has the line with the count of the _test.go files
+// the milestone removed and of the Skip calls it added, with guard.tests on
+// and off alike (ADR 0031): the moved test file counts as removed and the
+// Skip under testing.Short() as added, only counted, not classified.
+func TestPRBodyCountsTheTestChangesWithGuardTestsOnAndOff(t *testing.T) {
+	moved := "package agenda\n\nfunc TestMoved(t *testing.T) {}\n"
+	short := "package agenda\n\nimport \"testing\"\n\nfunc TestShort(t *testing.T) {\n\tif testing.Short() {\n\t\tt.Skip(\"short\")\n\t}\n}\n"
+	for _, guardOff := range []bool{false, true} {
+		t.Run(fmt.Sprintf("off=%v", guardOff), func(t *testing.T) {
+			prepare := func(repo string) {
+				run := testGit(t)
+				files := map[string]string{"other_test.go": moved}
+				if guardOff {
+					files[".kluzo/kluzo.yaml"] = withGuardTestsOff(t, repo)
+				}
+				for name, content := range files {
+					if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				run(repo, "add", "-A")
+				run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tests on main")
+				run(repo, "branch", "-f", "milestone/v1", "main")
+			}
+			e := newEnvWith(t, envOpts{prepare: prepare},
+				step{role: core.RoleImplementer, remove: []string{"other_test.go"}, files: map[string]string{"agenda.go": "package agenda\n", "moved_test.go": moved, "short_test.go": short}, results: []any{implemented()}},
+				rev(reviewed(true, nil)))
+			e.drain()
+			if n, _ := e.nodeRow(); n.State != core.NodeIntegrated {
+				t.Fatalf("node %s/%s", n.State, n.BlockedReason)
+			}
+			pr, err := e.scm.PR(context.Background(), "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "Test changes in the milestone: 1 _test.go files removed, 1 Skip/SkipNow/Skipf calls added.\n"; !strings.Contains(pr.Body, want) {
+				t.Errorf("body:\n%s\nwant %q", pr.Body, want)
+			}
+		})
 	}
 }

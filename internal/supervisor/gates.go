@@ -109,15 +109,20 @@ func (s *Supervisor) runGates(ctx context.Context, n store.NodeRow, r core.Run, 
 		}
 		res.Gate = g
 		results = append(results, res)
-		finished, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head, State: res.State, LogRef: res.LogRef})
+		finished, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head, State: res.State, LogRef: res.LogRef, Findings: len(res.Failures)})
 		events = append(events, store.Event{Kind: contracts.EventGateFinished, Payload: finished})
 	}
 	return results, events, nil
 }
 
+// baseSHAEnv names the variable that carries the base commit of the node to
+// its gates.
+const baseSHAEnv = "KLUZO_BASE_SHA"
+
 // gateRun is the run of one gate in the checkout dir: its frozen definition,
-// and an environment with only its env_allow, the caches and
-// COMPOSE_PROJECT_NAME (ADR 0020, ADR 0025).
+// and an environment with only its env_allow, the caches,
+// COMPOSE_PROJECT_NAME and KLUZO_BASE_SHA, the commit the attempt started from,
+// so a gate can look at the diff of the node alone (ADR 0020, ADR 0025).
 func (s *Supervisor) gateRun(n store.NodeRow, r core.Run, st core.FlowStep, def config.Gate, dir string) (ports.GateRun, error) {
 	env, err := s.env(n, gatesPlace, def.EnvAllow)
 	if err != nil {
@@ -132,7 +137,7 @@ func (s *Supervisor) gateRun(n store.NodeRow, r core.Run, st core.FlowStep, def 
 	return ports.GateRun{
 		Workspace: s.cfg.Workspace, Node: n.ID, Gate: def.Name, SHA: r.Head, Workdir: dir, Fast: st.Fast,
 		Command: def.Run, Tracker: def.Source == "tracker", RequiredChecks: def.RequiredChecks, Timeout: def.Timeout, Report: def.Report, Format: def.Format, FailOn: def.FailOn,
-		Env: env, Secrets: secrets,
+		Env: append(env, baseSHAEnv+"="+r.Base), Secrets: secrets,
 	}, nil
 }
 

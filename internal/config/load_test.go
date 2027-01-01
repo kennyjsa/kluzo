@@ -320,6 +320,30 @@ func TestRoutingMode(t *testing.T) {
 	}
 }
 
+// guard.tests is the text on or off; the YAML booleans yes and true are refused.
+func TestGuardTests(t *testing.T) {
+	for _, tt := range []struct {
+		value   string
+		wantErr bool
+		off     bool
+	}{{"", false, false}, {"on", false, false}, {"off", false, true}, {`"off"`, false, true}, {"yes", true, false}, {"true", true, false}, {"maybe", true, false}} {
+		src := strings.Replace(string(mustRead(t, filepath.Join("testdata", "valid", "kluzo.yaml"))), "version: 1\n", "version: 1\nguard:\n  tests: "+tt.value+"\n", 1)
+		if tt.value == "" {
+			src = strings.Replace(src, "guard:\n  tests: \n", "", 1)
+		}
+		cfg, err := ParseConfig("kluzo.yaml", []byte(src))
+		if tt.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "kluzo.yaml:") {
+				t.Errorf("tests %q: err = %v, want a config error with a line", tt.value, err)
+			}
+			continue
+		}
+		if err != nil || cfg.Guard.TestsOff() != tt.off {
+			t.Errorf("tests %q: off = %v, err = %v", tt.value, cfg != nil && cfg.Guard.TestsOff(), err)
+		}
+	}
+}
+
 func mustRead(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -327,4 +351,22 @@ func mustRead(t *testing.T, path string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// The embedded template stays valid for the loader and documents the ruler
+// files (ADR 0031).
+func TestEmbeddedTemplateIsValid(t *testing.T) {
+	data, err := defaultsFS.ReadFile(defaultsRoot + "/kluzo.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(string(data), projectNameToken, "my-app", 1)
+	if _, err := ParseConfig("kluzo.yaml", []byte(src)); err != nil {
+		t.Fatalf("the embedded kluzo.yaml must be valid:\n%v", err)
+	}
+	for _, want := range []string{".golangci.yml", "Makefile", "coverage configuration", "without a proposal"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the template comment does not mention %q", want)
+		}
+	}
 }

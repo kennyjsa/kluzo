@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/contracts"
 	"github.com/kennyjsa/kluzo/internal/core"
+	"github.com/kennyjsa/kluzo/internal/gitops"
 	"github.com/kennyjsa/kluzo/internal/platform/glob"
 	"github.com/kennyjsa/kluzo/internal/platform/redact"
 	"github.com/kennyjsa/kluzo/internal/platform/text"
@@ -198,6 +200,11 @@ func (s *Supervisor) openPR(ctx context.Context, f store.Effect) error {
 		return err
 	}
 	body = controlSection(body, control)
+	tests, err := s.milestoneTests(ctx)
+	if err != nil {
+		return err
+	}
+	body = testsSection(body, tests)
 	pr, err := s.d.SCM.OpenPR(ctx, ports.NewPR{Title: "Milestone " + s.cfg.Milestone, Body: body, Head: b, Base: s.mainBranch()}, f.IdemKey)
 	if err != nil {
 		return err
@@ -276,6 +283,59 @@ func syncsSection(body string, syncs []contracts.MilestoneSynced) string {
 		b.WriteString("- " + s.Line() + "\n")
 	}
 	return body + b.String()
+}
+
+// testCounts is what the milestone diff did to the tests, only counted and
+// never classified (ADR 0031): the _test.go files removed and the Skip,
+// SkipNow and Skipf calls added.
+type testCounts struct {
+	Removed, Skips int
+}
+
+var skipCall = regexp.MustCompile(`\.Skip(Now|f)?\(`)
+
+// countTests counts, in the files of a diff, the removed _test.go files and
+// the added lines of _test.go files that call Skip, SkipNow or Skipf.
+func countTests(files []gitops.DiffFile) testCounts {
+	var c testCounts
+	for _, f := range files {
+		if !strings.HasSuffix(f.Path, "_test.go") {
+			continue
+		}
+		if f.Deleted {
+			c.Removed++
+		}
+		for _, l := range f.AddedText {
+			if skipCall.MatchString(l.Text) {
+				c.Skips++
+			}
+		}
+	}
+	return c
+}
+
+// milestoneTests counts the test changes of the whole milestone against main:
+// what the PR milestone → main would merge, whatever guard.tests says.
+func (s *Supervisor) milestoneTests(ctx context.Context) (testCounts, error) {
+	r, err := s.remote(ctx)
+	if err != nil {
+		return testCounts{}, err
+	}
+	m, err := s.d.Git.MergeMain(ctx, s.cfg.Repo, r, s.mainBranch(), s.cfg.Branch)
+	if err != nil {
+		return testCounts{}, err
+	}
+	files, err := s.d.Git.Diff(ctx, s.cfg.Repo, m.Main, cmp.Or(m.Commit, m.Tip))
+	if err != nil {
+		return testCounts{}, err
+	}
+	return countTests(files), nil
+}
+
+// testsSection adds to the PR body the line with the counts of the test
+// changes of the milestone.
+func testsSection(body string, c testCounts) string {
+	return fmt.Sprintf("%s\nTest changes in the milestone: %d _test.go files removed, %d Skip/SkipNow/Skipf calls added.\n", body, c.Removed, c.Skips)
 }
 
 // controlChange is a file of the control code (control_paths) and the issues

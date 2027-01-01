@@ -80,7 +80,7 @@ gates:                         # lidos da ponta da milestone no despacho, nunca 
 # milestone no despacho), nunca a do worktree. Um gate `run` roda com `sh` numa checkout limpa do
 # commit do nó (preparada com worktree.include e worktree.setup, com HOME e caches de build próprios dos
 # gates, separados dos das sessões), com timeout (padrão 30m), env só com env_allow + caches +
-# COMPOSE_PROJECT_NAME, e o log (redigido, até 64 MiB) em logs/gates/. Falhas estruturadas vêm de
+# COMPOSE_PROJECT_NAME, KLUZO_BASE_SHA (o commit de onde a tentativa partiu), e o log (redigido, até 64 MiB) em logs/gates/. Falhas estruturadas vêm de
 # `go test -json` (detectado na saída) ou do `report`, apagado antes de cada execução.
 # `format` diz o que o comando emite. `sarif` (SARIF 2.1.0, lido do `report`): cada resultado com nível
 # igual ou acima de `fail_on` vira uma falha com regra, arquivo, linha e mensagem; o nível vem do
@@ -161,10 +161,17 @@ triage:                        # opcional; sem `rules`, vale a tabela embutida (
 routing:                       # opcional
   mode: off                    # off (padrão) | suggest
 
+guard:                         # opcional (ADR 0031)
+  tests: on                    # on (padrão) | off: a guarda de teste removido ou desativado
+
 notify:                        # v0.3
   kind: ntfy
   url_env: KLUZO_NTFY_URL
 ```
+
+### `guard`
+
+`guard.tests` é um enum de texto, `on` (padrão) ou `off`; `yes`, `true` e qualquer outro valor são erro de config, com a linha. Como `protected_paths`, a chave é lida só da base congelada (o commit de onde a tentativa partiu); a cópia no worktree do nó não conta. Com `off`, a checagem do diff não roda as regras de teste apagado, declaração de teste removida e teste desativado, nem o pareamento de testes movidos e substituídos: o evento `guard.test_replaced` não é gravado e as seções "Tests replaced" do prompt e do PR não aparecem. As regras de supressão de lint e de caminho protegido continuam ativas.
 
 ### `routing`
 

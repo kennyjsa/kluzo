@@ -60,7 +60,7 @@ func reportJournal() []store.Event {
 	tr(260, "n1", "running", "in_review", "implementer_done", 1, 1, "", "")
 	tr(280, "n1", "in_review", "gating", "review_approved", 1, 1, "", "")
 	add(281, contracts.EventGateStarted, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1"})
-	add(291, contracts.EventGateFinished, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1", State: "failed"})
+	add(291, contracts.EventGateFinished, "n1", "", contracts.GateRun{Gate: "test", SHA: "s1", State: "failed", Findings: 2})
 	// The return by the gate carries its signature; the others of the fixture
 	// are from a journal before the signatures.
 	add(250, contracts.EventQueueWarned, "n2", "", contracts.QueueWarned{WaitedMS: 1_860_000, Areas: []string{"app"}, Held: []string{"1"}})
@@ -451,5 +451,16 @@ func TestReportRouting(t *testing.T) {
 	}
 	if out, _ := buildReport("v1", snap, nil); out.Routing != nil {
 		t.Errorf("a milestone with no router has routing totals: %+v", out.Routing)
+	}
+}
+
+// AC2 of the deps gate: the report shows what passed, what failed and the findings.
+func TestReportGateFindings(t *testing.T) {
+	out, err := buildReport("v1", reportSnapshot(), reportJournal())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := out.Gates[0]; g.Gate != "test" || g.Runs != 2 || g.Passed != 1 || g.Failures != 1 || g.Findings != 2 {
+		t.Errorf("gate = %+v", g)
 	}
 }

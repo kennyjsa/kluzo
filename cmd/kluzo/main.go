@@ -208,276 +208,9 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(approveCmd)
 
-	runCmd := &cobra.Command{
-		Use: "run <milestone> | --active", Short: "run (or go on running) the milestone until it is over or interrupted; --active runs every workspace not closed", Args: cobra.MaximumNArgs(1),
-	}
-	active := runCmd.Flags().Bool("active", false, "run every workspace of the project that is not closed, each with its own log; exits when all are closed")
-	runCmd.RunE = func(cmd *cobra.Command, a []string) error {
-		if *active == (len(a) == 1) {
-			return usageError{errors.New("run takes a milestone or --active, not both nor neither")}
-		}
-		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if *active {
-			results, err := app.RunActive{Host: host(), Version: version}.Execute(ctx, *dir)
-			if err != nil {
-				return err
-			}
-			var errs []error
-			for _, r := range results {
-				if r.Err != nil {
-					errs = append(errs, fmt.Errorf("workspace %s: %w", r.Milestone, r.Err))
-					continue
-				}
-				printf(stdout, "workspace %s: %s\n", r.Milestone, r.State)
-			}
-			return errors.Join(errs...)
-		}
-		state, err := app.RunWorkspace{Host: host(), Version: version}.Execute(ctx, app.RunWorkspaceInput{ConfigDir: *dir, Milestone: a[0]})
-		if err != nil {
-			return err
-		}
-		printf(stdout, "workspace %s: %s\n", a[0], state)
-		return nil
-	}
-	root.AddCommand(runCmd)
-
-	statusCmd := &cobra.Command{
-		Use: "status [milestone]", Short: "state of the milestone and its nodes; without one, the workspaces of the project", Args: cobra.MaximumNArgs(1),
-	}
-	asJSON := statusCmd.Flags().Bool("json", false, "print JSON, for scripts")
-	follow := statusCmd.Flags().Bool("follow", false, "print the status again at each new event, until the workspace is over or Ctrl-C (with --json: one object per line)")
-	statusCmd.RunE = func(cmd *cobra.Command, a []string) error {
-		if len(a) == 0 {
-			if *follow {
-				return usageError{errors.New("--follow needs a milestone")}
-			}
-			items, err := app.ListWorkspaces{Host: host()}.Execute(cmd.Context(), *dir)
-			if err != nil {
-				return err
-			}
-			if *asJSON {
-				enc := json.NewEncoder(stdout)
-				enc.SetIndent("", "  ")
-				return enc.Encode(items)
-			}
-			printWorkspaces(stdout, items)
-			return nil
-		}
-		if *follow {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			return app.FollowStatus{Host: host()}.Execute(ctx, app.StatusInput{ConfigDir: *dir, Milestone: a[0]}, followPrinter(stdout, *asJSON))
-		}
-		out, err := app.Status{Host: host()}.Execute(cmd.Context(), app.StatusInput{ConfigDir: *dir, Milestone: a[0]})
-		if err != nil {
-			return err
-		}
-		if *asJSON {
-			enc := json.NewEncoder(stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(out)
-		}
-		printStatus(stdout, out)
-		return nil
-	}
-	root.AddCommand(statusCmd)
-
-	reportCmd := &cobra.Command{
-		Use: "report <milestone>", Short: "retrospective of the milestone: timeline, time per state and the cause of each return", Args: args(1),
-	}
-	reportJSON := reportCmd.Flags().Bool("json", false, "print JSON, for scripts")
-	reportCmd.RunE = func(cmd *cobra.Command, a []string) error {
-		out, err := app.Report{Host: host()}.Execute(cmd.Context(), app.ReportInput{ConfigDir: *dir, Milestone: a[0]})
-		if err != nil {
-			return err
-		}
-		if *reportJSON {
-			enc := json.NewEncoder(stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(out)
-		}
-		printReport(stdout, out)
-		return nil
-	}
-	root.AddCommand(reportCmd)
-
-	evalCmd := &cobra.Command{
-		Use: "eval <set>", Short: "A/B of the code map on a set of reference nodes: prepare the two arms, then compare them", Args: args(1),
-	}
-	evalOut := evalCmd.Flags().String("out", "eval", "directory with one checkout per arm (<out>/baseline and <out>/indexed)")
-	evalPrepare := evalCmd.Flags().Bool("prepare", false, "check out the base of the set once per arm, with its code_map.adapter, instead of comparing")
-	evalJSON := evalCmd.Flags().Bool("json", false, "print JSON, for scripts")
-	evalCmd.RunE = func(cmd *cobra.Command, a []string) error {
-		out, err := app.Eval{Host: host()}.Execute(cmd.Context(), app.EvalInput{ConfigDir: *dir, Set: a[0], Out: *evalOut, Prepare: *evalPrepare})
-		if err != nil {
-			return err
-		}
-		if *evalJSON {
-			enc := json.NewEncoder(stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(out)
-		}
-		printEval(stdout, out)
-		return nil
-	}
-	root.AddCommand(evalCmd)
-
-	pause := &cobra.Command{
-		Use: "pause <milestone>", Short: "pause the milestone: no new session, gate or integration", Args: args(1),
-	}
-	pause.RunE = func(cmd *cobra.Command, a []string) error {
-		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Pause})
-	}
-	root.AddCommand(pause)
-	resume := &cobra.Command{
-		Use: "resume <milestone>", Short: "resume a paused milestone (kluzo doctor must be green)", Args: args(1),
-		Long: "Resume a paused milestone. A milestone paused for its budget (see kluzo status) resumes only with --budget, a new budget above what it spent; the increase is journaled with who made it.",
-	}
-	budget := resume.Flags().Float64("budget", 0, "the new budget of the milestone in US$, more than it spent (required after a pause for the budget)")
-	resumeBy := byFlag(resume)
-	resume.RunE = func(cmd *cobra.Command, a []string) error {
-		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Resume, BudgetUSD: *budget, By: *resumeBy})
-	}
-	root.AddCommand(resume)
-	cleanCmd := &cobra.Command{
-		Use: "clean", Short: "remove what Kluzo left on this machine (lists only, unless --yes)", Args: args(0),
-	}
-	yes := cleanCmd.Flags().Bool("yes", false, "remove; without it, kluzo clean only lists (--dry-run)")
-	dryRun := cleanCmd.Flags().Bool("dry-run", true, "only list what would be removed (the default)")
-	images := cleanCmd.Flags().Bool("images", false, "also the images of every compose project of Kluzo whose workspace is not active, and the dangling images of the machine; never those of an active workspace (nor, while a journal of the machine cannot be read, those of unknown workspaces)")
-	cleanCmd.RunE = func(cmd *cobra.Command, _ []string) error {
-		switch {
-		case *yes && cmd.Flags().Changed("dry-run") && *dryRun:
-			return usageError{fmt.Errorf("--yes and --dry-run contradict each other")}
-		case !*yes && !*dryRun:
-			return usageError{fmt.Errorf("--dry-run=false removes nothing by itself: use --yes")}
-		}
-		out, err := app.Clean{Host: host()}.Execute(cmd.Context(), app.CleanInput{ConfigDir: *dir, Yes: *yes, Images: *images})
-		if err != nil {
-			return err
-		}
-		printClean(stdout, out)
-		return nil
-	}
-	root.AddCommand(cleanCmd)
-
-	proposal := &cobra.Command{Use: "proposal", Short: "decide the proposals of the agents (ADR 0020)", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
-	proposal.AddCommand(&cobra.Command{
-		Use: "list", Short: "list the proposals of the workspaces of the project", Args: args(0),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			items, err := app.ListProposals{Host: host()}.Execute(cmd.Context(), *dir)
-			if err != nil {
-				return err
-			}
-			if len(items) == 0 {
-				printf(stdout, "no proposals\n")
-			}
-			for _, p := range items {
-				printf(stdout, "%s  %-9s %-7s #%-5s %s  %s %s  %s\n", p.ID, p.State, p.Kind, p.Issue, p.Milestone, p.Rule, p.At, strings.Join(p.Changes, "; "))
-			}
-			return nil
-		},
-	})
-	proposal.AddCommand(&cobra.Command{
-		Use: "show <id>", Short: "show a proposal: the rule, file and line of each change, with the lines around it", Args: args(1),
-		RunE: func(cmd *cobra.Command, a []string) error {
-			pr, err := app.ShowProposal{Host: host()}.Execute(cmd.Context(), *dir, a[0])
-			if err != nil {
-				return err
-			}
-			printProposal(stdout, pr)
-			return nil
-		},
-	})
-	for _, d := range []struct {
-		use, short string
-		approve    bool
-	}{
-		{"approve <id>", "approve a proposal: the change is kept, and the check lets it pass", true},
-		{"reject <id>", "reject a proposal: the node goes back to the implementer to revert the change", false},
-	} {
-		c := &cobra.Command{Use: d.use, Short: d.short, Args: args(1)}
-		by := byFlag(c)
-		c.RunE = func(cmd *cobra.Command, a []string) error {
-			in := app.DecideProposalInput{ConfigDir: *dir, ID: a[0], Approve: d.approve, By: *by}
-			if err := (app.DecideProposal{Host: host()}).Execute(cmd.Context(), in); err != nil {
-				return err
-			}
-			printf(stdout, "proposal %s %s\n", a[0], map[bool]string{true: "approved", false: "rejected"}[d.approve])
-			return nil
-		}
-		proposal.AddCommand(c)
-	}
-	root.AddCommand(proposal)
-
-	answer := &cobra.Command{Use: "answer <question_id> <text>", Short: "answer a question of an agent: a blocked node goes on with the answer", Args: args(2)}
-	answerBy := byFlag(answer)
-	answer.RunE = func(cmd *cobra.Command, a []string) error {
-		in := app.AnswerQuestionInput{ConfigDir: *dir, ID: a[0], Answer: a[1], By: *answerBy}
-		if err := (app.AnswerQuestion{Host: host()}).Execute(cmd.Context(), in); err != nil {
-			return err
-		}
-		printf(stdout, "question %s answered; kluzo run carries it out\n", a[0])
-		return nil
-	}
-	root.AddCommand(answer)
-
-	node := &cobra.Command{Use: "node", Short: "take a node out of blocked, or cancel it", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
-	for _, n := range []struct {
-		use, short string
-		action     app.NodeAction
-	}{
-		{"retry <issue>", "start a new attempt of a blocked node, if one is left", app.NodeRetry},
-		{"unblock <issue>", "put a blocked node back where it was, after you acted, and run its step again", app.NodeUnblock},
-		{"cancel <issue>", "remove the node from the milestone (its branch is pushed to the remote first)", app.NodeCancel},
-	} {
-		c := &cobra.Command{Use: n.use, Short: n.short, Args: args(1)}
-		by := byFlag(c)
-		c.RunE = func(cmd *cobra.Command, a []string) error {
-			issue := strings.TrimPrefix(a[0], "#")
-			in := app.DecideNodeInput{ConfigDir: *dir, Issue: issue, Action: n.action, By: *by}
-			out, err := (app.DecideNode{Host: host()}).Execute(cmd.Context(), in)
-			if err != nil {
-				return err
-			}
-			if out.Published != "" {
-				printf(stdout, "branch %s published, ready for a PR\n", out.Published)
-			}
-			printf(stdout, "node #%s: %s recorded; kluzo run carries it out\n", issue, n.action)
-			return nil
-		}
-		node.AddCommand(c)
-	}
-	root.AddCommand(node)
-
-	effect := &cobra.Command{Use: "effect", Short: "act on the effects of the outbox", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
-	retry := &cobra.Command{
-		Use: "retry <id> | retry --all <milestone>", Short: "return failed effects to pending, once their cause is fixed (kluzo doctor must be green)",
-		Args: cobra.ArbitraryArgs,
-	}
-	all := retry.Flags().Bool("all", false, "every failed effect of the workspace of the milestone")
-	retryBy := byFlag(retry)
-	retry.RunE = func(cmd *cobra.Command, a []string) error {
-		if len(a) != 1 {
-			return usageError{app.ErrRetryUsage}
-		}
-		in := app.RetryEffectsInput{ConfigDir: *dir, All: *all, ID: a[0], By: *retryBy}
-		if *all {
-			in.ID, in.Milestone = "", a[0]
-		}
-		out, err := app.RetryEffects{Host: host()}.Execute(cmd.Context(), in)
-		if err != nil {
-			return err
-		}
-		for _, f := range out {
-			printf(stdout, "%s  %-18s %s  pending again (was: %s)\n", f.ID, f.Kind, f.Milestone, f.LastError)
-		}
-		printf(stdout, "kluzo run carries it out\n")
-		return nil
-	}
-	effect.AddCommand(retry)
-	root.AddCommand(effect)
+	rootEnv := env{stdout: stdout, stderr: stderr, dir: dir, host: host, args: args}
+	addRunCommands(root, rootEnv)
+	addDecisionCommands(root, rootEnv)
 
 	root.SetContext(context.Background())
 	return root
@@ -803,7 +536,7 @@ func printReport(w io.Writer, r app.ReportOutput) {
 		printf(w, "\ngates:\n")
 	}
 	for _, g := range r.Gates {
-		printf(w, "  %-20s %d run(s), %d failure(s), %.1fs on average\n", g.Gate, g.Runs, g.Failures, g.AvgSeconds)
+		printf(w, "  %-20s %d run(s), %d passed, %d failure(s), %d finding(s), %.1fs on average\n", g.Gate, g.Runs, g.Passed, g.Failures, g.Findings, g.AvgSeconds)
 	}
 }
 
@@ -965,4 +698,293 @@ func ndPercent(v *float64) string {
 // be reported anywhere useful, so the error is deliberately discarded.
 func printf(w io.Writer, format string, a ...any) {
 	_, _ = fmt.Fprintf(w, format, a...)
+}
+
+// env is what the command builders share: the writers, the --dir flag, the
+// host factory and the positional-argument check.
+type env struct {
+	stdout, stderr io.Writer
+	dir            *string
+	host           func() app.Host
+	args           func(int) cobra.PositionalArgs
+}
+
+// addRunCommands adds the commands that run, show, pause and clean workspaces.
+func addRunCommands(root *cobra.Command, e env) {
+	stdout, dir, host, args := e.stdout, e.dir, e.host, e.args
+	runCmd := &cobra.Command{
+		Use: "run <milestone> | --active", Short: "run (or go on running) the milestone until it is over or interrupted; --active runs every workspace not closed", Args: cobra.MaximumNArgs(1),
+	}
+	active := runCmd.Flags().Bool("active", false, "run every workspace of the project that is not closed, each with its own log; exits when all are closed")
+	runCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if *active == (len(a) == 1) {
+			return usageError{errors.New("run takes a milestone or --active, not both nor neither")}
+		}
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if *active {
+			results, err := app.RunActive{Host: host(), Version: version}.Execute(ctx, *dir)
+			if err != nil {
+				return err
+			}
+			var errs []error
+			for _, r := range results {
+				if r.Err != nil {
+					errs = append(errs, fmt.Errorf("workspace %s: %w", r.Milestone, r.Err))
+					continue
+				}
+				printf(stdout, "workspace %s: %s\n", r.Milestone, r.State)
+			}
+			return errors.Join(errs...)
+		}
+		state, err := app.RunWorkspace{Host: host(), Version: version}.Execute(ctx, app.RunWorkspaceInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		printf(stdout, "workspace %s: %s\n", a[0], state)
+		return nil
+	}
+	root.AddCommand(runCmd)
+
+	statusCmd := &cobra.Command{
+		Use: "status [milestone]", Short: "state of the milestone and its nodes; without one, the workspaces of the project", Args: cobra.MaximumNArgs(1),
+	}
+	asJSON := statusCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	follow := statusCmd.Flags().Bool("follow", false, "print the status again at each new event, until the workspace is over or Ctrl-C (with --json: one object per line)")
+	statusCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if len(a) == 0 {
+			if *follow {
+				return usageError{errors.New("--follow needs a milestone")}
+			}
+			items, err := app.ListWorkspaces{Host: host()}.Execute(cmd.Context(), *dir)
+			if err != nil {
+				return err
+			}
+			if *asJSON {
+				enc := json.NewEncoder(stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(items)
+			}
+			printWorkspaces(stdout, items)
+			return nil
+		}
+		if *follow {
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return app.FollowStatus{Host: host()}.Execute(ctx, app.StatusInput{ConfigDir: *dir, Milestone: a[0]}, followPrinter(stdout, *asJSON))
+		}
+		out, err := app.Status{Host: host()}.Execute(cmd.Context(), app.StatusInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
+		printStatus(stdout, out)
+		return nil
+	}
+	root.AddCommand(statusCmd)
+
+	reportCmd := &cobra.Command{
+		Use: "report <milestone>", Short: "retrospective of the milestone: timeline, time per state and the cause of each return", Args: args(1),
+	}
+	reportJSON := reportCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	reportCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		out, err := app.Report{Host: host()}.Execute(cmd.Context(), app.ReportInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		if *reportJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
+		printReport(stdout, out)
+		return nil
+	}
+	root.AddCommand(reportCmd)
+
+	evalCmd := &cobra.Command{
+		Use: "eval <set>", Short: "A/B of the code map on a set of reference nodes: prepare the two arms, then compare them", Args: args(1),
+	}
+	evalOut := evalCmd.Flags().String("out", "eval", "directory with one checkout per arm (<out>/baseline and <out>/indexed)")
+	evalPrepare := evalCmd.Flags().Bool("prepare", false, "check out the base of the set once per arm, with its code_map.adapter, instead of comparing")
+	evalJSON := evalCmd.Flags().Bool("json", false, "print JSON, for scripts")
+	evalCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		out, err := app.Eval{Host: host()}.Execute(cmd.Context(), app.EvalInput{ConfigDir: *dir, Set: a[0], Out: *evalOut, Prepare: *evalPrepare})
+		if err != nil {
+			return err
+		}
+		if *evalJSON {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(out)
+		}
+		printEval(stdout, out)
+		return nil
+	}
+	root.AddCommand(evalCmd)
+
+	pause := &cobra.Command{
+		Use: "pause <milestone>", Short: "pause the milestone: no new session, gate or integration", Args: args(1),
+	}
+	pause.RunE = func(cmd *cobra.Command, a []string) error {
+		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Pause})
+	}
+	root.AddCommand(pause)
+	resume := &cobra.Command{
+		Use: "resume <milestone>", Short: "resume a paused milestone (kluzo doctor must be green)", Args: args(1),
+		Long: "Resume a paused milestone. A milestone paused for its budget (see kluzo status) resumes only with --budget, a new budget above what it spent; the increase is journaled with who made it.",
+	}
+	budget := resume.Flags().Float64("budget", 0, "the new budget of the milestone in US$, more than it spent (required after a pause for the budget)")
+	resumeBy := byFlag(resume)
+	resume.RunE = func(cmd *cobra.Command, a []string) error {
+		return moveWorkspace(cmd.Context(), stdout, host(), app.MoveWorkspaceInput{ConfigDir: *dir, Milestone: a[0], Move: app.Resume, BudgetUSD: *budget, By: *resumeBy})
+	}
+	root.AddCommand(resume)
+	cleanCmd := &cobra.Command{
+		Use: "clean", Short: "remove what Kluzo left on this machine (lists only, unless --yes)", Args: args(0),
+	}
+	yes := cleanCmd.Flags().Bool("yes", false, "remove; without it, kluzo clean only lists (--dry-run)")
+	dryRun := cleanCmd.Flags().Bool("dry-run", true, "only list what would be removed (the default)")
+	images := cleanCmd.Flags().Bool("images", false, "also the images of every compose project of Kluzo whose workspace is not active, and the dangling images of the machine; never those of an active workspace (nor, while a journal of the machine cannot be read, those of unknown workspaces)")
+	cleanCmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		switch {
+		case *yes && cmd.Flags().Changed("dry-run") && *dryRun:
+			return usageError{fmt.Errorf("--yes and --dry-run contradict each other")}
+		case !*yes && !*dryRun:
+			return usageError{fmt.Errorf("--dry-run=false removes nothing by itself: use --yes")}
+		}
+		out, err := app.Clean{Host: host()}.Execute(cmd.Context(), app.CleanInput{ConfigDir: *dir, Yes: *yes, Images: *images})
+		if err != nil {
+			return err
+		}
+		printClean(stdout, out)
+		return nil
+	}
+	root.AddCommand(cleanCmd)
+}
+
+// addDecisionCommands adds the commands of the human decisions: proposals,
+// questions, nodes and effects.
+func addDecisionCommands(root *cobra.Command, e env) {
+	stdout, stderr, dir, host, args := e.stdout, e.stderr, e.dir, e.host, e.args
+	proposal := &cobra.Command{Use: "proposal", Short: "decide the proposals of the agents (ADR 0020)", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
+	proposal.AddCommand(&cobra.Command{
+		Use: "list", Short: "list the proposals of the workspaces of the project", Args: args(0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			items, err := app.ListProposals{Host: host()}.Execute(cmd.Context(), *dir)
+			if err != nil {
+				return err
+			}
+			if len(items) == 0 {
+				printf(stdout, "no proposals\n")
+			}
+			for _, p := range items {
+				printf(stdout, "%s  %-9s %-7s #%-5s %s  %s %s  %s\n", p.ID, p.State, p.Kind, p.Issue, p.Milestone, p.Rule, p.At, strings.Join(p.Changes, "; "))
+			}
+			return nil
+		},
+	})
+	proposal.AddCommand(&cobra.Command{
+		Use: "show <id>", Short: "show a proposal: the rule, file and line of each change, with the lines around it", Args: args(1),
+		RunE: func(cmd *cobra.Command, a []string) error {
+			pr, err := app.ShowProposal{Host: host()}.Execute(cmd.Context(), *dir, a[0])
+			if err != nil {
+				return err
+			}
+			printProposal(stdout, pr)
+			return nil
+		},
+	})
+	for _, d := range []struct {
+		use, short string
+		approve    bool
+	}{
+		{"approve <id>", "approve a proposal: the change is kept, and the check lets it pass", true},
+		{"reject <id>", "reject a proposal: the node goes back to the implementer to revert the change", false},
+	} {
+		c := &cobra.Command{Use: d.use, Short: d.short, Args: args(1)}
+		by := byFlag(c)
+		c.RunE = func(cmd *cobra.Command, a []string) error {
+			in := app.DecideProposalInput{ConfigDir: *dir, ID: a[0], Approve: d.approve, By: *by}
+			if err := (app.DecideProposal{Host: host()}).Execute(cmd.Context(), in); err != nil {
+				return err
+			}
+			printf(stdout, "proposal %s %s\n", a[0], map[bool]string{true: "approved", false: "rejected"}[d.approve])
+			return nil
+		}
+		proposal.AddCommand(c)
+	}
+	root.AddCommand(proposal)
+
+	answer := &cobra.Command{Use: "answer <question_id> <text>", Short: "answer a question of an agent: a blocked node goes on with the answer", Args: args(2)}
+	answerBy := byFlag(answer)
+	answer.RunE = func(cmd *cobra.Command, a []string) error {
+		in := app.AnswerQuestionInput{ConfigDir: *dir, ID: a[0], Answer: a[1], By: *answerBy}
+		if err := (app.AnswerQuestion{Host: host()}).Execute(cmd.Context(), in); err != nil {
+			return err
+		}
+		printf(stdout, "question %s answered; kluzo run carries it out\n", a[0])
+		return nil
+	}
+	root.AddCommand(answer)
+
+	node := &cobra.Command{Use: "node", Short: "take a node out of blocked, or cancel it", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
+	for _, n := range []struct {
+		use, short string
+		action     app.NodeAction
+	}{
+		{"retry <issue>", "start a new attempt of a blocked node, if one is left", app.NodeRetry},
+		{"unblock <issue>", "put a blocked node back where it was, after you acted, and run its step again", app.NodeUnblock},
+		{"cancel <issue>", "remove the node from the milestone (its branch is pushed to the remote first)", app.NodeCancel},
+	} {
+		c := &cobra.Command{Use: n.use, Short: n.short, Args: args(1)}
+		by := byFlag(c)
+		c.RunE = func(cmd *cobra.Command, a []string) error {
+			issue := strings.TrimPrefix(a[0], "#")
+			in := app.DecideNodeInput{ConfigDir: *dir, Issue: issue, Action: n.action, By: *by}
+			out, err := (app.DecideNode{Host: host()}).Execute(cmd.Context(), in)
+			if err != nil {
+				return err
+			}
+			if out.Published != "" {
+				printf(stdout, "branch %s published, ready for a PR\n", out.Published)
+			}
+			printf(stdout, "node #%s: %s recorded; kluzo run carries it out\n", issue, n.action)
+			return nil
+		}
+		node.AddCommand(c)
+	}
+	root.AddCommand(node)
+
+	effect := &cobra.Command{Use: "effect", Short: "act on the effects of the outbox", Args: cobra.ArbitraryArgs, RunE: group(stderr)}
+	retry := &cobra.Command{
+		Use: "retry <id> | retry --all <milestone>", Short: "return failed effects to pending, once their cause is fixed (kluzo doctor must be green)",
+		Args: cobra.ArbitraryArgs,
+	}
+	all := retry.Flags().Bool("all", false, "every failed effect of the workspace of the milestone")
+	retryBy := byFlag(retry)
+	retry.RunE = func(cmd *cobra.Command, a []string) error {
+		if len(a) != 1 {
+			return usageError{app.ErrRetryUsage}
+		}
+		in := app.RetryEffectsInput{ConfigDir: *dir, All: *all, ID: a[0], By: *retryBy}
+		if *all {
+			in.ID, in.Milestone = "", a[0]
+		}
+		out, err := app.RetryEffects{Host: host()}.Execute(cmd.Context(), in)
+		if err != nil {
+			return err
+		}
+		for _, f := range out {
+			printf(stdout, "%s  %-18s %s  pending again (was: %s)\n", f.ID, f.Kind, f.Milestone, f.LastError)
+		}
+		printf(stdout, "kluzo run carries it out\n")
+		return nil
+	}
+	effect.AddCommand(retry)
+	root.AddCommand(effect)
 }
