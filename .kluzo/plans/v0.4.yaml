@@ -1,0 +1,230 @@
+version: 1
+plan_version: 1
+milestone: v0.4
+base: v0.3-b
+
+# v0.4 (PO, 01/01/2027): web e upstream numa fatia única (Kenny, 23/12: "uma fatia única com tudo e
+# paralelismo"). Itens 1-15 de docs/planning/milestones/v0.3.md (renumerados; o 16 saiu na v0.2-i),
+# F34 (#86), P1 (caminho protegido vira proposta) e as dívidas #141, #128, #134, #135 e #136.
+# Nasce da milestone/v0.3-b (base, #120): não espera o merge da v0.3-b na main.
+# Áreas por tela (kluzo.yaml): cada tela só mexe em web/src/views/<tela>/; o roteador descobre as telas.
+# A web não entra nos gates Go (placeholder embutido); `make web` e o passo de Node do CI são condicionais.
+# #74 fica com a operação (só .golangci.yml, depois da #141). #128 roda por último (mexe em muitos pacotes).
+# Regra do PO: US$ 1,5 por nó planejado. 27 nós = US$ 40. Teto de nó: o do kluzo.yaml.
+budget:
+  usd: 40
+
+tag: v0.4.0
+tag_message: "v0.4: web e upstream"
+
+nodes:
+  - issue: 143
+    title: 'Build the web base with Vue, embed and responsive navigation'
+    areas: [web-base, app]
+    acceptance:
+      - '`web/` com Vue 3 (`<script setup>`), Vite e Vitest; `npm run build` gera o estático embutido no binário por `go:embed` em `internal/web/`. Um `index.html` de placeholder fica versionado, então `go build ./...` e `go test ./...` passam sem Node.'
+      - 'tokens visuais do protótipo (cores de estado, tipografia) em `web/src/app/`.'
+      - 'navegação por largura: barra inferior abaixo de 768 px, trilho lateral até 1280 px, barra lateral a partir de 1280 px (teste com Vitest nas três larguras).'
+      - 'o roteador descobre as telas com `import.meta.glob(''../views/*/route.ts'')`: uma tela nova só cria a própria pasta, sem editar o roteador nem o menu.'
+      - 'o `package.json` já traz as dependências de todas as telas da v0.4 (Vue Flow incluído), para as telas não disputarem o arquivo.'
+      - '`kluzo serve --listen 127.0.0.1:PORT` serve a web embutida (modo de desenvolvimento do item de acesso); sem servidor Node em produção.'
+  - issue: 144
+    title: 'Serve a read API and live events over SSE'
+    areas: [api]
+    acceptance:
+      - 'API REST de leitura em `internal/api/` para projetos, workspaces, nós, decisões, fila, custos e eventos, lendo o journal (sem estado próprio).'
+      - 'SSE em `/api/events`, publicado a cada transição; com `Last-Event-ID`, o cliente que reconecta recebe o que perdeu.'
+      - 'contrato da API em `docs/contracts/api.md`, com exemplo de resposta de cada rota.'
+      - 'testes de integração com um journal de exemplo: cada rota e a reconexão do SSE.'
+  - issue: 145
+    title: 'Expose workspace actions through the same command layer as the CLI'
+    areas: [api, app]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'rotas `POST` em `internal/api/` para approve, pause, resume, node retry/cancel/unblock, proposal approve/reject e resposta de escalação, chamando a mesma camada de `internal/app` que a CLI (sem lógica duplicada).'
+      - 'toda ação exige a identidade do operador (papel `admin` ou `operador`) e grava o login no `by` do evento, como a CLI.'
+      - 'teste: cada ação pela API gera o mesmo evento que o comando equivalente da CLI.'
+  - issue: 146
+    title: 'Join the tailnet with tsnet and authorize by WhoIs'
+    areas: [access, app]
+    blocks_on: [145]
+    acceptance:
+      - '`kluzo serve` entra na tailnet com `tsnet` e serve HTTPS com o certificado da tailnet.'
+      - 'autorização por `WhoIs` com os papéis `admin`, `operador` e `leitor`, configurados no `kluzo.yaml`; `leitor` não chama ações.'
+      - '`--listen` local continua para desenvolvimento, sem tsnet.'
+      - 'a dependência nova segue o ADR 0017 (a mudança no `go.mod` vira proposta para humano).'
+  - issue: 147
+    title: 'Build the Inbox with ntfy notifications'
+    areas: [web-inbox]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'a Inbox reúne aprovações, propostas, escalações, entrevistas e merges de todos os projetos, ordenados pelo que bloqueia mais trabalho.'
+      - 'cada item novo dispara notificação via ntfy (`internal/notify`) com link direto para a tela do item.'
+      - 'atualiza pelo SSE sem recarregar.'
+  - issue: 148
+    title: 'Build the Projects, Project and Active screens'
+    areas: [web-projects]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'lista de projetos com a saúde do `.kluzo/` (resultado do doctor).'
+      - 'a página do projeto mostra workspaces e times.'
+      - 'Ativos lista os workspaces em andamento, com filtro por fase.'
+  - issue: 150
+    title: 'Build the workspace overview, queue, decisions and costs tabs'
+    areas: [web-workspace]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'abas Visão geral, Fila, Decisões (com filtro por nó) e Custos (por nó, papel e modelo, com projeção).'
+  - issue: 151
+    title: 'Build the progress graph view'
+    areas: [web-graph]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'card de nó com quatro faixas e os oito estados do protótipo.'
+      - 'arestas por tipo (bloqueio, contrato, conflito) e caminho crítico destacado.'
+      - 'zoom semântico (geral, médio, detalhe); no desktop o detalhe do nó abre em painel lateral.'
+      - 'mudança de estado aparece em até 2 s (teste com SSE falso).'
+  - issue: 152
+    title: 'Build the progress kanban view'
+    areas: [web-kanban]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'no celular uma coluna por vez; no desktop todas.'
+      - 'somente leitura; bloqueados destacados.'
+  - issue: 153
+    title: 'Build the progress structure view'
+    areas: [web-structure]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'hierarquia milestone → nós → subtasks, com expandir e recolher.'
+      - 'coluna de predecessores, barras de realizado e previsto e linha de agora.'
+      - 'escala em horas ou dias; a área das barras rola na horizontal no celular.'
+  - issue: 155
+    title: 'Build the teams by flow screen'
+    areas: [web-teams]
+    blocks_on: [143, 144]
+    acceptance:
+      - 'o time vem dos flows: papéis configurados, o que cada um faz agora e o custo por papel.'
+  - issue: 149
+    title: 'Create a workspace from the web'
+    areas: [web-projects]
+    blocks_on: [148, 145]
+    acceptance:
+      - 'escolher a milestone do tracker e ver a validação e a estimativa antes de criar.'
+      - 'ao criar, o Kluzo cria a branch da milestone e inicia o upstream, pela mesma camada do `kluzo plan`.'
+  - issue: 154
+    title: 'Build the live node execution screen'
+    areas: [web-node]
+    blocks_on: [143, 145]
+    acceptance:
+      - 'esteira de papéis, consultas ao advisor, stream de eventos normalizado e subtasks.'
+      - 'ações pausar, trocar modelo e retry, pela API de ações.'
+  - issue: 86
+    title: 'Show the team as a role graph with per-role activities (F34)'
+    areas: [web-teams-graph]
+    blocks_on: [155]
+    acceptance:
+      - 'canvas com grade, zoom, tela cheia, pan e legenda de estados; seletor de flow e de camada (Papéis | Modelos).'
+      - 'camada Papéis: colunas derivadas só de `.kluzo/flows`; cada card é uma atividade (`#issue`, título, `papel · harness · modelo` efetivo, rodadas, custo, estado: rodando, na fila, bloqueado, review, integrado).'
+      - 'arestas reais entre os cards: cheia para "avançou" e laranja tracejada "rejeitado ↺" para "retrocedeu" (`on_reject`, com rodadas usadas e `max_rounds`); gates e merge como rótulo da aresta.'
+      - 'card bloqueado com "precisa de você" que leva à escalação; tocar num card abre o nó; tocar na coluna abre as atividades do papel ordenadas por atenção.'
+      - 'camada Modelos: advisor (chamadas, tokens lidos, último conselho), sessão principal, camada de fork (forks, decisões com confiança e `sharp`/`split`) e subagentes, ligados por arestas de delegação, com indicadores ao vivo.'
+      - 'soma das contagens bate com a lista da F20; atualiza em até 2 s; funciona em 390, 768 e 1280 px sem rolagem horizontal da página.'
+  - issue: 156
+    title: 'Answer escalations from the web'
+    areas: [web-escalation]
+    blocks_on: [147, 145]
+    acceptance:
+      - 'a escalação mostra pergunta, motivo, trecho do diff, respostas sugeridas e campo livre.'
+      - 'a resposta volta para a sessão do agente e libera o nó, pela API de ações.'
+  - issue: 157
+    title: 'Run upstream interviews as sessions with kluzo_ask'
+    areas: [upstream]
+    acceptance:
+      - 'o fluxo `upstream` roda cada papel de entrevista como sessão em `internal/upstream/`, que pergunta por `kluzo_ask`.'
+      - 'a resposta chega por comentário na issue ou por `kluzo answer <pergunta> <texto>`; a sessão retoma com ela.'
+      - 'as respostas viram refino na issue, com critérios de aceite numerados (ADR 0023).'
+      - 'perguntas pendentes aparecem como item de Inbox (evento próprio no journal).'
+      - 'teste com runtime falso: uma entrevista de duas perguntas chega à issue refinada.'
+  - issue: 158
+    title: 'Chat with the interview roles from the web'
+    areas: [web-interview]
+    blocks_on: [157, 143, 145]
+    acceptance:
+      - 'chat com o papel da entrevista: pergunta, resposta e histórico, pelo SSE e pela API de ações.'
+      - 'a resposta dada na web tem o mesmo efeito que `kluzo answer`.'
+  - issue: 159
+    title: 'Generate the milestone plan with the planner role'
+    areas: [upstream]
+    blocks_on: [157]
+    acceptance:
+      - 'o papel `planner` gera o `plan.yaml` da milestone a partir das issues refinadas, validado pelo mesmo parser do `kluzo plan`.'
+      - 'cada nó segue o padrão: objetivo, critérios, áreas e arquivos, contratos e testes esperados.'
+      - 'teste com runtime falso: issues refinadas geram um plano válido.'
+  - issue: 160
+    title: 'Critique the plan by lenses with a round limit'
+    areas: [upstream, core]
+    blocks_on: [159]
+    acceptance:
+      - 'o laço planner ⇄ critic tem limite de rodadas configurável.'
+      - 'o critic roda por lentes, cada uma em sessão nova: compreensão (paráfrase primeiro), prontidão (regra da decisão zero), aderência ao código e visão ampla.'
+      - 'a deduplicação e a severidade final ficam no `core`.'
+      - 'teste com runtime falso: achado repetido por duas lentes vira um só; o laço para no limite.'
+  - issue: 161
+    title: 'Approve the plan item by item and release the downstream'
+    areas: [upstream]
+    blocks_on: [160, 145]
+    acceptance:
+      - 'a aprovação é item a item, por CLI e pela API de ações.'
+      - 'ao aprovar, o Kluzo cria as issues e os links de dependência no tracker, faz commit do plano e libera o downstream.'
+      - 'teste com tracker falso: plano de três nós aprovado cria três issues com os links.'
+  - issue: 162
+    title: 'Review and approve the plan from the web'
+    areas: [web-plan]
+    blocks_on: [161, 143]
+    acceptance:
+      - 'revisão do plano com os achados do critic por nó e aprovação item a item.'
+  - issue: 163
+    title: 'Turn protected-path changes into proposals instead of giving up'
+    areas: [core, supervisor]
+    acceptance:
+      - 'quando a sessão termina com `failed` e o motivo cita caminho protegido, a triagem devolve o nó ao implementer uma vez, com a instrução de fazer a mudança para virar proposta, em vez de bloquear.'
+      - 'o evento de triagem registra a regra usada.'
+      - 'teste com runtime falso: um nó que desiste por caminho protegido volta uma vez e termina em proposta.'
+      - 'o texto padrão do implementer (`internal/config/defaults/roles/implementer.md` e `docs/contracts/roles/implementer.md`) troca "no change to protected paths" pela instrução de fazer a mudança para virar proposta, como já está em `.kluzo/roles/implementer.md`; goldens do prompt atualizados.'
+  - issue: 141
+    title: 'Lower the cyclomatic complexity of four supervisor functions'
+    areas: [supervisor]
+    acceptance:
+      - 'as quatro funções, e as funções extraídas delas, ficam com complexidade ≤ 30, conferido com `gocyclo -over 30` no pacote.'
+      - 'o comportamento não muda. Os testes existentes do pacote passam sem alteração, e nenhum teste é removido ou mudado.'
+      - 'sem `//nolint` novo.'
+  - issue: 134
+    title: 'Limit how many heavy gates run at the same time'
+    areas: [supervisor, config]
+    acceptance:
+      - '`scheduler.max_gates` no kluzo.yaml (padrão: igual a `max_parallel`) limita quantos gates marcados `heavy: true` rodam ao mesmo tempo no workspace; os outros esperam na fila de gate.'
+      - 'a espera por vaga de gate não conta no timeout do gate e aparece no journal e no `kluzo report`.'
+      - 'teste com relógio falso: com `max_gates: 1`, dois nós prontos para gate rodam um depois do outro.'
+  - issue: 135
+    title: 'Do not fail a node when golangci-lint collides with another worktree'
+    areas: [gates]
+    acceptance:
+      - 'o gate de lint do repositório do Kluzo roda com `--allow-parallel-runners` (ou cache por worktree) e a colisão deixa de reprovar.'
+      - 'uma saída de gate reconhecida como colisão de ferramenta vira nova tentativa do gate, não falha do nó.'
+      - 'teste com um gate falso que imprime a mensagem de colisão.'
+  - issue: 136
+    title: 'Give a retried attempt its own budget after an infrastructure failure'
+    areas: [supervisor, core]
+    acceptance:
+      - 'uma falha de gate classificada como infraestrutura (timeout, colisão de ferramenta, erro de execução) não conta para o limite de tentativas nem para a regra `same-failure`.'
+      - 'o custo da sessão que só repete o gate depois de uma falha de infraestrutura aparece separado no `kluzo report` (retrabalho de infraestrutura).'
+      - 'testes de triagem cobrindo: timeout repetido não bloqueia o nó; falha de teste repetida continua bloqueando.'
+  - issue: 128
+    title: 'Add a SAST gate with gosec'
+    areas: [shared]
+    blocks_on: [141, 134, 136, 163, 161, 146]
+    acceptance:
+      - 'gate `sast` no kluzo.yaml do Kluzo rodando gosec pelo contrato novo, reprovando a partir de severidade média.'
+      - 'os achados atuais da main são corrigidos ou suprimidos com justificativa no próprio código.'
+      - 'documentado em `docs/` junto dos outros gates por stack.'

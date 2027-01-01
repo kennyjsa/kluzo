@@ -3,7 +3,11 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
-.PHONY: build eval dist test test-integration lint arch vuln check clean
+.PHONY: build web eval dist test test-integration lint arch vuln check clean
+
+# The web (web/, ADR 0016) builds only when it exists; Go builds and tests use the embedded placeholder.
+web:
+	@if [ -f web/package.json ]; then cd web && npm ci && npm run build && npm test; else echo "no web/ yet"; fi
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/kluzo ./cmd/kluzo

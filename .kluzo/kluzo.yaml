@@ -34,6 +34,23 @@ areas:                              # ADR 0011; files outside any area fall in '
   runtime-opencode: ["internal/runtime/opencode/**"]
   notify: ["internal/notify/**"]
   platform: ["internal/platform/**"]
+  # v0.4: one area per screen, so screens run in parallel (web/src/views/<screen>/**)
+  web-base: ["web/*", "web/src/app/**", "web/src/*", "web/public/**", "internal/web/**"]
+  web-inbox: ["web/src/views/inbox/**"]
+  web-projects: ["web/src/views/projects/**"]
+  web-workspace: ["web/src/views/workspace/**"]
+  web-graph: ["web/src/views/graph/**"]
+  web-kanban: ["web/src/views/kanban/**"]
+  web-structure: ["web/src/views/structure/**"]
+  web-node: ["web/src/views/node/**"]
+  web-teams: ["web/src/views/teams/**"]
+  web-teams-graph: ["web/src/views/teams-graph/**"]
+  web-escalation: ["web/src/views/escalation/**"]
+  web-interview: ["web/src/views/interview/**"]
+  web-plan: ["web/src/views/plan/**"]
+  api: ["internal/api/**"]
+  access: ["internal/access/**"]
+  upstream: ["internal/upstream/**"]
 
 branches:
   main: main
