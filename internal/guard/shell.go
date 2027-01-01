@@ -40,107 +40,144 @@ func commands(script string, depth int) []command {
 	return out
 }
 
+// splitter is the state of split: the commands found so far, the command and
+// the word being built, and the position in the script.
+type splitter struct {
+	rs    []rune
+	depth int
+	i     int
+	out   []command
+	cur   command
+	word  strings.Builder
+	have  bool // a word is being built (an empty quoted string counts)
+	redo  bool // the next word is a redirection target
+}
+
 // split tokenizes the script into simple commands, honoring quotes and escapes.
 func split(script string, depth int) []command {
-	var (
-		out  []command
-		cur  command
-		word strings.Builder
-		have bool // a word is being built (an empty quoted string counts)
-		redo bool // the next word is a redirection target
-	)
-	flushWord := func() {
-		if !have {
-			return
-		}
-		w := word.String()
-		word.Reset()
-		have = false
-		if redo {
-			cur.redirects = append(cur.redirects, w)
-			redo = false
-			return
-		}
-		cur.words = append(cur.words, w)
+	s := &splitter{rs: []rune(script), depth: depth}
+	for ; s.i < len(s.rs); s.i++ {
+		s.step()
 	}
-	endCommand := func() {
-		flushWord()
-		if len(cur.words) > 0 || len(cur.redirects) > 0 {
-			out = append(out, cur)
-		}
-		cur = command{}
-		redo = false
+	s.endCommand()
+	return s.out
+}
+
+func (s *splitter) flushWord() {
+	if !s.have {
+		return
 	}
-	rs := []rune(script)
-	for i := 0; i < len(rs); i++ {
-		r := rs[i]
-		switch {
-		case r == '\\' && i+1 < len(rs):
-			i++
-			word.WriteRune(rs[i])
-			have = true
-		case r == '\'':
-			end := indexRune(rs, '\'', i+1)
-			word.WriteString(string(rs[i+1 : end]))
-			have, i = true, end
-		case r == '"':
-			j := i + 1
-			for ; j < len(rs) && rs[j] != '"'; j++ {
-				if rs[j] == '\\' && j+1 < len(rs) {
-					j++
-				}
-			}
-			inner := string(rs[i+1 : min(j, len(rs))])
-			out = append(out, substitutions(inner, depth)...)
-			word.WriteString(inner)
-			have, i = true, min(j, len(rs))
-		case r == '`':
-			end := indexRune(rs, '`', i+1)
-			out = append(out, commands(string(rs[i+1:end]), depth+1)...)
-			i = end
-		case r == '$' && i+1 < len(rs) && rs[i+1] == '(':
-			end := matchParen(rs, i+1)
-			out = append(out, commands(string(rs[i+2:end]), depth+1)...)
-			word.WriteString("$")
-			have, i = true, end
-		case r == ' ' || r == '\t':
-			flushWord()
-		case r == '\n' || r == ';' || r == '&' || r == '|' || r == '(' || r == ')' || r == '{' || r == '}':
-			if r == '&' && i+1 < len(rs) && rs[i+1] == '>' { // &> file
-				i++
-				flushWord()
-				redo = true
-				continue
-			}
-			endCommand()
-		case r == '>' || r == '<':
-			// An fd number glued to the operator (2>file) is not a word.
-			if have && isDigits(word.String()) {
-				word.Reset()
-				have = false
-			} else {
-				flushWord()
-			}
-			for i+1 < len(rs) && (rs[i+1] == '>' || rs[i+1] == '|') {
-				i++
-			}
-			if i+1 < len(rs) && rs[i+1] == '&' { // 2>&1: a descriptor, not a file
-				i++
-				continue
-			}
-			redo = r == '>'
-		case r == '#' && !have:
-			for i < len(rs) && rs[i] != '\n' {
-				i++
-			}
-			endCommand()
-		default:
-			word.WriteRune(r)
-			have = true
+	w := s.word.String()
+	s.word.Reset()
+	s.have = false
+	if s.redo {
+		s.cur.redirects = append(s.cur.redirects, w)
+		s.redo = false
+		return
+	}
+	s.cur.words = append(s.cur.words, w)
+}
+
+func (s *splitter) endCommand() {
+	s.flushWord()
+	if len(s.cur.words) > 0 || len(s.cur.redirects) > 0 {
+		s.out = append(s.out, s.cur)
+	}
+	s.cur = command{}
+	s.redo = false
+}
+
+// peekIs reports whether the rune after the current one is r.
+func (s *splitter) peekIs(r rune) bool {
+	return s.i+1 < len(s.rs) && s.rs[s.i+1] == r
+}
+
+// step consumes the rune at s.i, and whatever it opens.
+func (s *splitter) step() {
+	r := s.rs[s.i]
+	switch {
+	case r == '\\' && s.i+1 < len(s.rs):
+		s.i++
+		s.word.WriteRune(s.rs[s.i])
+		s.have = true
+	case r == '\'':
+		s.singleQuoted()
+	case r == '"':
+		s.doubleQuoted()
+	case r == '`':
+		end := indexRune(s.rs, '`', s.i+1)
+		s.out = append(s.out, commands(string(s.rs[s.i+1:end]), s.depth+1)...)
+		s.i = end
+	case r == '$' && s.peekIs('('):
+		end := matchParen(s.rs, s.i+1)
+		s.out = append(s.out, commands(string(s.rs[s.i+2:end]), s.depth+1)...)
+		s.word.WriteString("$")
+		s.have, s.i = true, end
+	case r == ' ' || r == '\t':
+		s.flushWord()
+	case strings.ContainsRune("\n;&|(){}", r):
+		s.separator(r)
+	case r == '>' || r == '<':
+		s.redirect(r)
+	case r == '#' && !s.have:
+		for s.i < len(s.rs) && s.rs[s.i] != '\n' {
+			s.i++
+		}
+		s.endCommand()
+	default:
+		s.word.WriteRune(r)
+		s.have = true
+	}
+}
+
+func (s *splitter) singleQuoted() {
+	end := indexRune(s.rs, '\'', s.i+1)
+	s.word.WriteString(string(s.rs[s.i+1 : end]))
+	s.have, s.i = true, end
+}
+
+func (s *splitter) doubleQuoted() {
+	j := s.i + 1
+	for ; j < len(s.rs) && s.rs[j] != '"'; j++ {
+		if s.rs[j] == '\\' && j+1 < len(s.rs) {
+			j++
 		}
 	}
-	endCommand()
-	return out
+	j = min(j, len(s.rs))
+	inner := string(s.rs[s.i+1 : j])
+	s.out = append(s.out, substitutions(inner, s.depth)...)
+	s.word.WriteString(inner)
+	s.have, s.i = true, j
+}
+
+// separator handles the runes that end a simple command.
+func (s *splitter) separator(r rune) {
+	if r == '&' && s.peekIs('>') { // &> file
+		s.i++
+		s.flushWord()
+		s.redo = true
+		return
+	}
+	s.endCommand()
+}
+
+// redirect handles > and <, with the fd number glued to them.
+func (s *splitter) redirect(r rune) {
+	// An fd number glued to the operator (2>file) is not a word.
+	if s.have && isDigits(s.word.String()) {
+		s.word.Reset()
+		s.have = false
+	} else {
+		s.flushWord()
+	}
+	for s.peekIs('>') || s.peekIs('|') {
+		s.i++
+	}
+	if s.peekIs('&') { // 2>&1: a descriptor, not a file
+		s.i++
+		return
+	}
+	s.redo = r == '>'
 }
 
 // substitutions parses the $(...) and `...` found inside double quotes.
