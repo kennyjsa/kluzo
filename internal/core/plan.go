@@ -84,7 +84,6 @@ type edgeKey struct {
 // the shared area never conflicts.
 func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependency) (Graph, []Problem, []Edge) {
 	var problems []Problem
-	var planOnly []Edge
 	inMilestone, closed := map[string]bool{}, map[string]bool{}
 	for _, is := range issues {
 		inMilestone[is.Ref] = true
@@ -170,6 +169,17 @@ func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependenc
 		}
 	}
 
+	edgeProblems, planOnly := mergeEdges(&g, fromPlan, fromTracker)
+	problems = append(problems, edgeProblems...)
+	return g, append(problems, g.problems()...), planOnly
+}
+
+// mergeEdges adds the union of the plan and tracker edges to the graph, with
+// its source, and returns the problems of the edges only in the tracker and the
+// edges only in the plan.
+func mergeEdges(g *Graph, fromPlan, fromTracker map[edgeKey]bool) ([]Problem, []Edge) {
+	var problems []Problem
+	var planOnly []Edge
 	all := map[edgeKey]bool{}
 	for e := range fromPlan {
 		all[e] = true
@@ -193,7 +203,7 @@ func GraphFromPlan(plan []PlanNode, issues []ports.Issue, deps []ports.Dependenc
 			problems = append(problems, Problem{ErrDivergentEdge, e.to, fmt.Sprintf("#%s → #%s (%s) is in the tracker but not in the plan: add it to the plan, or remove the link in the tracker", e.from, e.to, e.kind)})
 		}
 	}
-	return g, append(problems, g.problems()...), planOnly
+	return problems, planOnly
 }
 
 // planEdges lists the incoming edges a plan node declares, blocks first.
