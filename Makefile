@@ -22,8 +22,16 @@ dist:
 			-o dist/kluzo-$$os-$$arch ./cmd/kluzo || exit 1; \
 	done
 
+# Floor of the total coverage of make test (ADR 0031, #69): the total measured
+# in CI when the floor was added, rounded down, minus one.
+COVER_MIN = 79
+
 test:
-	go test -race -count=1 -timeout 14m ./...
+	go test -race -count=1 -timeout 14m -coverprofile=cover.out ./...
+	@total=$$(go tool cover -func=cover.out | awk '/^total:/ { sub("%", "", $$3); print $$3 }'); \
+	echo "total coverage: $$total% (floor $(COVER_MIN)%)"; \
+	awk -v t="$$total" -v m="$(COVER_MIN)" 'BEGIN { exit !(t + 0 >= m + 0) }' || \
+		{ echo "total coverage $$total% is below COVER_MIN $(COVER_MIN)%"; exit 1; }
 
 test-integration:
 	go test -tags integration -count=1 ./...
@@ -41,4 +49,4 @@ vuln:
 check: lint arch test
 
 clean:
-	rm -rf bin dist
+	rm -rf bin dist cover.out
