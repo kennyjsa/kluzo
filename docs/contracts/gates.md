@@ -51,6 +51,26 @@ pacote é importado). Com `fail_on: error` só a primeira reprova, com a regra (
 linha do achado voltando ao implementer. `reports/` precisa existir no worktree (o `run` pode criar com
 `mkdir -p reports &&`). Sem o relatório, o gate dá `error`. O CI continua rodando `make vuln`.
 
+## Gate `secrets` (gitleaks)
+
+Segredo commitado pelo nó para no gate, antes do push. Como o `deps`, não tem código próprio: o `gitleaks` emite
+SARIF e o contrato `sarif` decide. O gate varre só o diff do nó, não o histórico inteiro: o Kluzo põe no ambiente
+de todo gate `KLUZO_BASE_SHA`, o commit de onde a tentativa partiu, e o worktree do gate tem esse commit.
+
+```yaml
+gates:
+  - name: secrets
+    run: mkdir -p reports && gitleaks git --redact --no-banner --exit-code 0 --log-opts="$KLUZO_BASE_SHA..HEAD" --report-format sarif --report-path reports/secrets.sarif
+    report: reports/secrets.sarif
+    format: sarif
+```
+
+O `gitleaks` marca todo achado como `error`, então qualquer um reprova, com a regra (`aws-access-token`), o
+arquivo e a linha voltando ao implementer. `--redact` é obrigatório: sem ele o relatório traz o valor em
+`region.snippet`. O Kluzo lê só `ruleId`, `message.text` (`<regra> has detected secret for file <arquivo>.`),
+arquivo e linha, e a cópia do relatório em `logs/gates/` passa pelo redator; o valor do segredo não volta ao
+implementer nem vai ao log. Um segredo que já estava na base não é do nó e não reprova.
+
 No `kluzo report`, a seção `gates` mostra por gate as rodadas, quantas passaram, quantas reprovaram e quantos
 achados (`findings`, do `gate.finished`) elas trouxeram.
 
@@ -58,6 +78,7 @@ achados (`findings`, do `gate.finished`) elas trouxeram.
 
 `internal/gates/findings_test.go` usa um verificador falso (um script que escreve SARIF e sai com 0):
 `TestSARIFGate`, `TestSARIFGatePassesBelowThreshold`, `TestSARIFGateWithoutAReportIsAnError`, `TestLinesGate`, e `TestDepsGateFailsOnlyOnAReachableVulnerability`
-(saída gravada do govulncheck com um achado alcançável e outro não). O relatório está em
+(saída gravada do govulncheck com um achado alcançável e outro não) e `TestSecretsGateScansOnlyTheDiffOfTheNode`
+(repositório real, um `gitleaks` falso e um segredo falso commitado pelo nó). O relatório está em
 `internal/app/report_test.go:TestReportGateFindings`.
 A validação da declaração está em `internal/config/config_test.go` (`cfg-bad-gate-format`).

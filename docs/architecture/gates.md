@@ -21,7 +21,9 @@ gates:
   - name: deps
     run: "govulncheck ./..."
   - name: secrets
-    run: "gitleaks detect --no-banner"
+    run: "mkdir -p reports && gitleaks git --redact --no-banner --exit-code 0 --log-opts=\"$KLUZO_BASE_SHA..HEAD\" --report-format sarif --report-path reports/secrets.sarif"
+    report: reports/secrets.sarif
+    format: sarif                     # só o diff do nó; ver docs/contracts/gates.md
 ```
 
 Complexidade e duplicação vêm do `golangci-lint` (`gocyclo` e `dupl` em `.golangci.yml`).

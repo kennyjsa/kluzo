@@ -2,6 +2,10 @@ package gates
 
 import (
 	"context"
+	"fmt"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -120,5 +124,85 @@ func TestDepsGateFailsOnlyOnAReachableVulnerability(t *testing.T) {
 	res, err = r.Run(context.Background(), run)
 	if err != nil || res.State != ports.GatePassed || len(res.Failures) != 0 {
 		t.Fatalf("unreachable only: %+v %v", res, err)
+	}
+}
+
+// fakeSecret is a made-up token, never a real credential.
+const fakeSecret = "AKIAFAKEFAKEFAKE0000"
+
+// fakeGitleaks stands in for `gitleaks git --redact`: it scans the added lines
+// of git log -p over the range it is given, writes a SARIF report in the shape
+// gitleaks has (the rule, the file, the line, a redacted snippet) and exits 0.
+const fakeGitleaks = `#!/bin/sh
+# usage: gitleaks <range> <report>
+git log -p --format= -U0 "$1" | awk -v report="$2" '
+/^\+\+\+ b\// { file = substr($0, 7) }
+/^@@/ { split($3, a, ","); line = substr(a[1], 2) - 1 }
+/^\+/ && !/^\+\+\+/ { line++; if ($0 ~ /AKIA[A-Z0-9]+/) {
+  r = r (found++ ? "," : "") "{\"ruleId\":\"aws-access-token\",\"level\":\"error\",\"message\":{\"text\":\"aws-access-token has detected secret for file " file ".\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"" file "\"},\"region\":{\"startLine\":" line ",\"snippet\":{\"text\":\"REDACTED\"}}}}]}" } }
+END { print "{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"gitleaks\"}},\"results\":[" r "]}]}" > report }'
+`
+
+// git runs git in dir.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := osexec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestSecretsGateScansOnlyTheDiffOfTheNode is the secrets gate as declared
+// (format sarif, the range KLUZO_BASE_SHA..HEAD): a secret the node commits
+// reproves it without the value in what goes back to the implementer, and a
+// secret that was already in the base is not the node's.
+func TestSecretsGateScansOnlyTheDiffOfTheNode(t *testing.T) {
+	repo := t.TempDir()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gitleaks"), []byte(fakeGitleaks), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q")
+	// A secret of the base: it must not be reported.
+	if err := os.WriteFile(filepath.Join(repo, "old.txt"), []byte("key="+fakeSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "base")
+	base := git(t, repo, "rev-parse", "HEAD")
+	r, _ := newRunner(t)
+	run := ports.GateRun{Node: "n", Gate: "secrets", SHA: "s", Workdir: repo, Report: "secrets.sarif", Format: contracts.GateFormatSARIF,
+		Env:     []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "KLUZO_BASE_SHA=" + base},
+		Command: `gitleaks "$KLUZO_BASE_SHA..HEAD" secrets.sarif`}
+	clean, err := r.Run(context.Background(), run)
+	if err != nil || clean.State != ports.GatePassed {
+		t.Fatalf("no secret in the diff: %+v %v", clean, err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "config.go"), []byte("package x\n\nconst token = \""+fakeSecret+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "config.go")
+	git(t, repo, "commit", "-q", "-m", "node")
+	res, err := r.Run(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != ports.GateFailed || len(res.Failures) != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+	if f := res.Failures[0]; f.Test != "aws-access-token" || f.File != "config.go" || f.Line != 3 {
+		t.Errorf("finding = %+v", f)
+	}
+	report, err := os.ReadFile(res.Report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"failure": fmt.Sprintf("%+v", res.Failures), "summary": res.Summary, "report": string(report)} {
+		if strings.Contains(text, fakeSecret) {
+			t.Errorf("the %s repeats the secret: %s", name, text)
+		}
 	}
 }

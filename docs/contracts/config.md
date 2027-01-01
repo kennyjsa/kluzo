@@ -80,7 +80,7 @@ gates:                         # lidos da ponta da milestone no despacho, nunca 
 # milestone no despacho), nunca a do worktree. Um gate `run` roda com `sh` numa checkout limpa do
 # commit do nó (preparada com worktree.include e worktree.setup, com HOME e caches de build próprios dos
 # gates, separados dos das sessões), com timeout (padrão 30m), env só com env_allow + caches +
-# COMPOSE_PROJECT_NAME, e o log (redigido, até 64 MiB) em logs/gates/. Falhas estruturadas vêm de
+# COMPOSE_PROJECT_NAME, KLUZO_BASE_SHA (o commit de onde a tentativa partiu), e o log (redigido, até 64 MiB) em logs/gates/. Falhas estruturadas vêm de
 # `go test -json` (detectado na saída) ou do `report`, apagado antes de cada execução.
 # `format` diz o que o comando emite. `sarif` (SARIF 2.1.0, lido do `report`): cada resultado com nível
 # igual ou acima de `fail_on` vira uma falha com regra, arquivo, linha e mensagem; o nível vem do
