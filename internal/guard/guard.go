@@ -41,6 +41,7 @@ type Policy struct {
 	ProtectedPaths []string // protected_paths of kluzo.yaml
 	SecretPaths    []string // secret_paths of kluzo.yaml
 	ContextDirs    []string // absolute folders of the external context: read-only, and not part of the diff
+	TestsOff       bool     // guard.tests: off in kluzo.yaml; the rules about tests do not run
 }
 
 // Call is a tool call of the harness, with the tool names of Claude Code.
@@ -96,7 +97,10 @@ func callRules() []callRule {
 	return []callRule{ruleBash, ruleWrite, ruleSecretRead}
 }
 
-func changeRules(m moved) []changeRule {
+func (p Policy) changeRules(m moved) []changeRule {
+	if p.TestsOff {
+		return []changeRule{ruleProtectedChange, ruleSuppression}
+	}
 	return []changeRule{ruleProtectedChange, ruleTestRemoved(m), ruleTestDeclRemoved(m), ruleTestDisabled, ruleSuppression}
 }
 
@@ -127,9 +131,13 @@ func (p Policy) Check(c Call) Decision {
 // same file by as many or more of the same form; both are reported apart from
 // the violations (ADR 0027).
 func (p Policy) CheckChanges(changes []Change) Result {
-	m := pairMoves(changes)
-	res := Result{Replaced: replacements(changes, m), Moved: m.list}
-	rules := changeRules(m)
+	var m moved
+	var res Result
+	if !p.TestsOff {
+		m = pairMoves(changes)
+		res = Result{Replaced: replacements(changes, m), Moved: m.list}
+	}
+	rules := p.changeRules(m)
 	for _, ch := range changes {
 		if p.inContext(ch.Path) {
 			continue

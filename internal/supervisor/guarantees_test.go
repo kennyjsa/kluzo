@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +53,16 @@ func withGates(t *testing.T, repo, gatesYAML string) string {
 	s := string(raw)
 	start, end := strings.Index(s, "gates:\n"), strings.Index(s, "milestone_gates:")
 	return s[:start] + gatesYAML + "\n" + s[end:]
+}
+
+// withGuardTestsOff adds guard.tests: off to kluzo.yaml.
+func withGuardTestsOff(t *testing.T, repo string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repo, ".kluzo", "kluzo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Replace(string(raw), "gates:\n", "guard:\n  tests: off\n\ngates:\n", 1)
 }
 
 // recording wraps the real gates and calls before ahead of each run.
@@ -230,6 +241,39 @@ func TestGuaranteesAfterTheRound(t *testing.T) {
 			tt.check(t, e)
 		})
 	}
+}
+
+// guard.tests: off is read from the frozen base, like protected_paths: with it
+// there, a deleted, moved and renamed test pass without a proposal or a
+// guard.test_replaced event; written only in the worktree of the node, it does
+// not count (ADR 0031).
+func TestGuardTestsOffReadsTheFrozenBase(t *testing.T) {
+	old := "package agenda\n\nimport \"testing\"\n\nfunc TestList(t *testing.T) {}\n"
+	tests := map[string]string{"agenda_test.go": old, "other_test.go": "package agenda\n\nfunc TestMoved(t *testing.T) {}\n", "gone_test.go": "package agenda\n"}
+	t.Run("off in the base", func(t *testing.T) {
+		prepare := func(repo string) {
+			files := map[string]string{".kluzo/kluzo.yaml": withGuardTestsOff(t, repo)}
+			maps.Copy(files, tests)
+			onMilestone(t, repo, files)
+		}
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			step{role: core.RoleImplementer, remove: []string{"gone_test.go", "other_test.go"}, files: map[string]string{"agenda.go": "package agenda\n", "moved_test.go": "package agenda\n\nfunc TestMoved(t *testing.T) {}\n", "agenda_test.go": strings.Replace(old, "TestList", "TestListAll", 1)}, results: []any{implemented()}},
+			rev(reviewed(true, nil)))
+		e.drain()
+		if n, _ := e.nodeRow(); n.State != core.NodeIntegrated {
+			t.Fatalf("node %s/%s", n.State, n.BlockedReason)
+		}
+		if got := len(e.events(contracts.EventTestReplaced)); got != 0 {
+			t.Errorf("guard.test_replaced events = %d", got)
+		}
+	})
+	t.Run("off only in the worktree", func(t *testing.T) {
+		prepare := func(repo string) { onMilestone(t, repo, tests) }
+		e := newEnvWith(t, envOpts{prepare: prepare},
+			step{role: core.RoleImplementer, remove: []string{"gone_test.go"}, files: map[string]string{"agenda.go": "package agenda\n", ".kluzo/kluzo.yaml": "version: 1\nguard:\n  tests: off\n"}, results: []any{implemented()}})
+		e.drain()
+		proposal("gone_test.go is a test file and was deleted")(t, e)
+	})
 }
 
 // A test renamed or rewritten in a kept file does not stop the node: the

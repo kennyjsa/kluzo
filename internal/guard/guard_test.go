@@ -192,6 +192,35 @@ func TestCheckChanges(t *testing.T) {
 	}
 }
 
+// With guard.tests off the rules about tests do not run and nothing is paired
+// (ADR 0031); the suppression and protected-path rules still do.
+func TestCheckChangesTestsOff(t *testing.T) {
+	decl := Line{N: 3, Text: "func TestMoved(t *testing.T) {}"}
+	changes := []Change{
+		{Path: "a_test.go", Deleted: true, Removed: []Line{{N: 1, Text: "package a"}}},
+		{Path: "b_test.go", Removed: []Line{decl}},
+		{Path: "c_test.go", Created: true, Added: []Line{{N: 3, Text: decl.Text}, {N: 4, Text: "//" + "no" + "lint:errcheck"}}},
+		{Path: "Makefile"},
+	}
+	on := policy.CheckChanges(changes)
+	if len(on.Moved) == 0 {
+		t.Fatalf("with the guard on the move is paired: %+v", on)
+	}
+	p := policy
+	p.TestsOff = true
+	got := p.CheckChanges(changes)
+	if len(got.Replaced) != 0 || len(got.Moved) != 0 {
+		t.Errorf("replaced %+v, moved %+v", got.Replaced, got.Moved)
+	}
+	rules := map[string]bool{}
+	for _, v := range got.Violations {
+		rules[v.Rule] = true
+	}
+	if rules[RuleTestRemoved] || rules[RuleTestDisabled] || !rules[RuleSuppression] || !rules[RuleProtectedPath] {
+		t.Errorf("rules = %v", rules)
+	}
+}
+
 // A script that does not parse never panics the hook.
 func TestOddInputDoesNotPanic(*testing.T) {
 	for _, cmd := range []string{"", "'", `"`, "`", "$(", "$((", "echo $(", "a && ", "\\", "<<<", ">", "x=", "bash -c", "eval", "sudo", "echo \"$(\"", strings.Repeat("$(", 50)} {

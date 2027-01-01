@@ -161,10 +161,17 @@ triage:                        # opcional; sem `rules`, vale a tabela embutida (
 routing:                       # opcional
   mode: off                    # off (padrão) | suggest
 
+guard:                         # opcional (ADR 0031)
+  tests: on                    # on (padrão) | off: a guarda de teste removido ou desativado
+
 notify:                        # v0.3
   kind: ntfy
   url_env: KLUZO_NTFY_URL
 ```
+
+### `guard`
+
+`guard.tests` é um enum de texto, `on` (padrão) ou `off`; `yes`, `true` e qualquer outro valor são erro de config, com a linha. Como `protected_paths`, a chave é lida só da base congelada (o commit de onde a tentativa partiu); a cópia no worktree do nó não conta. Com `off`, a checagem do diff não roda as regras de teste apagado, declaração de teste removida e teste desativado, nem o pareamento de testes movidos e substituídos: o evento `guard.test_replaced` não é gravado e as seções "Tests replaced" do prompt e do PR não aparecem. As regras de supressão de lint e de caminho protegido continuam ativas.
 
 ### `routing`
 
