@@ -30,6 +30,11 @@ protected_paths:                    # changes here become proposals for a human 
   - ".mcp.json"
   - ".github/workflows/**"
 
+# The gates are your project's ruler (ADR 0031): Kluzo does not detect the
+# stack. The ruler usually lives in files such as .golangci.yml, the Makefile
+# and the coverage configuration. Outside protected_paths, the agent edits them
+# without a proposal, so add them to protected_paths if the agent must not move
+# the bar. Examples per stack: docs/architecture/gates.md.
 # TODO: replace the placeholder commands. They fail on purpose, so a gate that
 # was never configured cannot pass by accident.
 gates:
