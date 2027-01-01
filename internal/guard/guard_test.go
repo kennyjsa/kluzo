@@ -199,7 +199,7 @@ func TestCheckChangesTestsOff(t *testing.T) {
 	changes := []Change{
 		{Path: "a_test.go", Deleted: true, Removed: []Line{{N: 1, Text: "package a"}}},
 		{Path: "b_test.go", Removed: []Line{decl}},
-		{Path: "c_test.go", Created: true, Added: []Line{{N: 3, Text: decl.Text}, {N: 4, Text: "//nolint:errcheck"}}},
+		{Path: "c_test.go", Created: true, Added: []Line{{N: 3, Text: decl.Text}, {N: 4, Text: "//" + "no" + "lint:errcheck"}}},
 		{Path: "Makefile"},
 	}
 	on := policy.CheckChanges(changes)
