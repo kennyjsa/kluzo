@@ -352,3 +352,21 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return data
 }
+
+// The embedded template stays valid for the loader and documents the ruler
+// files (ADR 0031).
+func TestEmbeddedTemplateIsValid(t *testing.T) {
+	data, err := defaultsFS.ReadFile(defaultsRoot + "/kluzo.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := strings.Replace(string(data), projectNameToken, "my-app", 1)
+	if _, err := ParseConfig("kluzo.yaml", []byte(src)); err != nil {
+		t.Fatalf("the embedded kluzo.yaml must be valid:\n%v", err)
+	}
+	for _, want := range []string{".golangci.yml", "Makefile", "coverage configuration", "without a proposal"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the template comment does not mention %q", want)
+		}
+	}
+}

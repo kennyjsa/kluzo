@@ -38,6 +38,7 @@ A documentação é organizada em camadas, da mais estável (por que o produto e
 - [stack.md](architecture/stack.md): cada peça da stack, com o motivo.
 - [integrations.md](architecture/integrations.md): tracker, SCM, CI, git e harnesses.
 - [security.md](architecture/security.md): modelo de segurança.
+- [gates.md](architecture/gates.md): exemplos de gates por stack.
 
 ### Contratos
 - [README.md](contracts/README.md): índice e regras gerais (versões, ids, dinheiro).
