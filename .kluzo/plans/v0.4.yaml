@@ -186,7 +186,7 @@ nodes:
       - 'revisão do plano com os achados do critic por nó e aprovação item a item.'
   - issue: 163
     title: 'Turn protected-path changes into proposals instead of giving up'
-    areas: [core, supervisor]
+    areas: [core, supervisor, config, prompt]
     acceptance:
       - 'quando a sessão termina com `failed` e o motivo cita caminho protegido, a triagem devolve o nó ao implementer uma vez, com a instrução de fazer a mudança para virar proposta, em vez de bloquear.'
       - 'o evento de triagem registra a regra usada.'
