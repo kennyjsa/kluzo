@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -541,5 +542,47 @@ func TestBlockedNodeFreesTheSlotAndItsAreas(t *testing.T) {
 			n, _ := snap.Node(id)
 			t.Errorf("node %s is %s: %s %s", id, s, n.BlockedReason, n.BlockedDetail)
 		}
+	}
+}
+
+// The PR milestone → main has the line with the count of the _test.go files
+// the milestone removed and of the Skip calls it added, with guard.tests on
+// and off alike (ADR 0031): the moved test file counts as removed and the
+// Skip under testing.Short() as added, only counted, not classified.
+func TestPRBodyCountsTheTestChangesWithGuardTestsOnAndOff(t *testing.T) {
+	moved := "package agenda\n\nfunc TestMoved(t *testing.T) {}\n"
+	short := "package agenda\n\nimport \"testing\"\n\nfunc TestShort(t *testing.T) {\n\tif testing.Short() {\n\t\tt.Skip(\"short\")\n\t}\n}\n"
+	for _, guardOff := range []bool{false, true} {
+		t.Run(fmt.Sprintf("off=%v", guardOff), func(t *testing.T) {
+			prepare := func(repo string) {
+				run := testGit(t)
+				files := map[string]string{"other_test.go": moved}
+				if guardOff {
+					files[".kluzo/kluzo.yaml"] = withGuardTestsOff(t, repo)
+				}
+				for name, content := range files {
+					if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				run(repo, "add", "-A")
+				run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "tests on main")
+				run(repo, "branch", "-f", "milestone/v1", "main")
+			}
+			e := newEnvWith(t, envOpts{prepare: prepare},
+				step{role: core.RoleImplementer, remove: []string{"other_test.go"}, files: map[string]string{"agenda.go": "package agenda\n", "moved_test.go": moved, "short_test.go": short}, results: []any{implemented()}},
+				rev(reviewed(true, nil)))
+			e.drain()
+			if n, _ := e.nodeRow(); n.State != core.NodeIntegrated {
+				t.Fatalf("node %s/%s", n.State, n.BlockedReason)
+			}
+			pr, err := e.scm.PR(context.Background(), "1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "Test changes in the milestone: 1 _test.go files removed, 1 Skip/SkipNow/Skipf calls added.\n"; !strings.Contains(pr.Body, want) {
+				t.Errorf("body:\n%s\nwant %q", pr.Body, want)
+			}
+		})
 	}
 }
