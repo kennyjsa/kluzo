@@ -48,6 +48,7 @@ type Config struct {
 	Notify         *Notify             `yaml:"notify"`
 	Triage         Triage              `yaml:"triage"`
 	Routing        Routing             `yaml:"routing"`
+	Guard          Guard               `yaml:"guard"`
 
 	src *source // lines of the keys, for the checks that need a commit
 }
@@ -301,6 +302,26 @@ func (r Routing) validate(rep report) {
 	}
 }
 
+// Values of guard.tests (ADR 0031).
+const (
+	GuardTestsOn  = "on"
+	GuardTestsOff = "off"
+)
+
+// Guard switches the checks after a round that a project may turn off.
+type Guard struct {
+	Tests string `yaml:"tests"` // on (the default) | off: the guard of removed and disabled tests
+}
+
+// TestsOff reports whether the guard of removed and disabled tests is off.
+func (g Guard) TestsOff() bool { return g.Tests == GuardTestsOff }
+
+func (g Guard) validate(r report) {
+	if g.Tests != "" && g.Tests != GuardTestsOn && g.Tests != GuardTestsOff {
+		r.add("guard.tests", fmt.Sprintf("%q is not %s or %s", g.Tests, GuardTestsOn, GuardTestsOff))
+	}
+}
+
 // Notify configures notifications (v0.3).
 type Notify struct {
 	Kind   string `yaml:"kind"`
@@ -341,6 +362,7 @@ func (c *Config) validate(r report) {
 	c.validateBudgets(r)
 	c.Triage.validate(r)
 	c.Routing.validate(r)
+	c.Guard.validate(r)
 	c.validateWorkspaceResources(r)
 	for h, rt := range c.Runtimes {
 		p := join("runtimes", string(h))
