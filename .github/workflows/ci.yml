@@ -32,6 +32,14 @@ jobs:
         run: go install golang.org/x/tools/gopls@v0.21.1
       - name: Tests
         run: make test
+      # The web (ADR 0016) exists from v0.4 on; until then this step is skipped.
+      - uses: actions/setup-node@v4
+        if: hashFiles('web/package.json') != ''
+        with:
+          node-version: 24
+      - name: Web
+        if: hashFiles('web/package.json') != ''
+        run: make web
       - name: Vulnerabilities
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
