@@ -194,3 +194,59 @@ func TestControlChangesReadsTheMergesOfTheIntegratedNodes(t *testing.T) {
 		t.Errorf("without control_paths: %+v, %v", got, err)
 	}
 }
+
+// The PR body has one line with the count of the _test.go files the milestone
+// removed and of the Skip, SkipNow and Skipf calls it added, read from a real
+// git diff. It is only a count, and the line does not depend on guard.tests:
+// the counts are read from the diff, never from the configuration.
+func TestPRBodyCountsTheTestChangesOfTheMilestone(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	write("a_test.go", "package a\n")
+	write("b_test.go", "package a\n")
+	write("c_test.go", "package a\n\nfunc TestC(t *testing.T) {}\n")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "base")
+	base := runGit("rev-parse", "HEAD")
+
+	runGit("rm", "-q", "a_test.go", "b_test.go")
+	write("c_test.go", "package a\n\nfunc TestC(t *testing.T) {\n\tt.Skip(\"x\")\n\tt.SkipNow()\n\tt.Skipf(\"%d\", 1)\n\tt.Log(\"skip\")\n}\n")
+	write("d.go", "package a\n\nfunc d(t *testing.T) { t.Skip() }\n")
+	runGit("add", ".")
+	runGit("commit", "-q", "-m", "work")
+
+	files, err := gitops.New(gitops.Config{ParentEnv: os.Environ()}).Diff(context.Background(), repo, base, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := countTests(files)
+	if want := (testCounts{Removed: 2, Skips: 3}); counts != want {
+		t.Fatalf("countTests = %+v, want %+v", counts, want)
+	}
+	body, err := prBody("v1", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := testsSection(body, counts), "Test changes in the milestone: 2 _test.go files removed, 3 Skip/SkipNow/Skipf calls added.\n"; !strings.Contains(got, want) {
+		t.Errorf("body:\n%s\nwant %q", got, want)
+	}
+	if got := testsSection("", testCounts{}); !strings.Contains(got, "0 _test.go files removed, 0 Skip/SkipNow/Skipf calls added.") {
+		t.Errorf("a milestone without test changes still has the line:\n%s", got)
+	}
+}
