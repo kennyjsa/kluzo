@@ -33,7 +33,8 @@ type GateRun struct {
 	Format         string        // output format: junit (default), sarif or lines
 	FailOn         string        // with sarif: the lowest level that fails the gate (default error)
 	// Env is the whole environment of the command: env_allow of the gate,
-	// the caches and COMPOSE_PROJECT_NAME; nothing else of Kluzo.
+	// the caches, COMPOSE_PROJECT_NAME and KLUZO_BASE_SHA (the commit the
+	// attempt started from); nothing else of Kluzo.
 	Env []string
 	// Secrets are the values of env_allow, masked in the log and the result.
 	Secrets []string

@@ -100,7 +100,7 @@ func TestGatesAreRealAndFrozen(t *testing.T) {
     run: test -f agenda.go && test ! -e gate.flag
     fast: true
   - name: test
-    run: test "$DB_URL_TEST" = db && test -z "$LEAK_X" && echo "$COMPOSE_PROJECT_NAME" | grep -q '^kluzo-'
+    run: test "$DB_URL_TEST" = db && test -z "$LEAK_X" && echo "$COMPOSE_PROJECT_NAME" | grep -q '^kluzo-' && test -n "$KLUZO_BASE_SHA" && test "$(git rev-parse "$KLUZO_BASE_SHA^{commit}")" = "$KLUZO_BASE_SHA"
     env_allow: [DB_URL_TEST]`)})
 		},
 		gates: func(repo, dir string) ports.Gates {
