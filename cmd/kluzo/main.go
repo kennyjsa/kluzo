@@ -536,7 +536,7 @@ func printReport(w io.Writer, r app.ReportOutput) {
 		printf(w, "\ngates:\n")
 	}
 	for _, g := range r.Gates {
-		printf(w, "  %-20s %d run(s), %d failure(s), %.1fs on average\n", g.Gate, g.Runs, g.Failures, g.AvgSeconds)
+		printf(w, "  %-20s %d run(s), %d passed, %d failure(s), %d finding(s), %.1fs on average\n", g.Gate, g.Runs, g.Passed, g.Failures, g.Findings, g.AvgSeconds)
 	}
 }
 

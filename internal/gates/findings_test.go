@@ -95,3 +95,30 @@ func TestLinesGate(t *testing.T) {
 		t.Errorf("report lines = %+v", res)
 	}
 }
+
+// govulncheckSARIF is what `govulncheck -format sarif ./...` recorded: GO-2024-0001
+// is called by the code (level error); GO-2024-0002 is in a module the code
+// requires but never calls (level note).
+const govulncheckSARIF = `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"govulncheck","rules":[{"id":"GO-2024-0001"},{"id":"GO-2024-0002"}]}},"results":[
+{"ruleId":"GO-2024-0001","level":"error","message":{"text":"Vulnerable function golang.org/x/net/html.Parse is called in the code (fixed in v0.23.0)"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"internal/web/page.go"},"region":{"startLine":31}}}]},
+{"ruleId":"GO-2024-0002","level":"note","message":{"text":"Your code depends on a vulnerable module, but does not call the vulnerable function"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"go.mod"},"region":{"startLine":9}}}]}]}]}`
+
+// TestDepsGateFailsOnlyOnAReachableVulnerability is the deps gate as declared
+// (format sarif, default fail_on): only the called vulnerability reproves.
+func TestDepsGateFailsOnlyOnAReachableVulnerability(t *testing.T) {
+	r, _ := newRunner(t)
+	run := ports.GateRun{Node: "n", Gate: "deps", SHA: "s", Workdir: t.TempDir(), Env: env(), Report: "deps.sarif", Format: contracts.GateFormatSARIF,
+		Command: "cat > deps.sarif <<'X'\n" + govulncheckSARIF + "\nX\n"}
+	res, err := r.Run(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.State != ports.GateFailed || len(res.Failures) != 1 || res.Failures[0].Test != "GO-2024-0001" || res.Failures[0].File != "internal/web/page.go" || res.Failures[0].Line != 31 {
+		t.Fatalf("result = %+v", res)
+	}
+	run.Command = "cat > deps.sarif <<'X'\n" + strings.Replace(govulncheckSARIF, `"level":"error"`, `"level":"note"`, 1) + "\nX\n"
+	res, err = r.Run(context.Background(), run)
+	if err != nil || res.State != ports.GatePassed || len(res.Failures) != 0 {
+		t.Fatalf("unreachable only: %+v %v", res, err)
+	}
+}

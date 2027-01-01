@@ -186,7 +186,9 @@ type ReportReturn struct {
 type ReportGate struct {
 	Gate            string  `json:"gate"`
 	Runs            int     `json:"runs"`
+	Passed          int     `json:"passed"`
 	Failures        int     `json:"failures"`
+	Findings        int     `json:"findings"`
 	AvgSeconds      float64 `json:"avg_seconds"`
 	finished        int
 	totalDurationMS int64
@@ -302,7 +304,7 @@ func buildReport(milestone string, snap store.Snapshot, events []store.Event) (R
 		}
 		out.Decisions = append(out.Decisions, ReportDecision{Issue: n.IssueRef, Role: d.Role, Title: d.Title, Rationale: d.Rationale})
 	}
-	if out.Gates, err = gateReport(snap.GateRuns); err != nil {
+	if out.Gates, err = gateReport(snap.GateRuns, events); err != nil {
 		return out, err
 	}
 	if out.Syncs, err = store.MilestoneSyncs(events); err != nil {
@@ -488,8 +490,9 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// gateReport sums the runs of each gate, in order of first appearance.
-func gateReport(runs []store.GateRunRow) ([]ReportGate, error) {
+// gateReport sums the runs of each gate, in order of first appearance: the
+// ones that passed, the ones that did not, and the findings they reported.
+func gateReport(runs []store.GateRunRow, events []store.Event) ([]ReportGate, error) {
 	out := []ReportGate{}
 	at := map[string]int{}
 	for _, r := range runs {
@@ -504,7 +507,11 @@ func gateReport(runs []store.GateRunRow) ([]ReportGate, error) {
 		if r.FinishedAt == "" {
 			continue
 		}
-		if r.State != ports.GatePassed && r.State != "interrupted" {
+		switch r.State {
+		case ports.GatePassed:
+			g.Passed++
+		case "interrupted":
+		default:
 			g.Failures++
 		}
 		s, err := time.Parse(time.RFC3339, r.StartedAt)
@@ -517,6 +524,18 @@ func gateReport(runs []store.GateRunRow) ([]ReportGate, error) {
 		}
 		g.finished++
 		g.totalDurationMS += f.Sub(s).Milliseconds()
+	}
+	for _, e := range events {
+		if e.Kind != contracts.EventGateFinished {
+			continue
+		}
+		var p contracts.GateRun
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, fmt.Errorf("event %s: %w", e.ID, err)
+		}
+		if i, ok := at[p.Gate]; ok {
+			out[i].Findings += p.Findings
+		}
 	}
 	for i := range out {
 		if out[i].finished > 0 {

@@ -329,6 +329,9 @@ type GateRun struct {
 	SHA    string `json:"sha"`
 	State  string `json:"state,omitempty"`
 	LogRef string `json:"log_ref,omitempty"`
+	// Findings counts the structured failures the run reported (the findings
+	// of a checker, the failed tests); only in gate.finished.
+	Findings int `json:"findings,omitempty"`
 }
 
 // EffectFailed is the payload of effect.failed: an effect of the outbox that

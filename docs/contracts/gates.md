@@ -31,8 +31,33 @@ implementer. Os campos estão em [config.md](config.md).
   caminho das falhas de `go test`, e entram no prompt do implementer na seção de gates com arquivo e linha.
   Uma cópia redigida do relatório fica ao lado do log em `logs/gates/` (`.sarif` ou `.txt`).
 
+## Gate `deps` (govulncheck)
+
+Vulnerabilidade em dependência é um gate como os outros, sem código próprio: o `govulncheck` emite SARIF e o
+contrato `sarif` decide.
+
+```yaml
+gates:
+  - name: deps
+    run: govulncheck -format sarif ./... > reports/deps.sarif
+    report: reports/deps.sarif
+    format: sarif
+    fail_on: error          # padrão
+```
+
+O `govulncheck -format sarif` sai com 0 e marca com `error` só a vulnerabilidade **alcançável** (o código chama
+a função vulnerável); a do módulo que o código requer mas não chama vem como `note` (ou `warning`, quando só o
+pacote é importado). Com `fail_on: error` só a primeira reprova, com a regra (`GO-AAAA-NNNN`), o arquivo e a
+linha do achado voltando ao implementer. `reports/` precisa existir no worktree (o `run` pode criar com
+`mkdir -p reports &&`). Sem o relatório, o gate dá `error`. O CI continua rodando `make vuln`.
+
+No `kluzo report`, a seção `gates` mostra por gate as rodadas, quantas passaram, quantas reprovaram e quantos
+achados (`findings`, do `gate.finished`) elas trouxeram.
+
 ## Testes
 
 `internal/gates/findings_test.go` usa um verificador falso (um script que escreve SARIF e sai com 0):
-`TestSARIFGate`, `TestSARIFGatePassesBelowThreshold`, `TestSARIFGateWithoutAReportIsAnError`, `TestLinesGate`.
+`TestSARIFGate`, `TestSARIFGatePassesBelowThreshold`, `TestSARIFGateWithoutAReportIsAnError`, `TestLinesGate`, e `TestDepsGateFailsOnlyOnAReachableVulnerability`
+(saída gravada do govulncheck com um achado alcançável e outro não). O relatório está em
+`internal/app/report_test.go:TestReportGateFindings`.
 A validação da declaração está em `internal/config/config_test.go` (`cfg-bad-gate-format`).
