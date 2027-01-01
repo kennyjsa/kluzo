@@ -343,14 +343,17 @@ func (s *Supervisor) downProjects(ctx context.Context, d *docker.Docker, names, 
 }
 
 // docker runs a cleanup of Docker, skipped with a warning when the machine
-// has no Docker CLI or its daemon does not answer.
+// has no Docker CLI or its daemon does not answer. The warning leaves once per
+// supervisor, not at every cleanup.
 func (s *Supervisor) docker(ctx context.Context, fn func(*docker.Docker) error) error {
 	err := s.d.Docker.Probe(ctx)
 	if err == nil {
 		err = fn(s.d.Docker)
 	}
 	if errors.Is(err, docker.ErrUnavailable) {
-		s.d.Log.Warn("docker is not available: the cleanup of Docker is skipped", "workspace", s.cfg.Workspace, "err", err)
+		s.dockerWarned.Do(func() {
+			s.d.Log.Warn("docker is not available: the cleanup of Docker is skipped", "workspace", s.cfg.Workspace, "err", err)
+		})
 		return nil
 	}
 	return err

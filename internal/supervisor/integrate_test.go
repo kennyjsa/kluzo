@@ -1,9 +1,11 @@
 package supervisor_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -644,5 +646,24 @@ func TestNoCodeIndexWithoutAnAdapter(t *testing.T) {
 	e.drain()
 	if got := code.Updates(); len(got) != 0 {
 		t.Errorf("updates = %v, want none", got)
+	}
+}
+
+// AC1, AC2, AC3: without Docker, the two cleanups of a run (the node and the
+// workspace cancelled) warn once, and still skip
+// the Docker cleanup.
+func TestDockerUnavailableWarnsOnce(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	e := newEnvWith(t, envOpts{budget: 6_000_000, noDocker: true, log: log})
+	e.cancelWorkspace()
+	e.drain()
+	if n := strings.Count(buf.String(), "msg=\"docker is not available"); n != 1 {
+		t.Errorf("the warning left %d times, want 1:\n%s", n, buf.String())
+	}
+	for _, c := range e.docker.Calls() {
+		if !strings.HasPrefix(c, "version ") {
+			t.Errorf("docker %s ran without a daemon", c)
+		}
 	}
 }
