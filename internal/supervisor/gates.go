@@ -109,7 +109,7 @@ func (s *Supervisor) runGates(ctx context.Context, n store.NodeRow, r core.Run, 
 		}
 		res.Gate = g
 		results = append(results, res)
-		finished, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head, State: res.State, LogRef: res.LogRef})
+		finished, _ := json.Marshal(contracts.GateRun{Gate: g, SHA: r.Head, State: res.State, LogRef: res.LogRef, Findings: len(res.Failures)})
 		events = append(events, store.Event{Kind: contracts.EventGateFinished, Payload: finished})
 	}
 	return results, events, nil

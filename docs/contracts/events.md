@@ -37,7 +37,7 @@ Um único formato de evento serve para três coisas:
 | `edge.added` | `{from, to, kind, source}` |
 | `area.deviation` | `{declared: [..], touched: [..], files: [..]}` (ADR 0011) |
 | `guard.test_replaced` | `{attempt, round, files: [..], moved: [..]}` (ADR 0027; `files`: `[{path, form, removed: [..], added: [..]}]`, os testes que a rodada renomeou ou reescreveu num arquivo de teste mantido; `moved`: `[{from, to, decl}]`, os testes com nome movidos para outro arquivo, só para auditoria; as linhas são cortadas em 300 caracteres e passam pelo redact; gravado na transação da decisão da sessão do implementer, como o `area.deviation`, em toda rodada com `files` não vazio, mesmo quando a mesma rodada vira proposta; não é gravado com `guard.tests: off` em `kluzo.yaml`, ADR 0031) |
-| `gate.started` / `gate.finished` | `{gate, sha, state?, log_ref?}` |
+| `gate.started` / `gate.finished` | `{gate, sha, state?, log_ref?, findings?}` |
 | `merge.rebased` | `{base_sha, head_sha}` |
 | `merge.freshness` | `{reviewed_sha, tip_sha, rerun: bool}` |
 | `merge.done` | `{merge_sha}` |

@@ -190,9 +190,9 @@ func TestPrintReport(t *testing.T) {
 		Nodes: []app.ReportNode{{Issue: "1", Title: "Hello", State: "gating", Attempts: 1, Rounds: 2,
 			Time:    []app.ReportTime{{State: "blocked", Reason: "proposal", Seconds: 100}},
 			Returns: []app.ReportReturn{{At: "t1", From: "in_review", To: "running", Kind: "review", Findings: []string{"F1"}, Detail: "open"}}}},
-		Gates: []app.ReportGate{{Gate: "test", Runs: 2, Failures: 1, AvgSeconds: 15}},
+		Gates: []app.ReportGate{{Gate: "deps", Runs: 2, Passed: 1, Failures: 1, Findings: 3, AvgSeconds: 15}},
 	})
-	for _, want := range []string{"(1m30s)", "cost US$ 2.50 of US$ 10.00", "nodes: gating 1", "blocked (proposal)", "1m40s", "in_review -> running: review F1 | open", "test", "2 run(s), 1 failure(s), 15.0s"} {
+	for _, want := range []string{"(1m30s)", "cost US$ 2.50 of US$ 10.00", "nodes: gating 1", "blocked (proposal)", "1m40s", "in_review -> running: review F1 | open", "deps", "2 run(s), 1 passed, 1 failure(s), 3 finding(s), 15.0s"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q:\n%s", want, out.String())
 		}
