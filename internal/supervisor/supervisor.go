@@ -128,6 +128,8 @@ type Supervisor struct {
 	// queueWarned are the nodes (ids) already warned for the wait they are
 	// in; a node that stops waiting leaves the set.
 	queueWarned map[string]bool
+	// dockerWarned makes the warning that Docker is not available leave once.
+	dockerWarned sync.Once
 
 	// indexed is the commit the code index reflects, under indexMu.
 	indexMu sync.Mutex
