@@ -36,7 +36,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: hashFiles('web/package.json') != ''
         with:
-          node-version: 22
+          node-version: 24
       - name: Web
         if: hashFiles('web/package.json') != ''
         run: make web

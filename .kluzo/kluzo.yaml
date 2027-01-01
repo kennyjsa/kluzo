@@ -80,6 +80,9 @@ gates:
   - name: test
     run: "make arch && make test"
     timeout: 15m
+  - name: web                         # v0.4: build and tests of web/ (skipped until web/ exists)
+    run: "make web"
+    timeout: 10m
 
 milestone_gates:
   - name: check
