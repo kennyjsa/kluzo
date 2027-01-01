@@ -1,6 +1,8 @@
 version: 1
 plan_version: 2
 milestone: v0.3-b
+approved_by: "kennyjsa"
+approved_at: 2027-01-01T16:50:35.680Z
 
 # v0.3-b (PO, 29/12): gates em paralelo. ADR 0031 (#68-#76) + gates de SAST, dependências e
 # segredos sobre o contrato de gate extensível da v0.3-a (#127) + dívidas #63 e #66.
