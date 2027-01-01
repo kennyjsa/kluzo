@@ -131,7 +131,7 @@ func (s *Supervisor) gateRun(n store.NodeRow, r core.Run, st core.FlowStep, def 
 	}
 	return ports.GateRun{
 		Workspace: s.cfg.Workspace, Node: n.ID, Gate: def.Name, SHA: r.Head, Workdir: dir, Fast: st.Fast,
-		Command: def.Run, Tracker: def.Source == "tracker", RequiredChecks: def.RequiredChecks, Timeout: def.Timeout, Report: def.Report,
+		Command: def.Run, Tracker: def.Source == "tracker", RequiredChecks: def.RequiredChecks, Timeout: def.Timeout, Report: def.Report, Format: def.Format, FailOn: def.FailOn,
 		Env: env, Secrets: secrets,
 	}, nil
 }

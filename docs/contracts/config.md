@@ -67,6 +67,11 @@ gates:                         # lidos da ponta da milestone no despacho, nunca 
     timeout: 15m
     env_allow: [DATABASE_URL_TEST]   # gates não recebem segredos por padrão
     report: reports/junit.xml  # opcional: relatório JUnit XML escrito pelo comando (caminho dentro do worktree)
+  - name: sast                 # verificador externo (v0.3): os achados reprovam o gate mesmo com exit 0
+    run: semgrep scan --sarif -o reports/sast.sarif
+    report: reports/sast.sarif # obrigatório com format: sarif
+    format: sarif              # junit (padrão) | sarif | lines
+    fail_on: warning           # só com sarif: nível mínimo que reprova (note | warning | error; padrão error)
   - name: ci                   # usa os checks do tracker em vez de um comando
     source: tracker
     required_checks: ["build", "test"]
@@ -77,6 +82,12 @@ gates:                         # lidos da ponta da milestone no despacho, nunca 
 # gates, separados dos das sessões), com timeout (padrão 30m), env só com env_allow + caches +
 # COMPOSE_PROJECT_NAME, e o log (redigido, até 64 MiB) em logs/gates/. Falhas estruturadas vêm de
 # `go test -json` (detectado na saída) ou do `report`, apagado antes de cada execução.
+# `format` diz o que o comando emite. `sarif` (SARIF 2.1.0, lido do `report`): cada resultado com nível
+# igual ou acima de `fail_on` vira uma falha com regra, arquivo, linha e mensagem; o nível vem do
+# resultado, depois da regra, depois `warning`. `lines`: linhas `arquivo:linha: mensagem` (coluna opcional),
+# lidas do `report` ou, sem ele, da saída do comando; todas reprovam. Com `sarif` ou `lines` um achado
+# reprova o gate mesmo com exit 0; um relatório SARIF ausente ou ilegível dá estado `error`, nunca passa.
+# Os achados chegam ao implementer como as falhas de teste, com arquivo e linha (docs/contracts/gates.md).
 # Um gate `source: tracker` lê os checks do CI para o commit do nó até nenhum estar pendente.
 
 milestone_gates:
@@ -86,6 +97,7 @@ milestone_gates:
 
 scheduler:
   max_parallel: 3              # nós em trabalho e sessões e gates ao mesmo tempo; padrão embutido 1 (ADR 0028)
+  queue_warn: 30m              # nó esperando área por mais que isso grava queue.warned e notifica, uma vez por espera (padrão 30m; 0 desliga)
 
 code_map:                      # opcional (ADR 0021)
   adapter: none                # none | cartog | lsp; só com um adaptador diferente de none as ferramentas kluzo_code_* são listadas (e só aos papéis que as declaram em mcp:)
@@ -107,6 +119,7 @@ worktree:                      # preparo de cada worktree, executado pelo Kluzo 
 # env_allow (gates, runtimes, worktree) não aceita HOME, PATH, SSH_AUTH_SOCK, GIT_*, KLUZO_*,
 # CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY nem as variáveis de credencial do tracker e do notify
 secret_paths: [".env", ".env.*"]   # o hook nega leitura por ferramenta de arquivo; leitura via shell é limite conhecido
+control_paths: []                  # opcional: globs do código de controle; o PR da milestone lista os arquivos alterados e os nós (ADR 0029)
 
 caches: [go, node]               # ecossistemas com cache de download compartilhado (ADR 0025)
 

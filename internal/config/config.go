@@ -25,8 +25,12 @@ type Config struct {
 	ProtectedPaths []string            `yaml:"protected_paths"`
 	// SecretPaths are files the harness hook refuses to let a file tool read.
 	SecretPaths []string `yaml:"secret_paths"`
-	Worktree    Worktree `yaml:"worktree"`
-	Caches      []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
+	// ControlPaths are globs of the control code (guard, gates, redaction,
+	// credentials, session environment, the secret_paths hook); the milestone PR
+	// lists the changes to them (ADR 0029).
+	ControlPaths []string `yaml:"control_paths"`
+	Worktree     Worktree `yaml:"worktree"`
+	Caches       []string `yaml:"caches"` // ecosystems with a shared download cache (ADR 0025)
 	// References are repository paths listed in the Focus of every task (F33).
 	References []Reference `yaml:"references"`
 	// Context is external material copied, frozen, into the workspace by
@@ -134,11 +138,31 @@ type Gate struct {
 	// Report is a JUnit XML report the command writes, relative to the
 	// worktree: its failures reach the prompt structured.
 	Report string `yaml:"report"`
+	// Format is what the command emits: junit (default), sarif (read from
+	// report) or lines (`file:line: message`, read from report or the output).
+	Format string `yaml:"format"`
+	// FailOn is the lowest SARIF level that fails the gate (default error).
+	FailOn string `yaml:"fail_on"`
 }
 
 // Scheduler configures node dispatch.
 type Scheduler struct {
 	MaxParallel int `yaml:"max_parallel"`
+	// QueueWarn is how long a node may wait for an area before a warning is
+	// journaled and notified; nil means DefaultQueueWarn, 0 off.
+	QueueWarn *time.Duration `yaml:"queue_warn"`
+}
+
+// DefaultQueueWarn is scheduler.queue_warn when unset.
+const DefaultQueueWarn = 30 * time.Minute
+
+// QueueWarnLimit is scheduler.queue_warn, DefaultQueueWarn when unset. Zero
+// means the warning is off.
+func (c *Config) QueueWarnLimit() time.Duration {
+	if c.Scheduler.QueueWarn != nil {
+		return *c.Scheduler.QueueWarn
+	}
+	return DefaultQueueWarn
 }
 
 // CodeMap configures the code map used by the kluzo_code_* tools (v0.3, ADR 0021).
@@ -300,6 +324,9 @@ func (c *Config) validate(r report) {
 	if c.Scheduler.MaxParallel < 0 {
 		r.add("scheduler.max_parallel", "must not be negative")
 	}
+	if c.Scheduler.QueueWarn != nil && *c.Scheduler.QueueWarn < 0 {
+		r.add("scheduler.queue_warn", "must not be negative")
+	}
 	for name, globs := range c.Areas {
 		if len(globs) == 0 {
 			r.add(join("areas", name), "area needs at least one glob")
@@ -450,11 +477,16 @@ var (
 	retentionSize = regexp.MustCompile(`^[0-9]+(MB|GB|TB)$`)
 )
 
-// validateWorkspaceResources checks secret_paths, worktree, caches and retention.
+// validateWorkspaceResources checks secret_paths, control_paths, worktree, caches and retention.
 func (c *Config) validateWorkspaceResources(r report) {
 	for i, g := range c.SecretPaths {
 		if glob.Valid(g) != nil {
 			r.add(idx("secret_paths", i), fmt.Sprintf("%q is not a valid glob", g))
+		}
+	}
+	for i, g := range c.ControlPaths {
+		if glob.Valid(g) != nil {
+			r.add(idx("control_paths", i), fmt.Sprintf("%q is not a valid glob", g))
 		}
 	}
 	if c.Worktree.Timeout < 0 {
@@ -528,7 +560,29 @@ func validateGates(r report, path string, gates []Gate, secrets []string) {
 		case g.Report != "" && !filepath.IsLocal(g.Report):
 			r.add(join(p, "report"), fmt.Sprintf("%q must be a path inside the worktree", g.Report))
 		}
+		validateFormat(r, p, g)
 		validateEnvAllow(r, join(p, "env_allow"), g.EnvAllow, secrets)
+	}
+}
+
+// validateFormat checks the output format of a gate and its severity threshold.
+func validateFormat(r report, p string, g Gate) {
+	switch g.Format {
+	case "", contracts.GateFormatJUnit, contracts.GateFormatLines, contracts.GateFormatSARIF:
+	default:
+		r.add(join(p, "format"), fmt.Sprintf("unknown format %q (want junit, sarif or lines)", g.Format))
+	}
+	switch {
+	case g.Format != "" && g.Run == "":
+		r.add(join(p, "format"), "only valid with run")
+	case g.Format == contracts.GateFormatSARIF && g.Report == "":
+		r.add(join(p, "report"), "required when format is sarif")
+	}
+	switch {
+	case g.FailOn != "" && g.Format != contracts.GateFormatSARIF:
+		r.add(join(p, "fail_on"), "only valid with format: sarif")
+	case g.FailOn != "" && !contracts.SeverityKnown(g.FailOn):
+		r.add(join(p, "fail_on"), fmt.Sprintf("unknown severity %q (want note, warning or error)", g.FailOn))
 	}
 }
 

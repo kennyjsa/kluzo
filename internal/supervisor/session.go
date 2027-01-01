@@ -37,8 +37,11 @@ var rulesFiles = []string{"AGENTS.md", "CLAUDE.md"}
 var slugChars = regexp.MustCompile(`[a-z0-9]+`)
 
 // branch is the node branch: branches.node_pattern with {number} and {slug}.
-func (s *Supervisor) branch(n store.NodeRow) string {
-	pattern := s.cfg.Project.Config.Branches.NodePattern
+func (s *Supervisor) branch(n store.NodeRow) string { return NodeBranch(s.cfg.Project, n) }
+
+// NodeBranch is the branch of the node in the project.
+func NodeBranch(project *config.Project, n store.NodeRow) string {
+	pattern := project.Config.Branches.NodePattern
 	if pattern == "" {
 		pattern = "issue/{number}-{slug}"
 	}

@@ -71,6 +71,7 @@ func TestLoadErrors(t *testing.T) {
 		}},
 		{"cfg-bad-resources", []want{
 			{"kluzo.yaml", 79, "secret_paths[0]", "not a valid glob"},
+			{"kluzo.yaml", 80, "control_paths[0]", "not a valid glob"},
 			{"kluzo.yaml", 82, "worktree.include[0]", "clean path"},
 			{"kluzo.yaml", 83, "worktree.timeout", "negative"},
 			{"kluzo.yaml", 84, "worktree.env_allow[1]", `"NPM-TOKEN" is not an environment variable name`},
@@ -108,6 +109,12 @@ func TestLoadErrors(t *testing.T) {
 			{"kluzo.yaml", 57, "gates[10].report", "must be a path inside the worktree"},
 			{"kluzo.yaml", 61, "gates[11].report", "only valid with run"},
 			{"kluzo.yaml", 68, "milestone_gates[1].source", `unknown source "ci"`},
+		}},
+		{"cfg-bad-gate-format", []want{
+			{"kluzo.yaml", 42, "gates[3].report", "required when format is sarif"},
+			{"kluzo.yaml", 49, "gates[4].fail_on", `unknown severity "critical"`},
+			{"kluzo.yaml", 53, "gates[5].fail_on", "only valid with format: sarif"},
+			{"kluzo.yaml", 56, "gates[6].format", `unknown format "xml"`},
 		}},
 		{"cfg-bad-runtime", []want{
 			{"kluzo.yaml", 60, "runtimes.claude-code.min_version", "not a version"},

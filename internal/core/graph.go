@@ -212,13 +212,15 @@ func HoldsSlot(s NodeState) bool {
 // limits integrating to one node, whatever max_parallel is.
 func HoldsMergeQueue(s NodeState) bool { return s == NodeIntegrating }
 
-// TakesArea reports whether a node in state s holds its areas. A blocked node
-// keeps its worktree and areas, though it holds no slot.
-func TakesArea(s NodeState) bool { return HoldsSlot(s) || s == NodeBlocked }
+// TakesArea reports whether a node in state s holds its areas: the nodes that
+// hold a slot do. A blocked node keeps its worktree but releases slot and
+// areas, so it does not hold up the nodes that wait for them; when it comes
+// back (retry, unblock) it waits for the areas like a node in the queue.
+func TakesArea(s NodeState) bool { return HoldsSlot(s) }
 
 // NextToDispatch picks the nodes to start now among the ready ones (in state
 // ready, or planned with their dependencies satisfied). It fills the free slots
-// (maxParallel minus the nodes that hold a slot; a blocked node holds none), never picks two nodes that share an area
+// (maxParallel minus the nodes that hold a slot; a blocked node holds none, nor areas), never picks two nodes that share an area
 // or a node that shares an area with an active one, and prefers the heaviest
 // critical weight, then the smallest ID. The result is deterministic.
 func (g Graph) NextToDispatch(maxParallel int) []string {
@@ -337,17 +339,7 @@ func (g Graph) findCycle() []string {
 }
 
 // ShareArea reports whether two area lists share an area; the shared area never counts.
-func ShareArea(a, b []string) bool {
-	for _, x := range a {
-		if x == SharedArea {
-			continue
-		}
-		if slices.Contains(b, x) {
-			return true
-		}
-	}
-	return false
-}
+func ShareArea(a, b []string) bool { return len(sharedAreas(a, b)) > 0 }
 
 // NextToIntegrate picks the queued node whose turn it is in the merge queue:
 // none while a node integrates; otherwise the smallest reference among the
@@ -371,49 +363,62 @@ func (g Graph) NextToIntegrate() (string, bool) {
 	return "", false
 }
 
-// Impasse is a deadlock of the merge queue: queued nodes wait for blocked
-// nodes that share an area with them, and nothing else can advance.
-type Impasse struct {
-	Queued, Blocked []string // issue references, sorted
-	Areas           []string // the areas the two sides share, sorted
+// AreaWait is a node that waits for areas another node holds.
+type AreaWait struct {
+	Node  string   // issue reference of the waiting node
+	Areas []string // the areas it shares with the holders, sorted
+	Held  []string // issue references of the nodes that hold them, sorted
 }
 
-// Deadlock reports the impasse the graph is in, if any: no node works, none
-// is picked for the merge queue or for dispatch, and a queued node shares an
-// area with a blocked one (a blocked node takes its areas, so the queued node
-// waits for a person to decide it; ADR 0011, ADR 0028 D5).
-func (g Graph) Deadlock(maxParallel int) (Impasse, bool) {
-	var queued, blocked []string
+// WaitingForArea lists the nodes that wait for an area: a queued node that
+// shares an area with a node still in work (the rule of NextToIntegrate), and
+// a ready node, or a planned one with its dependencies satisfied, that shares
+// an area with a node that takes areas (the rule of NextToDispatch). In
+// reference order.
+func (g Graph) WaitingForArea() []AreaWait {
+	ready := map[string]bool{}
+	for _, id := range g.Ready() {
+		ready[id] = true
+	}
+	var out []AreaWait
 	for _, id := range g.ids() {
-		switch s := g.Nodes[id].State; {
-		case s == NodeQueued:
-			queued = append(queued, id)
-		case s == NodeBlocked:
-			blocked = append(blocked, id)
-		case HoldsSlot(s):
-			return Impasse{}, false // a node in work may still free the areas
+		n := g.Nodes[id]
+		queued := n.State == NodeQueued
+		if !queued && n.State != NodeReady && !ready[id] {
+			continue
 		}
-	}
-	if _, ok := g.NextToIntegrate(); ok || len(g.NextToDispatch(maxParallel)) > 0 {
-		return Impasse{}, false
-	}
-	var out Impasse
-	for _, q := range queued {
-		for _, b := range blocked {
-			qa, ba := g.Nodes[q].Areas, g.Nodes[b].Areas
-			if !ShareArea(qa, ba) {
+		w := AreaWait{Node: id}
+		for _, hid := range g.ids() {
+			h := g.Nodes[hid]
+			if hid == id || !TakesArea(h.State) || (queued && h.State == NodeQueued) {
 				continue
 			}
-			out.Queued, out.Blocked = appendNew(out.Queued, q), appendNew(out.Blocked, b)
-			for _, a := range qa {
-				if a != SharedArea && slices.Contains(ba, a) {
-					out.Areas = appendNew(out.Areas, a)
-				}
+			shared := sharedAreas(n.Areas, h.Areas)
+			if len(shared) == 0 {
+				continue
+			}
+			w.Held = append(w.Held, hid)
+			for _, a := range shared {
+				w.Areas = appendNew(w.Areas, a)
 			}
 		}
+		if len(w.Held) > 0 {
+			slices.Sort(w.Areas)
+			out = append(out, w)
+		}
 	}
-	slices.Sort(out.Areas)
-	return out, len(out.Queued) > 0
+	return out
+}
+
+// sharedAreas are the areas two lists have in common; the shared area never counts.
+func sharedAreas(a, b []string) []string {
+	var out []string
+	for _, x := range a {
+		if x != SharedArea && slices.Contains(b, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func appendNew(list []string, s string) []string {

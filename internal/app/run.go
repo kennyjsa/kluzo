@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kennyjsa/kluzo/internal/codemap/lsp"
@@ -201,6 +202,80 @@ func (u RunWorkspace) Execute(ctx context.Context, in RunWorkspaceInput) (core.W
 		return "", err
 	}
 	return snap.Workspace.State, nil
+}
+
+// RunActive runs every workspace of the project that is not closed
+// (kluzo run --active), each with its own log, so a restarted runner picks
+// them all up with one command.
+type RunActive struct {
+	Host    Host
+	Version string
+	// Run runs one workspace with the host given (RunWorkspace when nil).
+	Run func(ctx context.Context, h Host, in RunWorkspaceInput) (core.WorkspaceState, error)
+}
+
+// ActiveResult is how one workspace ended.
+type ActiveResult struct {
+	Milestone string
+	State     core.WorkspaceState
+	Err       error
+}
+
+// runnable reports whether kluzo run takes the workspace: not closed, and
+// past the approval of its plan. ready_to_merge is runnable: it waits for the
+// merge to close.
+func runnable(s core.WorkspaceState) bool {
+	return s.Active() && s != core.WorkspaceRefining && s != core.WorkspaceAwaitingApproval
+}
+
+// Execute runs the workspaces at the same time and returns when all of them
+// stopped: the error of one never stops the others. Results are ordered by
+// milestone.
+func (u RunActive) Execute(ctx context.Context, configDir string) ([]ActiveResult, error) {
+	h := u.Host.fill()
+	p, err := project(configDir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := dataRoot(h.Env)
+	if err != nil {
+		return nil, err
+	}
+	all, err := scanWorkspaces(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	own, _, err := projectWorkspaces(h, p, configDir, all)
+	if err != nil {
+		return nil, err
+	}
+	var milestones []string
+	for _, w := range own {
+		if title, ok := p.Config.Branches.MilestoneTitle(w.Branch); ok && runnable(w.State) {
+			milestones = append(milestones, title)
+		}
+	}
+	slices.Sort(milestones)
+	run := u.Run
+	if run == nil {
+		run = func(ctx context.Context, h Host, in RunWorkspaceInput) (core.WorkspaceState, error) {
+			return RunWorkspace{Host: h, Version: u.Version}.Execute(ctx, in)
+		}
+	}
+	out := make([]ActiveResult, len(milestones))
+	var wg sync.WaitGroup
+	for i, m := range milestones {
+		wh := h
+		wh.Log = h.Log.With("milestone", m)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			state, err := run(ctx, wh, RunWorkspaceInput{ConfigDir: configDir, Milestone: m})
+			out[i] = ActiveResult{Milestone: m, State: state, Err: err}
+		}()
+	}
+	wg.Wait()
+	return out, nil
 }
 
 // Status reads the state of the workspace of a milestone (kluzo status).

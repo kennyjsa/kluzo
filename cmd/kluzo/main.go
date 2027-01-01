@@ -167,16 +167,18 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	})
 	root.AddCommand(roles)
 
-	root.AddCommand(&cobra.Command{
+	doctorCmd := &cobra.Command{
 		Use: "doctor", Short: "check the CLIs, the token, the configuration and the credentials of the host", Args: args(0),
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			out, err := app.Doctor{Host: host()}.Execute(cmd.Context(), app.DoctorInput{Dir: *dir})
-			if err != nil {
-				return err
-			}
-			return report(stdout, stderr, out)
-		},
-	})
+	}
+	strict := doctorCmd.Flags().Bool("strict", false, "treat credentials present but unused by the configured authentication as errors")
+	doctorCmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		out, err := app.Doctor{Host: host()}.Execute(cmd.Context(), app.DoctorInput{Dir: *dir})
+		if err != nil {
+			return err
+		}
+		return report(stdout, stderr, out, *strict)
+	}
+	root.AddCommand(doctorCmd)
 
 	planCmd := &cobra.Command{
 		Use: "plan <milestone>", Short: "create the workspace of a milestone from .kluzo/plans/<milestone>.yaml", Args: args(1),
@@ -206,19 +208,39 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.AddCommand(approveCmd)
 
-	root.AddCommand(&cobra.Command{
-		Use: "run <milestone>", Short: "run (or go on running) the milestone until it is over or interrupted", Args: args(1),
-		RunE: func(cmd *cobra.Command, a []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			state, err := app.RunWorkspace{Host: host(), Version: version}.Execute(ctx, app.RunWorkspaceInput{ConfigDir: *dir, Milestone: a[0]})
+	runCmd := &cobra.Command{
+		Use: "run <milestone> | --active", Short: "run (or go on running) the milestone until it is over or interrupted; --active runs every workspace not closed", Args: cobra.MaximumNArgs(1),
+	}
+	active := runCmd.Flags().Bool("active", false, "run every workspace of the project that is not closed, each with its own log; exits when all are closed")
+	runCmd.RunE = func(cmd *cobra.Command, a []string) error {
+		if *active == (len(a) == 1) {
+			return usageError{errors.New("run takes a milestone or --active, not both nor neither")}
+		}
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if *active {
+			results, err := app.RunActive{Host: host(), Version: version}.Execute(ctx, *dir)
 			if err != nil {
 				return err
 			}
-			printf(stdout, "workspace %s: %s\n", a[0], state)
-			return nil
-		},
-	})
+			var errs []error
+			for _, r := range results {
+				if r.Err != nil {
+					errs = append(errs, fmt.Errorf("workspace %s: %w", r.Milestone, r.Err))
+					continue
+				}
+				printf(stdout, "workspace %s: %s\n", r.Milestone, r.State)
+			}
+			return errors.Join(errs...)
+		}
+		state, err := app.RunWorkspace{Host: host(), Version: version}.Execute(ctx, app.RunWorkspaceInput{ConfigDir: *dir, Milestone: a[0]})
+		if err != nil {
+			return err
+		}
+		printf(stdout, "workspace %s: %s\n", a[0], state)
+		return nil
+	}
+	root.AddCommand(runCmd)
 
 	statusCmd := &cobra.Command{
 		Use: "status [milestone]", Short: "state of the milestone and its nodes; without one, the workspaces of the project", Args: cobra.MaximumNArgs(1),
@@ -408,15 +430,19 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}{
 		{"retry <issue>", "start a new attempt of a blocked node, if one is left", app.NodeRetry},
 		{"unblock <issue>", "put a blocked node back where it was, after you acted, and run its step again", app.NodeUnblock},
-		{"cancel <issue>", "remove the node from the milestone (its branch stays on the remote)", app.NodeCancel},
+		{"cancel <issue>", "remove the node from the milestone (its branch is pushed to the remote first)", app.NodeCancel},
 	} {
 		c := &cobra.Command{Use: n.use, Short: n.short, Args: args(1)}
 		by := byFlag(c)
 		c.RunE = func(cmd *cobra.Command, a []string) error {
 			issue := strings.TrimPrefix(a[0], "#")
 			in := app.DecideNodeInput{ConfigDir: *dir, Issue: issue, Action: n.action, By: *by}
-			if err := (app.DecideNode{Host: host()}).Execute(cmd.Context(), in); err != nil {
+			out, err := (app.DecideNode{Host: host()}).Execute(cmd.Context(), in)
+			if err != nil {
 				return err
+			}
+			if out.Published != "" {
+				printf(stdout, "branch %s published, ready for a PR\n", out.Published)
 			}
 			printf(stdout, "node #%s: %s recorded; kluzo run carries it out\n", issue, n.action)
 			return nil
@@ -507,7 +533,7 @@ func group(stderr io.Writer) func(*cobra.Command, []string) error {
 
 // report prints what the doctor found and returns its exit code: 2 for an
 // invalid configuration, 3 for integrations or credentials of the host.
-func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
+func report(stdout, stderr io.Writer, out app.DoctorOutput, strict bool) error {
 	if len(out.Invalid) > 0 {
 		for _, p := range out.Invalid {
 			printf(stderr, "%s\n", p)
@@ -520,6 +546,13 @@ func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
 	for _, w := range out.Warnings {
 		printf(stdout, "warning: %s\n", w)
 	}
+	for _, u := range out.Unused {
+		if strict {
+			printf(stderr, "problem: %s\n", u)
+		} else {
+			printf(stdout, "warning: %s\n", u)
+		}
+	}
 	for _, p := range out.Problems {
 		printf(stderr, "problem: %s\n", p)
 	}
@@ -529,7 +562,7 @@ func report(stdout, stderr io.Writer, out app.DoctorOutput) error {
 	if len(out.Refused) > 0 {
 		printf(stderr, "\nKluzo will not start sessions while credentials of the host are visible to them (ADR 0020).\nRun Kluzo as a dedicated user, in a container or a VM, or set security.allow_host_credentials: true.\n")
 	}
-	if !out.OK() {
+	if !out.OK() || (strict && len(out.Unused) > 0) {
 		return exitError{exitIntegration}
 	}
 	return nil
@@ -733,6 +766,9 @@ func printReport(w io.Writer, r app.ReportOutput) {
 				printf(w, " | signature %s", signatureText(v.Signature))
 			}
 			printf(w, "\n")
+		}
+		for _, v := range n.QueueWarnings {
+			printf(w, "  %s waited %d min for the areas %s, held by #%s\n", v.At, v.WaitedMS/60000, strings.Join(v.Areas, ", "), strings.Join(v.Held, ", #"))
 		}
 		for _, v := range n.Triage {
 			printf(w, "  %s triage: %s -> %s (%s", v.At, v.Cause, v.Action, ruleText(v.Rule))

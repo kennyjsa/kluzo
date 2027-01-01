@@ -90,12 +90,20 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		return PlanWorkspaceOutput{}, fmt.Errorf("%w: %s", ErrWorkspaceExists, pl.Dir)
 	}
 	// The base is main on the remote, where the milestone branch is created
-	// from: the local main may be behind it.
-	base, err := integ.SCM.BranchHead(ctx, p.Config.Branches.MainBranch())
-	if err != nil {
-		return PlanWorkspaceOutput{}, fmt.Errorf("read the head of %s on the remote: %w", p.Config.Branches.MainBranch(), err)
+	// from: the local main may be behind it. With base: in the plan it is the
+	// head of the branch of that milestone, once its workspace is ready.
+	baseBranch := p.Config.Branches.MainBranch()
+	if g.Plan.Base != "" {
+		if err := checkBaseWorkspace(ctx, h, in.ConfigDir, g.Plan); err != nil {
+			return PlanWorkspaceOutput{}, err
+		}
+		baseBranch = p.Config.Branches.MilestoneBranch(g.Plan.Base)
 	}
-	if err := checkReferences(ctx, h, p, pl, integ, base); err != nil {
+	base, err := integ.SCM.BranchHead(ctx, baseBranch)
+	if err != nil {
+		return PlanWorkspaceOutput{}, fmt.Errorf("read the head of %s on the remote: %w", baseBranch, err)
+	}
+	if err := checkReferences(ctx, h, p, pl, integ, baseBranch, base); err != nil {
 		return PlanWorkspaceOutput{}, err
 	}
 	frozen, err := freezeContext(ctx, h, p, pl)
@@ -112,7 +120,7 @@ func (u PlanWorkspace) Execute(ctx context.Context, in PlanWorkspaceInput) (Plan
 		budget = p.Config.Budgets.Milestone.USD
 	}
 	w := supervisor.NewWorkspace{
-		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), NodeTargetUSDMicros: config.USDMicros(g.Plan.Budget.NodeTargetUSD), MilestoneRef: ref, PlanSource: text.source},
+		Created: contracts.WorkspaceCreated{ID: wsID, Branch: p.Config.Branches.MilestoneBranch(g.Plan.Milestone), BaseSHA: base, Base: g.Plan.Base, Profile: g.Plan.Profile, BudgetUSDMicros: config.USDMicros(budget), NodeTargetUSDMicros: config.USDMicros(g.Plan.Budget.NodeTargetUSD), MilestoneRef: ref, PlanSource: text.source},
 		Edges:   g.Graph.Edges,
 		Context: frozen,
 	}
@@ -182,10 +190,29 @@ func checkTag(ctx context.Context, h Host, plan *config.Plan, integ Integrations
 	return nil
 }
 
+// checkBaseWorkspace checks that the milestone the plan starts from has a
+// workspace here that is ready to merge or merged; problems wrap ErrInvalid.
+func checkBaseWorkspace(ctx context.Context, h Host, configDir string, plan *config.Plan) error {
+	o, err := openWith(ctx, h, configDir, plan.Base, store.OpenReadOnly)
+	if errors.Is(err, ErrNoWorkspace) {
+		return fmt.Errorf("%w: %s: base: milestone %q has no workspace on this machine", ErrInvalid, plan.File(), plan.Base)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = o.db.Close() }()
+	switch s := o.snap.Workspace.State; s {
+	case core.WorkspaceReadyToMerge, core.WorkspaceMerged:
+		return nil
+	default:
+		return fmt.Errorf("%w: %s: base: the workspace of %q is %s, not %s or %s", ErrInvalid, plan.File(), plan.Base, s, core.WorkspaceReadyToMerge, core.WorkspaceMerged)
+	}
+}
+
 // checkReferences checks that each reference of kluzo.yaml and of the roles
 // matches something in the base commit; the shape was checked on load. Without
 // references the repository is not touched.
-func checkReferences(ctx context.Context, h Host, p *config.Project, pl Place, integ Integrations, base string) error {
+func checkReferences(ctx context.Context, h Host, p *config.Project, pl Place, integ Integrations, branch, base string) error {
 	if len(p.Config.References) == 0 && !slices.ContainsFunc(slices.Collect(maps.Values(p.Roles)), func(r *config.Role) bool { return len(r.References) > 0 }) {
 		return nil
 	}
@@ -195,7 +222,7 @@ func checkReferences(ctx context.Context, h Host, p *config.Project, pl Place, i
 			return baseFiles(ctx, h.Env, repo, branch, commit, integ)
 		}
 	}
-	files, err := list(ctx, pl.Repo, p.Config.Branches.MainBranch(), base, integ)
+	files, err := list(ctx, pl.Repo, branch, base, integ)
 	if err != nil {
 		return fmt.Errorf("list the files of the base commit %s: %w", base, err)
 	}

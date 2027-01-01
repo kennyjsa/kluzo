@@ -46,9 +46,12 @@ func (s *repoSCM) EnsureBranch(ctx context.Context, name, from string) (string, 
 	if sha, err := s.BranchHead(ctx, name); err == nil {
 		return sha, nil
 	}
-	sha, err := s.BranchHead(ctx, from)
-	if err != nil {
-		return "", err
+	sha := from
+	if !ports.IsFullSHA(from) {
+		var err error
+		if sha, err = s.BranchHead(ctx, from); err != nil {
+			return "", err
+		}
 	}
 	if out, err := gitRun(s.bare, "update-ref", "refs/heads/"+name, sha); err != nil {
 		return "", fmt.Errorf("%w: %s", err, out)

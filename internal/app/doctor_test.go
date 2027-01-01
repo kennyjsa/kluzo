@@ -378,3 +378,47 @@ func TestDoctorGitLabGolden(t *testing.T) {
 		t.Errorf("doctor output differs from %s (run with -update-doctor-golden):\n%s", golden, got.String())
 	}
 }
+
+func TestDoctorUnusedCredentials(t *testing.T) {
+	dir, cfg, raw := doctorConfig(t)
+	none := func(context.Context, string, string) ([]string, error) { return nil, nil }
+	const secret = "s3cr3t-value"
+	token := strings.Replace(string(raw), "kind: github_app ", "kind: token ", 1)
+	if token == string(raw) {
+		t.Fatal("the template no longer has kind: github_app")
+	}
+	cases := []struct {
+		name string
+		yaml string
+		env  []string
+		want []string
+	}{
+		{"app, only its own variables", string(raw), []string{"KLUZO_GH_APP_ID=1", "KLUZO_GH_APP_KEY=/k.pem"}, nil},
+		{"app, token present", string(raw), []string{"KLUZO_GH_APP_ID=1", "KLUZO_GH_TOKEN=" + secret}, []string{"KLUZO_GH_TOKEN"}},
+		{"token, own variable", token, []string{"KLUZO_GH_TOKEN=" + secret}, nil},
+		{"token, app present", token, []string{"KLUZO_GH_TOKEN=" + secret, "KLUZO_GH_APP_ID=1", "KLUZO_GH_APP_KEY=/k.pem"}, []string{"KLUZO_GH_APP_ID", "KLUZO_GH_APP_KEY"}},
+		{"model, oauth wins over api key", string(raw), []string{"CLAUDE_CODE_OAUTH_TOKEN=" + secret, "ANTHROPIC_API_KEY=" + secret}, []string{"ANTHROPIC_API_KEY"}},
+		{"model, api key alone", string(raw), []string{"ANTHROPIC_API_KEY=" + secret}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.WriteFile(cfg, []byte(c.yaml), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out, err := greenDoctor(t, append([]string{"HOME=" + t.TempDir()}, c.env...), none).Execute(context.Background(), DoctorInput{Dir: dir})
+			if err != nil || !out.OK() {
+				t.Fatalf("unused credentials must not fail the doctor: %v %+v", err, out)
+			}
+			if strings.Contains(strings.Join(out.Unused, "\n"), secret) {
+				t.Fatalf("a value leaked: %v", out.Unused)
+			}
+			var names []string
+			for _, u := range out.Unused {
+				names = append(names, strings.Fields(u)[0])
+			}
+			if strings.Join(names, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("unused = %v, want %v", names, c.want)
+			}
+		})
+	}
+}

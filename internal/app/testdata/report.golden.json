@@ -118,6 +118,7 @@
           "count": 1
         }
       ],
+      "queue_warnings": [],
       "cost": {
         "sessions": 3,
         "cost_usd": 1.75,
@@ -182,6 +183,18 @@
         }
       ],
       "triage": [],
+      "queue_warnings": [
+        {
+          "at": "2026-11-08T12:04:10Z",
+          "waited_ms": 1860000,
+          "areas": [
+            "app"
+          ],
+          "held": [
+            "1"
+          ]
+        }
+      ],
       "cost": {
         "sessions": 1,
         "cost_usd": 0.1,
@@ -226,6 +239,7 @@
         }
       ],
       "triage": [],
+      "queue_warnings": [],
       "cost": {
         "sessions": 0,
         "cost_usd": 0,

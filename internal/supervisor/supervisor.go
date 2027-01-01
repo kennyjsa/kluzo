@@ -125,8 +125,9 @@ type Supervisor struct {
 	// cursors the last comment read of each issue.
 	answersPolled time.Time
 	cursors       map[string]string
-	// impasse is the body of the last impasse notified; empty when none.
-	impasse string
+	// queueWarned are the nodes (ids) already warned for the wait they are
+	// in; a node that stops waiting leaves the set.
+	queueWarned map[string]bool
 
 	// indexed is the commit the code index reflects, under indexMu.
 	indexMu sync.Mutex
@@ -457,6 +458,7 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot, work cor
 	if err != nil {
 		return false, err
 	}
+	s.warnQueueWaits(ctx, snap, g)
 	// The graph names its nodes by issue: every ref it returns is a node of
 	// the snapshot.
 	byRef := func(ref string) store.NodeRow { n, _ := snap.NodeByIssue(ref); return n }
@@ -476,32 +478,11 @@ func (s *Supervisor) schedule(ctx context.Context, snap store.Snapshot, work cor
 	if core.AllIntegrated(nodeStates(snap.Nodes, func(n store.NodeRow) core.NodeState { return n.State })) {
 		return true, s.moveWorkspace(ctx, core.TriggerAllIntegrated)
 	}
-	// NextToDispatch frees the slot of a blocked node but keeps its areas.
+	// NextToDispatch frees the slot and the areas of a blocked node.
 	if next := g.NextToDispatch(s.maxParallel()); len(next) > 0 {
 		return true, s.decide(ctx, byRef(next[0]), core.Dispatch{}, nil)
 	}
-	s.warnImpasse(ctx, g)
 	return false, nil
-}
-
-// warnImpasse notifies, once per impasse, that queued and blocked nodes wait
-// for each other's areas, naming the nodes and the areas, so the loop is never
-// still without saying why.
-func (s *Supervisor) warnImpasse(ctx context.Context, g core.Graph) {
-	im, ok := g.Deadlock(s.maxParallel())
-	if !ok {
-		s.impasse = ""
-		return
-	}
-	body := fmt.Sprintf("queued #%s wait for blocked #%s over the areas %s: kluzo node retry or unblock the blocked one",
-		strings.Join(im.Queued, ", #"), strings.Join(im.Blocked, ", #"), strings.Join(im.Areas, ", "))
-	if body == s.impasse {
-		return
-	}
-	s.impasse = body
-	if err := s.d.Notifier.Notify(ctx, ports.Notification{Title: "Workspace stuck: nodes wait for each other", Body: body, Priority: ports.PriorityHigh, Group: s.cfg.Workspace}); err != nil {
-		s.d.Log.Warn("notify failed", "err", err)
-	}
 }
 
 // nodeStates lists the state of each node, however the caller holds them.

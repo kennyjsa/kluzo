@@ -43,6 +43,9 @@ const (
 	EventBudgetExhausted = "budget.exhausted"
 	EventBudgetRaised    = "budget.raised"
 	EventSessionStalled  = "session.stalled"
+	// EventQueueWarned records that a node waited for an area longer than
+	// scheduler.queue_warn.
+	EventQueueWarned = "queue.warned"
 	// EventModelSwitched records switch_model: the role of a node moved to
 	// its fallback model for the rest of the attempt.
 	EventModelSwitched = "model.switched"
@@ -228,6 +231,14 @@ type SessionStalled struct {
 	LastKind string `json:"last_kind"`
 }
 
+// QueueWarned is the payload of queue.warned: the node waited WaitedMS for the
+// Areas, held by the nodes of Held (issue references).
+type QueueWarned struct {
+	WaitedMS int64    `json:"waited_ms"`
+	Areas    []string `json:"areas"`
+	Held     []string `json:"held"`
+}
+
 // ModelSwitched is the payload of model.switched.
 type ModelSwitched struct {
 	Role string `json:"role"`
@@ -249,9 +260,12 @@ type ContextFrozen struct {
 // WorkspaceCreated is the payload of workspace.created: the facts the
 // workspace row needs that no transition carries (docs/contracts/events.md).
 type WorkspaceCreated struct {
-	ID              string `json:"id"`
-	Branch          string `json:"branch"`
-	BaseSHA         string `json:"base_sha"`
+	ID      string `json:"id"`
+	Branch  string `json:"branch"`
+	BaseSHA string `json:"base_sha"`
+	// Base is the milestone the plan starts from (base: in the plan), whose
+	// branch head BaseSHA is; empty when it starts from main.
+	Base            string `json:"base,omitempty"`
 	Profile         string `json:"profile,omitempty"`
 	BudgetUSDMicros int64  `json:"budget_usd_micros,omitempty"`
 	// NodeTargetUSDMicros is the cost per node the plan aims at
